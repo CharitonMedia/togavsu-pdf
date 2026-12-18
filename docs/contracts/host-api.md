@@ -21,21 +21,23 @@ What the web host adapter in `raio/apps/ui/src/lib/host/` calls. All paths are u
 - `GET /documents` → the viewer's open documents
 - `GET /documents/{id}` → the same object plus `"dirty"` and `"sha256"`
 - `GET /documents/{id}/content` → bytes; supports `Range` (replaces `read_pdf_range`, `read_opened_pdf_bytes`)
-- `POST /documents/{id}/save` raw body → writes a new version of the source core file; `{"id", "file_id", "version_id"}`. For a document with no source file (an upload or an op output) it answers 409 `{"error": {"code": "SAVE_AS_REQUIRED"}}`.
+- `POST /documents/{id}/save` raw body (new bytes), or an empty body to save the working file as it is → writes a new version of the source core file; `{"id", "file_id", "version_id"}`. For a document with no source file (an upload or an op output) it answers 409 `{"error": {"code": "SAVE_AS_REQUIRED"}}`.
 - `POST /documents/{id}/save-as?matter_id=&name=` with a raw body (new bytes) or an empty body (copy the working file as is, for streamed documents) → publishes a new core file; `{"id", "file_id", "version_id"}`
 - `DELETE /documents/{id}` → closes and removes the working copy
-- `POST /uploads` `{"name", "size"}` → `{"upload_id"}`; `PUT /uploads/{upload_id}` raw chunk with `X-Upload-Offset`; `POST /uploads/{upload_id}/finish` → a document object (no source file); `DELETE /uploads/{upload_id}` aborts. Replaces `dropped_pdf_*`.
+- `POST /uploads` `{"name", "size"}` → `{"upload_id"}`; `PUT /uploads/{upload_id}` raw chunk with `X-Upload-Offset`, or `?offset=` (the core answers the frame's CORS preflight itself and its header list has no `X-Upload-Offset`, so the UI sends the query form); each answer is `{"upload_id", "received", "size"}`; `POST /uploads/{upload_id}/finish` → a document object (no source file); `DELETE /uploads/{upload_id}` aborts. Replaces `dropped_pdf_*`.
 - The app page is opened as `/m/pdf/app/?doc=<id>&context=<token>` (replaces `take_startup_pdf`).
 
 ## Host commands
 
-`POST /host/{command}` with the Tauri command's JSON args, answering what the Tauri command answers. Supported in module mode:
+`POST /host/{command}` with the Tauri command's JSON args, answering what the Tauri command answers. An output that comes back as a new unsaved document carries `outputGrant` (or `fileGrant` where the Tauri type names it so) set to its document id. Supported in module mode:
 
 - `path_ops_status`, every `path_op_*` command, `protect_to_target` (its target is `{"matter_id", "name"}` from the picker instead of `pick_protected_output_target`), `path_op_cancel`, `path_op_release_output`
 - `build_production_set`, `batch_cleanup`, `build_filing_packet`: `outputDir` is replaced by `{"matter_id"}`; results list published outputs as `{"document_id", "file_id", "name"}` in place of paths
 - `read_production_continuation` with `{"file_id"}` of a previous package ZIP or manifest
 - `hash_file_for_grant`, `diagnostics_scrub_text`, `diagnostics_record_event`
 - `engine_start` → `{"baseUrl": "/m/pdf/api/engine", "authToken": "", "disabled": false, "ocrToolchain": {...}}`; `engine_stop` → no-op
+
+Short commands (`path_ops_status`, `path_op_page_count`, `path_op_document_facts`, `path_op_inspect_protection`, `path_op_cancel`, `path_op_release_output`, `hash_file_for_grant`, `diagnostics_scrub_text`, `diagnostics_record_event`, `engine_start`, `engine_stop`) answer directly; every other command runs as a job.
 
 Any other command answers 404 `{"error": {"code": "UNAVAILABLE"}}`; the UI hides features whose commands are unavailable (host capability flags).
 
@@ -47,9 +49,17 @@ Any other command answers 404 `{"error": {"code": "UNAVAILABLE"}}`; the UI hides
 
 - `GET /prefs` → `{"<key>": "<value string>", ...}` for the viewer, with firm defaults filled in for keys the viewer hasn't set
 - `PUT /prefs/{key}` raw text value; `DELETE /prefs/{key}`
-- `PUT /prefs/{key}/firm` (admin) publishes the viewer's value as the firm default for keys that allow it (`raiopdf.exhibit-stamps.v1`, `raio.caseProfiles.v1`, `raiopdf:binder-preset:v1`, `raiopdf.filingPreferences.v1`); `raiopdf.saved-signatures` is refused (403)
+- `PUT /prefs/{key}/firm` (admin) publishes the viewer's value as the firm default for keys that allow it (`raiopdf.exhibit-stamps.v1`, `raio.caseProfiles.v1`, `raiopdf:binder-preset:v1`, `raiopdf.filingPreferences.v1`); `raiopdf.saved-signatures` and every other key are refused (403 `NOT_SHAREABLE`)
+- `GET /prefs/firm` (admin) → `[{"key", "value", "set_by", "set_at"}]`; `DELETE /prefs/{key}/firm` (admin) removes a firm default
 
 ## Packs and templates
 
-- `GET /packs` → pack summaries; `GET /packs/{id}` → the effective pack (bundled merged with firm values, each firm value marked); `PUT /packs/{id}/values` (admin) `[{"pointer", "value"}]`; `DELETE /packs/{id}/values/{pointer}` (admin) resets one; `POST /packs` (admin) copies a pack into a firm pack
+- `GET /packs` → pack summaries `[{"id", "name", "source": "bundled"|"firm", "firm_values"}]`; `GET /packs/{id}` → `{"id", "source", "pack", "firm_values": [{"pointer", "value", "changed_by", "changed_by_name", "changed_at"}]}`: `pack` is the bundled pack exactly as shipped (after its `packs.manifest.json` hash check) or the firm pack, and the merge of `firm_values` over it runs in `@raiopdf/rules` (the UI and preflight call it), so the server never re-implements it; `PUT /packs/{id}/values` (admin) `[{"pointer", "value"}]`, each pointer naming a value the pack holds, the new value of the same JSON type; `DELETE /packs/{id}/values?pointer=` (admin) resets one (a pointer holds `/`, so it travels in the query); `POST /packs` (admin) `{"from", "id", "name"}` copies a pack into a firm pack; `DELETE /packs/{id}` (admin) removes a firm pack
 - `GET /templates` and `POST /templates/render` `{"court", "doctype", "part", "fields", "matter_id"?}` → a document object (unsaved) for the rendered PDF
+
+## Jobs
+
+- `GET /jobs?matter_id=` → the viewer's recent jobs (newest first): `[{"id", "kind", "name", "status", "matter_id", "created_at", "finished_at"}]`
+- `GET /jobs/{job_id}` → the same object plus `"progress"` (the last progress payload), `"result"` and `"error"`
+- `GET /jobs/{job_id}/events` → NDJSON as in Rules; `POST /jobs/{job_id}/cancel` → `{"ok": true}`
+- Status is `queued`, `running`, `succeeded`, `failed` or `cancelled`. Another user's job is 404.
