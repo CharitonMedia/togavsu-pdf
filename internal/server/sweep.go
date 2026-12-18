@@ -72,24 +72,8 @@ func (s *Server) Sweep(ctx context.Context) error {
 	s.jobs.forget(cutoff)
 	// Strays: document folders with no record, job folders no live job owns, and tmp/
 	// files older than the cutoff.
-	known := map[string]bool{}
-	rows, err = s.c.DB.QueryContext(ctx, `SELECT id FROM workspace_documents`)
-	if err != nil {
+	if err := s.sweepOrphanDocs(ctx); err != nil {
 		return err
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err == nil {
-			known[id] = true
-		}
-	}
-	rows.Close()
-	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, docsDir)); err == nil {
-		for _, e := range entries {
-			if !known[e.Name()] {
-				_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, docsDir, e.Name()))
-			}
-		}
 	}
 	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, jobsDir)); err == nil {
 		for _, e := range entries {
@@ -117,6 +101,34 @@ func (s *Server) Sweep(ctx context.Context) error {
 				continue
 			}
 			_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, tmpDir, e.Name()))
+		}
+	}
+	return nil
+}
+
+// sweepOrphanDocs removes document folders that have no record. It holds docMu, so no
+// document is between making its folder and inserting its row while it looks: a folder
+// with no record then is one nothing will record.
+func (s *Server) sweepOrphanDocs(ctx context.Context) error {
+	s.docMu.Lock()
+	defer s.docMu.Unlock()
+	known := map[string]bool{}
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT id FROM workspace_documents`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			known[id] = true
+		}
+	}
+	rows.Close()
+	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, docsDir)); err == nil {
+		for _, e := range entries {
+			if !known[e.Name()] {
+				_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, docsDir, e.Name()))
+			}
 		}
 	}
 	return nil

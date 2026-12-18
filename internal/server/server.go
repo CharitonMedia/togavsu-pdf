@@ -74,6 +74,14 @@ type Server struct {
 	cfgMu      sync.Mutex
 	lastLimits map[string]int
 
+	// docMu keeps the retention sweep's orphan pass from seeing a document folder that
+	// newDoc has made but not yet recorded: newDoc holds it shared from making the folder
+	// to inserting the row, and the orphan pass holds it exclusively.
+	docMu sync.RWMutex
+	// docPlaced, when set (tests only), runs in newDoc after the working copy is in
+	// its folder and before its row is inserted.
+	docPlaced func(id string)
+
 	stop chan struct{}
 	wg   sync.WaitGroup
 }

@@ -130,6 +130,10 @@ func (s *Server) newDoc(ctx context.Context, d docRow, src string) (docRow, erro
 	if d.ID == "" {
 		d.ID = s.newID()
 	}
+	// Held until the row exists, so the retention sweep never takes this folder for an
+	// orphan.
+	s.docMu.RLock()
+	defer s.docMu.RUnlock()
 	if err := os.MkdirAll(s.docDir(d.ID), dirMode); err != nil {
 		return docRow{}, err
 	}
@@ -143,6 +147,9 @@ func (s *Server) newDoc(ctx context.Context, d docRow, src string) (docRow, erro
 		return docRow{}, err
 	}
 	d.Size, d.SHA256 = size, sum
+	if s.docPlaced != nil {
+		s.docPlaced(d.ID)
+	}
 	now := s.now()
 	d.CreatedAt, d.LastUsedAt = now, now
 	_, err = s.c.DB.ExecContext(ctx, `

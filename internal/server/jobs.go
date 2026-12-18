@@ -393,7 +393,9 @@ SELECT id, kind, name, status, matter_id, created_at, finished_at, progress, res
 		jv.FinishedAt = &f
 	}
 	jv.Progress, jv.Result, jv.Error = progress, result, errBody
-	// A job this process is running answers from memory.
+	// A job this process holds answers from memory. finish sets the terminal status in
+	// memory before it writes the record, so a finished job's result, error and finish
+	// time come from the same snapshot as its status, never from an older record.
 	s.jobs.mu.Lock()
 	j := s.jobs.byID[id]
 	s.jobs.mu.Unlock()
@@ -402,6 +404,16 @@ SELECT id, kind, name, status, matter_id, created_at, finished_at, progress, res
 		jv.Status = j.status
 		if len(j.lastProgress) > zero {
 			jv.Progress = j.lastProgress
+		}
+		if j.status == jobSucceeded || j.status == jobFailed || j.status == jobCancelled {
+			jv.Result, jv.Error = nil, nil
+			if j.errBody != nil {
+				jv.Error, _ = json.Marshal(j.errBody)
+			} else {
+				jv.Result = j.result
+			}
+			f := j.finishedAt.UTC().Format(time.RFC3339)
+			jv.FinishedAt = &f
 		}
 		j.mu.Unlock()
 	}
