@@ -436,21 +436,34 @@ fn output_json(path: &Path, name: &str, size: u64, page_count: u32, report: Valu
 }
 
 /// The shell's split-part descriptor with the grant replaced by a path.
+/// All or nothing: when one part can't be published, the parts this call
+/// already published are removed again, so a failed call leaves no output.
+/// Files that were in `output_dir` before the call are never touched (publish
+/// refuses to replace one).
 fn publish_parts(stage: &Stage, parts: Vec<core_ops::SplitPartFile>) -> OpResult<Vec<Value>> {
-    parts
-        .into_iter()
-        .map(|part| {
-            let name = file_name(&part.path, "part.pdf");
-            let path = stage.publish(&part.path, &name)?;
-            Ok(json!({
-                "path": path,
-                "name": name,
-                "pageIndexes": (part.first_page_index..=part.last_page_index).collect::<Vec<_>>(),
-                "byteLength": part.byte_length,
-                "oversized": part.oversized,
-            }))
-        })
-        .collect()
+    let mut published: Vec<PathBuf> = Vec::with_capacity(parts.len());
+    let mut descriptors = Vec::with_capacity(parts.len());
+    for part in parts {
+        let name = file_name(&part.path, "part.pdf");
+        let path = match stage.publish(&part.path, &name) {
+            Ok(path) => path,
+            Err(error) => {
+                for path in &published {
+                    let _ = fs::remove_file(path);
+                }
+                return Err(error);
+            }
+        };
+        published.push(path.clone());
+        descriptors.push(json!({
+            "path": path,
+            "name": name,
+            "pageIndexes": (part.first_page_index..=part.last_page_index).collect::<Vec<_>>(),
+            "byteLength": part.byte_length,
+            "oversized": part.oversized,
+        }));
+    }
+    Ok(descriptors)
 }
 
 struct OpSpec {
@@ -1327,4 +1340,78 @@ fn status(env: &OpEnv) -> Value {
 
 fn fs2_available(path: &Path) -> Option<u64> {
     fs2::available_space(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_out(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "claude-pdf-ops-{name}-{}-{}",
+            std::process::id(),
+            &engine_sidecar_core::generate_auth_token()[..16]
+        ));
+        fs::create_dir_all(&dir).expect("output dir");
+        dir
+    }
+
+    fn staged_parts(stage: &Stage, count: u32) -> Vec<core_ops::SplitPartFile> {
+        (1..=count)
+            .map(|index| {
+                let path = stage.path(&format!("part-{index:03}.pdf"));
+                fs::write(&path, format!("new part {index}")).expect("staged part");
+                core_ops::SplitPartFile {
+                    path,
+                    first_page_index: index - 1,
+                    last_page_index: index - 1,
+                    byte_length: 10,
+                    oversized: false,
+                }
+            })
+            .collect()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read output dir")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| !name.starts_with(".raio-stage-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn publish_parts_publishes_every_part() {
+        let out = temp_out("publish-all");
+        let stage = Stage::new(&out).expect("stage");
+        let parts = publish_parts(&stage, staged_parts(&stage, 3)).expect("published");
+        assert_eq!(parts.len(), 3);
+        assert_eq!(
+            names(&out),
+            ["part-001.pdf", "part-002.pdf", "part-003.pdf"]
+        );
+        drop(stage);
+        fs::remove_dir_all(&out).expect("cleanup");
+    }
+
+    #[test]
+    fn publish_parts_rolls_back_this_calls_parts_and_keeps_existing_files() {
+        let out = temp_out("publish-rollback");
+        fs::write(out.join("part-002.pdf"), "already there").expect("existing file");
+        let stage = Stage::new(&out).expect("stage");
+        let error = publish_parts(&stage, staged_parts(&stage, 3)).expect_err("conflict");
+        assert_eq!(error.code, core_ops::ERR_INVALID_INPUT);
+        // part-001 was published by this call and is removed again; the file
+        // that was there before stays as it was.
+        assert_eq!(names(&out), ["part-002.pdf"]);
+        assert_eq!(
+            fs::read_to_string(out.join("part-002.pdf")).expect("existing file"),
+            "already there"
+        );
+        drop(stage);
+        fs::remove_dir_all(&out).expect("cleanup");
+    }
 }

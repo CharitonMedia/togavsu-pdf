@@ -254,3 +254,24 @@ pub fn write_ndjson_line(stream: &mut TcpStream, value: &Value) -> io::Result<()
     stream.write_all(&line)?;
     stream.flush()
 }
+
+/// Whether the client has closed or reset the connection. Called while a call
+/// streams, after the request was read whole: a read of zero bytes means the
+/// peer closed. Only the calling thread uses the stream, so switching it to
+/// non-blocking for the peek and back is safe.
+pub fn client_closed(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let mut byte = [0u8; 1];
+    let closed = match stream.peek(&mut byte) {
+        Ok(0) => true,
+        Ok(_) => false,
+        Err(error) => !matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        ),
+    };
+    let _ = stream.set_nonblocking(false);
+    closed
+}

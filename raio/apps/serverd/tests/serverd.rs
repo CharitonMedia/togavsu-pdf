@@ -384,6 +384,66 @@ fn cancel_stops_a_running_call_and_is_remembered_before_start() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_client_that_disconnects_cancels_a_call_with_no_progress() {
+    use std::io::Write;
+    let scratch = unique("disconnect");
+    let payload = fake_node_payload(&scratch, "sleep 30; echo '{\"ok\":true}'");
+    let server = start("disconnect", Some(&payload));
+    let pdf = server.root.join("docs/a.pdf");
+    make_pdf(&pdf, 1);
+
+    // The Node lane sends no progress; the client goes away while it runs.
+    let body =
+        serde_json::to_vec(&json!({ "job_id": "d1", "args": { "path": path_str(&pdf) } })).unwrap();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    write!(
+        stream,
+        "POST /tools/pdf_page_count HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nX-Raio-Serverd-Token: {TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .unwrap();
+    stream.write_all(&body).unwrap();
+    for _ in 0..100 {
+        if payload.join("ran.log").exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(payload.join("ran.log").exists(), "the child started");
+    let started = std::time::Instant::now();
+    drop(stream);
+
+    // The call ends (its job id is free again) long before the child's 30
+    // seconds are up.
+    loop {
+        if let Some(guard) = server.state.jobs.register("d1") {
+            drop(guard);
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the call kept running after its client disconnected"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    // A client that stays connected still gets its result.
+    let fast = fake_node_payload(&unique("disconnect-ok"), "echo '{\"ok\":true,\"pages\":1}'");
+    let server = start("disconnect-ok", Some(&fast));
+    let pdf = server.root.join("docs/a.pdf");
+    make_pdf(&pdf, 1);
+    let response = post(
+        server.port,
+        "/tools/pdf_page_count",
+        &json!({ "job_id": "d2", "args": { "path": path_str(&pdf) } }),
+    );
+    assert_eq!(response.outcome()["result"]["ok"], true);
+    let _ = fs::remove_dir_all(fast.parent().unwrap());
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn a_running_job_id_cannot_be_reused() {
     let server = start("dup", None);

@@ -225,7 +225,9 @@ fn call(
     });
 
     // Forward progress until the worker finishes. A client that goes away
-    // cancels the call.
+    // cancels the call: noticed when a progress write fails, and by checking
+    // the connection on every turn, so calls with no progress (the Node lane,
+    // most path ops) are cancelled too.
     let mut client_gone = false;
     let result = loop {
         match done_rx.recv_timeout(std::time::Duration::from_millis(50)) {
@@ -245,6 +247,10 @@ fn call(
                 client_gone = true;
                 guard.flag.store(true, Ordering::Relaxed);
             }
+        }
+        if !client_gone && http::client_closed(&stream) {
+            client_gone = true;
+            guard.flag.store(true, Ordering::Relaxed);
         }
     };
     let _ = worker.join();

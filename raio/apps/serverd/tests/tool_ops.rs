@@ -230,6 +230,56 @@ fn a_failed_op_leaves_no_output() {
 }
 
 #[test]
+fn a_split_that_fails_on_a_later_part_removes_its_earlier_parts() {
+    if !have(
+        "qpdf",
+        "a_split_that_fails_on_a_later_part_removes_its_earlier_parts",
+    ) {
+        return;
+    }
+    let server = start("qpdf-split-rollback", None);
+    let source = server.root.join("docs/source.pdf");
+    make_pdf(&source, 4);
+    let out = server.root.join("jobs/split-rollback");
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("part-002.pdf"), b"already there").unwrap();
+    let outcome = call(
+        server.port,
+        "split_by_max_bytes",
+        "split-rollback",
+        json!({ "grant": path_str(&source), "maxBytes": 1500, "output_dir": path_str(&out) }),
+    );
+    assert_eq!(outcome["error"]["code"], "INVALID_INPUT", "{outcome}");
+    let mut left: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        ["part-002.pdf"],
+        "only the file that was there before"
+    );
+    assert_eq!(
+        fs::read(out.join("part-002.pdf")).unwrap(),
+        b"already there"
+    );
+
+    // With the name free, the same split publishes every part.
+    fs::remove_file(out.join("part-002.pdf")).unwrap();
+    let split = call(
+        server.port,
+        "split_by_max_bytes",
+        "split-retry",
+        json!({ "grant": path_str(&source), "maxBytes": 1500, "output_dir": path_str(&out) }),
+    );
+    let parts = result(&split)["parts"].as_array().unwrap().clone();
+    assert!(parts.len() >= 2, "split into parts: {parts:?}");
+    no_stage_left(&out);
+}
+
+#[test]
 fn protect_inspect_and_decrypt_round_trip_without_logging_the_password() {
     if !have(
         "qpdf",
