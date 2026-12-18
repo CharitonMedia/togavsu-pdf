@@ -42,7 +42,7 @@ v=$("$P/jre/bin/java" -version 2>&1 | head -1); echo "java: $v"; want "$v" '"25\
 v=$("$P/mcp/node/bin/node" --version); echo "node: $v"; want "$v" '^v24\.18\.0$' "Node runtime"
 [ ! -e "$P/mcp/node/bin/npm" ] || fail "npm is in the runtime"
 v=$("$P/typst/typst" --version); echo "typst: $v"; want "$v" '^typst 0\.15\.1( |$)' "Typst"
-v=$("$P/ocr/ocrmypdf" --version); echo "ocrmypdf: $v"; want "$v" '^17\.8\.0$' "OCRmyPDF"
+v=$("$P/ocr/ocrmypdf" --version 2>&1); echo "ocrmypdf: $v"; want "$v" '^17\.8\.0$' "OCRmyPDF"
 echo "gs: $("$P/ocr/gs/bin/gs" --version)"
 echo "qpdf: $("$P/ocr/qpdf/bin/qpdf" --version | head -1)"
 echo "tesseract: $("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | head -1)"
