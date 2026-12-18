@@ -123,6 +123,10 @@ jobs:
           cache-dependency-path: raio/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      # The UI imports @raiopdf/help-content's generated dist/index.ts (not in git), so
+      # generate it before the typecheck.
+      - name: Generate help content
+        run: pnpm --filter @raiopdf/help-content build
       - name: Typecheck
         run: pnpm -r typecheck
       # Every package and app, desktop builds included (help content, UI, MCP).
