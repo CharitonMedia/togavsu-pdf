@@ -9,9 +9,10 @@
 
 use engine_sidecar_core::{
     op_support::{
-        self, ensure_unchanged, format_node_one_shot_error, node_options_heap_arg, output_name,
-        safe_pdf_output_name, sha256_file, snapshot, NodeOneShotError, ALL_FILING_STEPS,
-        ERR_FILE_CHANGED, NODE_LANE_HEAP_MB, NODE_SECURITY_FLAG,
+        self, ensure_unchanged, format_node_one_shot_error, node_lane_timeout,
+        node_options_heap_arg, output_name, safe_pdf_output_name, sha256_file, snapshot,
+        NodeOneShotError, ALL_FILING_STEPS, ERR_FILE_CHANGED, NODE_LANE_HEAP_MB,
+        NODE_SECURITY_FLAG,
     },
     path_ops::{self as core_ops, OpResult, PathOpError, PathOpsToolchain},
 };
@@ -1063,13 +1064,11 @@ fn check_lane_output(
     Ok(())
 }
 
-/// The shell's lane notes, without its deadline: the server runs the lane
-/// with none (AGENTS.md: no time limit the PRD doesn't state), and a call
-/// still ends at once on cancel.
-fn lane_notes() -> Vec<String> {
+fn lane_notes(timeout: std::time::Duration) -> Vec<String> {
     vec![
         format!("Node heap capped with --max-old-space-size={NODE_LANE_HEAP_MB}"),
         format!("Node flag: {NODE_SECURITY_FLAG}"),
+        format!("timeout: {} seconds", timeout.as_secs()),
     ]
 }
 
@@ -1178,6 +1177,7 @@ fn prepare_binder(op: &str, args: Value, state: &AppState) -> Result<Prepared, A
             "outputPath": staged,
             "maxInputBytes": max_input_bytes,
         });
+        let timeout = node_lane_timeout(total_input_bytes);
         let failure = "RaioPDF couldn't finish building that package. Please try again.";
         let stdout = node_lane::run(
             &env.state.lane_env(),
@@ -1185,7 +1185,7 @@ fn prepare_binder(op: &str, args: Value, state: &AppState) -> Result<Prepared, A
                 tool: "build_binder",
                 input: &request,
                 node_options: Some(node_options_heap_arg()),
-                timeout: None,
+                timeout: Some(timeout),
                 cancel: Arc::clone(&env.cancel),
             },
         )
@@ -1209,7 +1209,7 @@ fn prepare_binder(op: &str, args: Value, state: &AppState) -> Result<Prepared, A
                 started,
                 total_input_bytes,
                 size,
-                lane_notes(),
+                lane_notes(timeout),
             ),
         ))
     }))
@@ -1264,6 +1264,7 @@ fn prepare_apply_edits(op: &str, args: Value, state: &AppState) -> Result<Prepar
         if let Some(apply_options) = payload.apply_options {
             request["applyOptions"] = apply_options;
         }
+        let timeout = node_lane_timeout(before.len);
         let failure = "RaioPDF couldn't finish applying your edits. Please try again.";
         let stdout = node_lane::run(
             &env.state.lane_env(),
@@ -1271,7 +1272,7 @@ fn prepare_apply_edits(op: &str, args: Value, state: &AppState) -> Result<Prepar
                 tool: "apply_edits",
                 input: &request,
                 node_options: Some(node_options_heap_arg()),
-                timeout: None,
+                timeout: Some(timeout),
                 cancel: Arc::clone(&env.cancel),
             },
         )
@@ -1293,7 +1294,7 @@ fn prepare_apply_edits(op: &str, args: Value, state: &AppState) -> Result<Prepar
                 started,
                 before.len + edit_temp_size,
                 size,
-                lane_notes(),
+                lane_notes(timeout),
             ),
         ))
     }))
