@@ -444,6 +444,60 @@ fn a_client_that_disconnects_cancels_a_call_with_no_progress() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_cancelled_tool_leaves_none_of_its_reserved_outputs() {
+    let scratch = unique("tool-cleanup");
+    let payload = fake_node_payload(&scratch, "sleep 30");
+    let server = start("tool-cleanup", Some(&payload));
+    let out = server.root.join("jobs/t1");
+    fs::create_dir_all(&out).unwrap();
+    let output = out.join("searchable.pdf");
+    // Like apps/mcp's prepareOutput: reserve the output, open a temporary file
+    // named with the child's pid, then work (here, sleep until killed).
+    let behavior = format!(
+        "o={o}; : > \"$o\"; : > \"$(dirname \"$o\")/.$(basename \"$o\").$$.0190f1e2-7c3a-4b4e-9d1f-2a3b4c5d6e7f.tmp\"; sleep 30",
+        o = path_str(&output)
+    );
+    fake_node_payload(&scratch, &behavior);
+    let pdf = server.root.join("docs/a.pdf");
+    make_pdf(&pdf, 1);
+    // Files that were there before the call, including another process's
+    // temporary file for the same name, stay.
+    fs::write(out.join("keep.pdf"), b"%PDF keep").unwrap();
+    let foreign = out.join(".searchable.pdf.1.0190f1e2-7c3a-4b4e-9d1f-2a3b4c5d6e7f.tmp");
+    fs::write(&foreign, b"other").unwrap();
+
+    let port = server.port;
+    let args =
+        json!({ "job_id": "t1", "args": { "input": path_str(&pdf), "output": path_str(&output) } });
+    let call = thread::spawn(move || post(port, "/tools/ocr_pdf", &args));
+    let mut tries = 0;
+    while !(output.exists() && fs::read_dir(&out).unwrap().count() >= 4) {
+        tries += 1;
+        assert!(tries < 400, "the child reserved its output");
+        thread::sleep(Duration::from_millis(50));
+    }
+    request(server.port, "POST", "/cancel/t1", Some(TOKEN), None);
+    let response = call.join().unwrap();
+    assert_eq!(response.outcome()["error"]["code"], "PATH_OP_CANCELLED");
+
+    let mut left: Vec<String> = fs::read_dir(&out)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [
+            ".searchable.pdf.1.0190f1e2-7c3a-4b4e-9d1f-2a3b4c5d6e7f.tmp".to_string(),
+            "keep.pdf".to_string(),
+        ]
+    );
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn a_running_job_id_cannot_be_reused() {
     let server = start("dup", None);

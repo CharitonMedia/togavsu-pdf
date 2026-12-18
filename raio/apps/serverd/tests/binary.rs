@@ -66,6 +66,64 @@ fn prints_the_port_serves_and_exits_when_stdin_closes() {
     let _ = std::fs::remove_dir_all(scratch);
 }
 
+#[cfg(unix)]
+#[test]
+fn stdin_closing_cancels_running_calls_and_waits_for_them() {
+    let scratch = unique("binary-stop");
+    let work = scratch.join("work");
+    std::fs::create_dir_all(work.join("docs")).unwrap();
+    // A Node lane child that records its pid and then works until killed.
+    let payload = fake_node_payload(&scratch, "echo $$ > \"$here/child.pid\"; sleep 30");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_raio-serverd"))
+        .env("RAIO_SERVERD_TOKEN", TOKEN)
+        .env("RAIO_SERVERD_WORK_ROOT", &work)
+        .env("RAIO_SERVERD_PAYLOAD_DIR", &payload)
+        .env_remove("RAIO_SERVERD_ATTACH_URL")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn");
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    let port = serde_json::from_str::<serde_json::Value>(&line).unwrap()["port"]
+        .as_u64()
+        .unwrap() as u16;
+    let pdf = work.join("docs/a.pdf");
+    make_pdf(&pdf, 1);
+    let args = serde_json::json!({ "job_id": "s1", "args": { "path": path_str(&pdf) } });
+    let call = std::thread::spawn(move || post(port, "/tools/pdf_page_count", &args));
+    let pid_file = payload.join("child.pid");
+    let started = Instant::now();
+    let pid = loop {
+        if let Some(pid) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .filter(|text| text.ends_with('\n'))
+        {
+            break pid.trim().to_string();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the child started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+
+    drop(child.stdin.take());
+    let status = child.wait().unwrap();
+    assert!(status.success());
+    // The server ended only after the call: its Node child is gone and its
+    // client got the cancelled answer.
+    assert!(
+        !std::path::Path::new(&format!("/proc/{pid}")).exists(),
+        "the Node child outlived the server"
+    );
+    let response = call.join().unwrap();
+    assert_eq!(response.outcome()["error"]["code"], "PATH_OP_CANCELLED");
+    let _ = std::fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn refuses_to_start_without_a_valid_token() {
     let scratch = unique("binary-env");

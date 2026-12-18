@@ -259,7 +259,6 @@ fn call(
             let _ = http::write_ndjson_line(&mut stream, &json!({ "progress": progress }));
         }
     }
-    drop(guard);
     let line = match result {
         Ok(result) => {
             crate::log(&format!("{label} job {job_id}: ok"));
@@ -274,8 +273,11 @@ fn call(
         }
     };
     if !client_gone {
-        http::write_ndjson_line(&mut stream, &line)?;
+        let _ = http::write_ndjson_line(&mut stream, &line);
     }
+    // The job leaves the registry only now, so a server that is stopping
+    // waits for the answer too (Jobs::close_and_wait).
+    drop(guard);
     Ok(())
 }
 

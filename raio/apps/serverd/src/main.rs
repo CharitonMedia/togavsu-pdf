@@ -55,7 +55,10 @@ fn serve() -> Result<(), String> {
 
     wait_for_stdin_close();
     raio_serverd::log("stdin closed; stopping");
-    state.jobs.cancel_all();
+    // Refuse new calls, cancel the running ones and wait until each has ended:
+    // its Node child stopped, its staging removed and its answer written.
+    // Returning sooner would end the process with workers mid-call.
+    state.jobs.close_and_wait();
     state.engine.shutdown();
     Ok(())
 }
