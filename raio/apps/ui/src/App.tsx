@@ -5116,7 +5116,7 @@ export function App() {
   // has no printers; it opens the PDF in a new tab for the browser to print.
   const printInModuleTab = useCallback((source: PrintSource) => {
     const print = getHost().printInNewTab;
-    if (!print) {
+    if (!hostCapabilities().print || !print) {
       return;
     }
     void print(source).catch((error: unknown) => {
