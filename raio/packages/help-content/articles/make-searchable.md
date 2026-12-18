@@ -4,6 +4,7 @@ title: Make Searchable (OCR)
 group: comment-ocr
 summary: Turn a scanned PDF into one you can search and select text in — entirely on your computer.
 order: 10
+moduleNote: "In Togavsu, text recognition runs inside the PDF module on your firm's Togavsu server, not on your computer. Nothing goes to an outside service."
 ---
 
 # Make Searchable (OCR)

@@ -1,0 +1,346 @@
+// Togavsu: new file. HTTP client for the module server (docs/contracts/host-api.md).
+// Every request carries the context token header. The token lives only in
+// this closure: it is never put in a URL, a log or storage.
+
+import { readNdjson } from "./ndjson";
+
+export const CONTEXT_HEADER = "X-Togavsu-Context-Token";
+
+/** Default module API base; the app is served at /m/pdf/app/. */
+export const DEFAULT_API_BASE = "/m/pdf/api";
+
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** Error from the module server, `{"error": {"code", "message"}}`. */
+export class TogavsuApiError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "TogavsuApiError";
+  }
+}
+
+export interface MatterSummary {
+  id: string;
+  number: string;
+  name: string;
+}
+
+export interface MatterFile {
+  file_id: string;
+  version_id: string;
+  name: string;
+  size: number;
+  attorney_only: boolean;
+  updated_at: string;
+}
+
+export interface WorkspaceDocument {
+  id: string;
+  name: string;
+  size: number;
+  matter_id: string | null;
+  file_id: string | null;
+  version_id: string | null;
+  attorney_only: boolean;
+  dirty?: boolean;
+  sha256?: string;
+}
+
+export interface SavedDocument {
+  id: string;
+  file_id: string;
+  version_id: string;
+}
+
+export interface JobStreamHandlers {
+  onEvent: (event: string, payload: unknown) => void;
+}
+
+export interface TogavsuApi {
+  readonly apiBase: string;
+  /** Raw request with the context header; throws `TogavsuApiError` on 4xx/5xx. */
+  request(path: string, init?: RequestInit): Promise<Response>;
+  json<T>(path: string, init?: RequestInit): Promise<T>;
+  /**
+   * Fetch for an absolute URL under this API's `/engine` path, with the
+   * context header. Any other URL is refused so the token can't leak.
+   */
+  engineFetch(input: string, init?: RequestInit): Promise<Response>;
+  /** Follows a job's NDJSON progress stream until its result or error. */
+  followJob(jobId: string, handlers: JobStreamHandlers): Promise<unknown>;
+  listMatters(query?: string): Promise<MatterSummary[]>;
+  listMatterFiles(matterId: string): Promise<MatterFile[]>;
+  openDocument(fileId: string, versionId?: string): Promise<WorkspaceDocument>;
+  getDocument(id: string): Promise<WorkspaceDocument>;
+  readContent(id: string, range?: { offset: number; length: number }): Promise<ArrayBuffer>;
+  saveDocument(id: string, bytes: Uint8Array): Promise<SavedDocument>;
+  saveDocumentAs(
+    id: string,
+    target: { matterId: string; name: string },
+    bytes?: Uint8Array,
+  ): Promise<SavedDocument>;
+  closeDocument(id: string): Promise<void>;
+  uploadBegin(name: string, size: number): Promise<string>;
+  uploadChunk(uploadId: string, offset: number, chunk: Uint8Array): Promise<void>;
+  uploadFinish(uploadId: string): Promise<WorkspaceDocument>;
+  uploadAbort(uploadId: string): Promise<void>;
+  /** Uploads bytes whole as an unsaved document. */
+  uploadBytes(name: string, bytes: Uint8Array): Promise<WorkspaceDocument>;
+  loadPrefs(): Promise<Record<string, string>>;
+  putPref(key: string, value: string): Promise<void>;
+  deletePref(key: string): Promise<void>;
+  /** One-time print URL for a document's working copy or for given bytes. */
+  printUrl(source: { documentId: string } | { bytes: Uint8Array; name: string }): Promise<string>;
+}
+
+/** Upload chunk size; the same 8 MiB the desktop drop staging used. */
+export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
+export function createTogavsuApi(options: {
+  contextToken: string | null;
+  apiBase?: string | undefined;
+  fetch?: FetchLike | undefined;
+}): TogavsuApi {
+  const apiBase = (options.apiBase ?? DEFAULT_API_BASE).replace(/\/+$/, "");
+  const doFetch: FetchLike = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const token = options.contextToken;
+
+  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (token) {
+      headers.set(CONTEXT_HEADER, token);
+    }
+    let response: Response;
+    try {
+      // Cross-origin from the sandboxed frame: no cookies, the token is the auth.
+      response = await doFetch(`${apiBase}${path}`, { ...init, headers, credentials: "omit" });
+    } catch (error) {
+      throw new TogavsuApiError(
+        "NETWORK",
+        error instanceof Error && error.message
+          ? `The PDF module could not be reached: ${error.message}`
+          : "The PDF module could not be reached.",
+        0,
+      );
+    }
+    if (!response.ok) {
+      throw await toApiError(response);
+    }
+    return response;
+  }
+
+  async function json<T>(path: string, init?: RequestInit): Promise<T> {
+    const response = await request(path, init);
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  function jsonInit(method: string, body: unknown): RequestInit {
+    return {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    };
+  }
+
+  function pdfInit(method: string, bytes: Uint8Array, headers: Record<string, string> = {}): RequestInit {
+    return {
+      method,
+      headers: { "Content-Type": "application/pdf", ...headers },
+      body: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
+    };
+  }
+
+  async function followJob(jobId: string, handlers: JobStreamHandlers): Promise<unknown> {
+    const response = await request(`/jobs/${encodeURIComponent(jobId)}/events`, {
+      headers: { Accept: "application/x-ndjson" },
+    });
+    if (response.body) {
+      for await (const line of readNdjson(response.body)) {
+        if (!line || typeof line !== "object") {
+          continue;
+        }
+        const record = line as Record<string, unknown>;
+        if ("error" in record) {
+          throw errorFromBody(record, 500);
+        }
+        if ("result" in record) {
+          return record.result;
+        }
+        if (typeof record.event === "string") {
+          handlers.onEvent(record.event, record.payload);
+        }
+      }
+    }
+    // The stream ended without a final line: ask for the job's state once.
+    const status = await json<{ status?: string; result?: unknown; error?: unknown }>(
+      `/jobs/${encodeURIComponent(jobId)}`,
+    );
+    if (status && "result" in status && status.result !== undefined) {
+      return status.result;
+    }
+    if (status && status.error !== undefined) {
+      throw errorFromBody(status as Record<string, unknown>, 500);
+    }
+    throw new TogavsuApiError("JOB_INCOMPLETE", "The job ended without a result.", 500);
+  }
+
+  async function engineFetch(input: string, init: RequestInit = {}): Promise<Response> {
+    const base = typeof document !== "undefined" ? document.baseURI : "http://localhost/";
+    const url = new URL(input, base);
+    const engineBase = new URL(`${apiBase}/engine`, base);
+    if (url.origin !== engineBase.origin || !url.pathname.startsWith(`${engineBase.pathname}/`)) {
+      throw new TypeError("The engine client asked for a URL outside the module's engine path.");
+    }
+    const headers = new Headers(init.headers);
+    if (token) {
+      headers.set(CONTEXT_HEADER, token);
+    }
+    return doFetch(url.href, { ...init, headers, credentials: "omit" });
+  }
+
+  const api: TogavsuApi = {
+    apiBase,
+    request,
+    json,
+    engineFetch,
+    followJob,
+    listMatters(query) {
+      const search = query ? `?query=${encodeURIComponent(query)}` : "";
+      return json<MatterSummary[]>(`/matters${search}`);
+    },
+    listMatterFiles(matterId) {
+      return json<MatterFile[]>(`/matters/${encodeURIComponent(matterId)}/files?type=pdf`);
+    },
+    openDocument(fileId, versionId) {
+      return json<WorkspaceDocument>(
+        "/documents",
+        jsonInit("POST", versionId ? { file_id: fileId, version_id: versionId } : { file_id: fileId }),
+      );
+    },
+    getDocument(id) {
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}`);
+    },
+    async readContent(id, range) {
+      const headers: Record<string, string> = {};
+      if (range) {
+        if (range.length <= 0) {
+          return new ArrayBuffer(0);
+        }
+        headers.Range = `bytes=${range.offset}-${range.offset + range.length - 1}`;
+      }
+      const response = await request(`/documents/${encodeURIComponent(id)}/content`, { headers });
+      return response.arrayBuffer();
+    },
+    saveDocument(id, bytes) {
+      return json<SavedDocument>(`/documents/${encodeURIComponent(id)}/save`, pdfInit("POST", bytes));
+    },
+    saveDocumentAs(id, target, bytes) {
+      const query = `?matter_id=${encodeURIComponent(target.matterId)}&name=${encodeURIComponent(target.name)}`;
+      const path = `/documents/${encodeURIComponent(id)}/save-as${query}`;
+      return json<SavedDocument>(path, bytes ? pdfInit("POST", bytes) : { method: "POST" });
+    },
+    async closeDocument(id) {
+      await request(`/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+    },
+    async uploadBegin(name, size) {
+      const result = await json<{ upload_id: string }>("/uploads", jsonInit("POST", { name, size }));
+      return result.upload_id;
+    },
+    async uploadChunk(uploadId, offset, chunk) {
+      await request(`/uploads/${encodeURIComponent(uploadId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream", "X-Upload-Offset": String(offset) },
+        body: new Blob([new Uint8Array(chunk)]),
+      });
+    },
+    uploadFinish(uploadId) {
+      return json<WorkspaceDocument>(`/uploads/${encodeURIComponent(uploadId)}/finish`, { method: "POST" });
+    },
+    async uploadAbort(uploadId) {
+      await request(`/uploads/${encodeURIComponent(uploadId)}`, { method: "DELETE" });
+    },
+    async uploadBytes(name, bytes) {
+      const uploadId = await api.uploadBegin(name, bytes.byteLength);
+      try {
+        for (let offset = 0; offset < bytes.byteLength; offset += UPLOAD_CHUNK_BYTES) {
+          await api.uploadChunk(
+            uploadId,
+            offset,
+            bytes.subarray(offset, Math.min(offset + UPLOAD_CHUNK_BYTES, bytes.byteLength)),
+          );
+        }
+        return await api.uploadFinish(uploadId);
+      } catch (error) {
+        await api.uploadAbort(uploadId).catch(() => undefined);
+        throw error;
+      }
+    },
+    loadPrefs() {
+      return json<Record<string, string>>("/prefs");
+    },
+    async putPref(key, value) {
+      await request(`/prefs/${encodeURIComponent(key)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+        body: value,
+        // Lets a write made just before a reload finish; keepalive bodies are
+        // capped at 64 KiB, so large values (signatures) go without it.
+        keepalive: value.length < 60_000,
+      });
+    },
+    async deletePref(key) {
+      await request(`/prefs/${encodeURIComponent(key)}`, { method: "DELETE" });
+    },
+    async printUrl(source) {
+      const result = "documentId" in source
+        ? await json<{ url: string }>(`/documents/${encodeURIComponent(source.documentId)}/print`, { method: "POST" })
+        : await json<{ url: string }>(
+          "/print",
+          pdfInit("POST", source.bytes, { "x-raio-file-name": encodeURIComponent(source.name) }),
+        );
+      return result.url;
+    },
+  };
+  return api;
+}
+
+async function toApiError(response: Response): Promise<TogavsuApiError> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (body && typeof body === "object") {
+    return errorFromBody(body as Record<string, unknown>, response.status);
+  }
+  return new TogavsuApiError(
+    response.status === 404 ? "NOT_FOUND" : `HTTP_${response.status}`,
+    `The PDF module answered ${response.status}.`,
+    response.status,
+  );
+}
+
+function errorFromBody(body: Record<string, unknown>, status: number): TogavsuApiError {
+  const error = body.error;
+  if (error && typeof error === "object") {
+    const { code, message } = error as { code?: unknown; message?: unknown };
+    return new TogavsuApiError(
+      typeof code === "string" ? code : `HTTP_${status}`,
+      typeof message === "string" && message ? message : "The PDF module reported an error.",
+      status,
+    );
+  }
+  if (typeof error === "string") {
+    return new TogavsuApiError(`HTTP_${status}`, error, status);
+  }
+  return new TogavsuApiError(`HTTP_${status}`, "The PDF module reported an error.", status);
+}

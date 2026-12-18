@@ -131,6 +131,9 @@ import {
   setLargeDocThresholdBytes,
 } from "./largeDocThreshold";
 import { getTauriInvoke } from "./tauriInvoke";
+// Togavsu: file access is a host capability (the Tauri shell, or the Togavsu
+// module, which answers the same commands with matter files and pickers).
+import { hostCapabilities } from "./host";
 
 export type FileRangeErrorCode =
   | "FILE_CHANGED"
@@ -154,9 +157,13 @@ export function isFileChangedError(error: unknown): boolean {
   return error instanceof FileRangeError && error.code === "FILE_CHANGED";
 }
 
-export const filePort: FilePort = isTauriRuntime()
+// Togavsu: the module build always uses the host-backed port; its host is
+// installed at startup, after this module loads, so commands resolve per call.
+export const filePort: FilePort = import.meta.env.MODE === "togavsu"
   ? createTauriFilePort()
-  : createBrowserFilePort();
+  : isTauriRuntime()
+    ? createTauriFilePort()
+    : createBrowserFilePort();
 
 /**
  * Reads a DOM `File` fully into memory with NO size gate.
@@ -227,7 +234,7 @@ export async function readPdfRange(
  * browser-runtime add flows keep their DOM `<input type=file>` elements.
  */
 export async function pickPdfsForAdd(): Promise<PickedPdfsForAdd | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     throw new Error("pickPdfsForAdd is desktop-only; browser add flows use DOM file inputs.");
   }
 
@@ -241,7 +248,7 @@ export async function pickPdfsForAdd(): Promise<PickedPdfsForAdd | null> {
  * when `claimFolderScan` names a scope. `null` = the user cancelled the picker.
  */
 export async function scanFolderForAdd(): Promise<FolderScanSummary | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     throw new Error("scanFolderForAdd is desktop-only; the browser has no folder picker.");
   }
 
@@ -258,7 +265,7 @@ export async function claimFolderScan(
   token: string,
   includeSubfolders: boolean,
 ): Promise<PickedPdfsForAdd> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     throw new Error("claimFolderScan is desktop-only.");
   }
 
@@ -278,7 +285,7 @@ export async function claimFolderScan(
  * or failed read here only ever affects the UI badge.
  */
 export async function hashFileForGrant(grant: FileGrant): Promise<string | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     return null;
   }
 
@@ -313,7 +320,7 @@ export interface ProductionContinuationSummary {
 export async function readProductionContinuation(
   directoryGrant: FileGrant,
 ): Promise<ProductionContinuationSummary> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     throw new Error("readProductionContinuation is desktop-only.");
   }
 
@@ -324,7 +331,7 @@ export async function readProductionContinuation(
 }
 
 export async function pickPdfForWord(): Promise<PickedPdfForWord | null> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().word) { // Togavsu: host capability
     throw new Error("pickPdfForWord is desktop-only.");
   }
 
@@ -340,7 +347,7 @@ export async function pickPdfForWord(): Promise<PickedPdfForWord | null> {
 }
 
 export async function pickDocxForImport(): Promise<PickedDocxForImport | null> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().word) { // Togavsu: host capability
     throw new Error("pickDocxForImport is desktop-only.");
   }
 
@@ -360,7 +367,7 @@ export async function saveDocxGrant(
   sourceGrant: FileGrant,
   suggestedName: string,
 ): Promise<SavedFile | null> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().word) { // Togavsu: host capability
     throw new Error("saveDocxGrant is desktop-only.");
   }
 
@@ -538,12 +545,14 @@ function createTauriFilePort(): FilePort {
       const invoke = await getTauriInvoke();
 
       if (currentPath) {
-        const saved = await invoke<TauriSavedPdf>("save_pdf_to_path", bytes, {
+        const saved = await invoke<TauriSavedPdf | null>("save_pdf_to_path", bytes, {
           headers: {
             [HEADER_FILE_GRANT]: encodeURIComponent(currentPath),
           },
         });
-        return savedFromTauri(saved);
+        // Togavsu: the module may need a matter for a new file and the person
+        // can cancel that pick; the shell never answers null here.
+        return saved ? savedFromTauri(saved) : null;
       }
 
       const saved = await invoke<TauriSavedPdf | null>("save_pdf_dialog", bytes, {
@@ -574,7 +583,7 @@ function createTauriFilePort(): FilePort {
 }
 
 export async function takeStartupFile(): Promise<OpenedFileSource | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     return null;
   }
 
@@ -584,7 +593,7 @@ export async function takeStartupFile(): Promise<OpenedFileSource | null> {
 }
 
 export async function openFileInNewWindow(): Promise<boolean> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().windows) { // Togavsu: host capability
     return false;
   }
 
@@ -593,7 +602,7 @@ export async function openFileInNewWindow(): Promise<boolean> {
 }
 
 export async function openGrantInNewWindow(fileGrant: FileGrant): Promise<void> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().windows) { // Togavsu: host capability
     throw new Error("Open in New Window only works in the installed RaioPDF app.");
   }
 
@@ -702,6 +711,14 @@ function toFileRangeError(error: unknown): FileRangeError {
     "IO",
     error instanceof Error ? error.message : "The PDF range could not be read.",
   );
+}
+
+/**
+ * Togavsu: whether the host serves files (grants, pickers, ranged reads):
+ * the Tauri shell on the desktop, the module server in the togavsu build.
+ */
+export function hasHostFiles(): boolean {
+  return hostCapabilities().fileGrants;
 }
 
 export function isTauriRuntime(): boolean {

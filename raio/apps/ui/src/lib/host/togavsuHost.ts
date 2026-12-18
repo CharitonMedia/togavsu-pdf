@@ -1,0 +1,718 @@
+// Togavsu: new file. The Togavsu module host (PRD section 5, contract
+// docs/contracts/host-api.md). It answers the same commands the Tauri shell
+// does, so RaioPDF's call sites stay as they are:
+//
+// - file dialogs become in-app Togavsu pickers, and file grants become
+//   workspace document ids (`/documents`, `/uploads`);
+// - every other supported command is `POST /m/pdf/api/host/<command>`, and a
+//   job's progress is read as NDJSON and handed to `listen` subscribers;
+// - desktop-only commands answer `UNAVAILABLE`, which the UI already handles.
+
+import type { InvokeArgs, InvokeOptions } from "@tauri-apps/api/core";
+import { getLargeDocThresholdBytes } from "../largeDocThreshold";
+import {
+  createTogavsuApi,
+  TogavsuApiError,
+  type FetchLike,
+  type MatterFile,
+  type MatterSummary,
+  type TogavsuApi,
+  type WorkspaceDocument,
+} from "./togavsuApi";
+import { matterLabel, type TogavsuPickers } from "./togavsuPickers";
+import type { Host, HostCapabilities, HostEvent, HostInvoke, HostListen, PrintSource } from "./types";
+
+/** Thrown for a failed command; carries `code` like the shell's error payloads. */
+export class HostCommandError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HostCommandError";
+  }
+}
+
+export const UNAVAILABLE_CODE = "UNAVAILABLE";
+
+export const TOGAVSU_CAPABILITIES: HostCapabilities = Object.freeze({
+  pathOps: true,
+  legalBuilders: true,
+  print: true,
+  word: false,
+  windows: false,
+  nativeMenus: false,
+  updater: false,
+  crashReports: false,
+  mcpToggle: false,
+  folderScan: true,
+  fileGrants: true,
+  engine: true,
+  diagnostics: true,
+  revealInFolder: false,
+});
+
+/**
+ * Commands the module never serves: desktop windows, menus, Word, printers,
+ * the updater, crash reports, the MCP toggle and the file manager. They fail
+ * locally without a round trip.
+ */
+export const UNSUPPORTED_COMMANDS: ReadonlySet<string> = new Set([
+  "open_pdf_in_new_window_dialog",
+  "open_in_new_window",
+  "sync_native_menu_state",
+  "set_unsaved_state",
+  "reveal_file_grant",
+  "open_package_root",
+  "open_source_licenses",
+  "mcp_status",
+  "mcp_set_enabled",
+  "diagnostics_export_dialog",
+  "crash_report_save_dialog",
+  "crash_report_take_pending",
+  "crash_report_never_ask",
+  "crash_report_is_opted_out",
+  "crash_report_set_opted_out",
+  "print_status",
+  "print_list_printers",
+  "print_printer_capabilities",
+  "print_pdf",
+  "print_cancel",
+  "word_capability",
+  "word_convert_docx",
+  "word_reflow_pdf_to_docx",
+  "word_pdf_has_text_layer",
+  "pick_pdf_for_word",
+  "pick_docx_for_import",
+  "save_docx_dialog",
+  "convert_docx_for_add",
+  "engine_status",
+]);
+
+const HEADER_FILE_GRANT = "x-raio-file-grant";
+const HEADER_DIRECTORY_GRANT = "x-raio-directory-grant";
+const HEADER_SUGGESTED_NAME = "x-raio-suggested-name";
+const HEADER_FILE_NAME = "x-raio-file-name";
+const HEADER_DROPPED_PDF_SIZE = "x-raio-dropped-pdf-size";
+const HEADER_DROPPED_PDF_TOKEN = "x-raio-dropped-pdf-token";
+
+const BUILDER_COMMANDS = new Set(["build_production_set", "batch_cleanup", "build_filing_packet"]);
+
+export interface TogavsuHostOptions {
+  contextToken: string | null;
+  pickers: TogavsuPickers;
+  apiBase?: string | undefined;
+  fetch?: FetchLike | undefined;
+  /** Document id from the frame URL (`?doc=`), opened once at startup. */
+  startupDocumentId?: string | null | undefined;
+  openWindow?: ((url: string) => void) | undefined;
+  /** Opens a blank tab synchronously (inside the click) and returns it. */
+  openBlankTab?: (() => { location: { href: string }; close(): void } | null) | undefined;
+  /** Resolves a module path against the frame's URL. */
+  baseUri?: string | undefined;
+}
+
+export interface TogavsuHost extends Host {
+  readonly api: TogavsuApi;
+  /** Display text for an output target value (a matter for outputs). */
+  describeOutputTarget(value: string): string | null;
+  /** Asks for the matter that receives outputs; returns the field value. */
+  pickOutputTarget(): Promise<string | null>;
+}
+
+type Handler = (event: HostEvent<unknown>) => void;
+type LocalCommand = (args: InvokeArgs | undefined, options: InvokeOptions | undefined) => Promise<unknown>;
+
+/** Field value for a matter chosen as the output target. */
+const OUTPUT_TARGET_PREFIX = "togavsu-matter:";
+
+export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
+  const api = createTogavsuApi({
+    contextToken: options.contextToken,
+    apiBase: options.apiBase,
+    fetch: options.fetch,
+  });
+  const pickers = options.pickers;
+  const listeners = new Map<string, Set<Handler>>();
+  let eventId = 0;
+  let startupDocumentId = options.startupDocumentId ?? null;
+
+  // Local state that stands in for the shell's one-use tokens.
+  const outputTargets = new Map<string, MatterSummary>();
+  const protectedTargets = new Map<string, { matter_id: string; name: string }>();
+  const folderScans = new Map<string, MatterFile[]>();
+  const continuationFiles = new Map<string, string>();
+  const uploadOffsets = new Map<string, number>();
+  let tokenCounter = 0;
+
+  function nextToken(prefix: string): string {
+    tokenCounter += 1;
+    return `${prefix}-${Date.now().toString(36)}-${tokenCounter}`;
+  }
+
+  function emit(event: string, payload: unknown) {
+    const handlers = listeners.get(event);
+    if (!handlers) {
+      return;
+    }
+    eventId += 1;
+    for (const handler of [...handlers]) {
+      handler({ event, id: eventId, payload });
+    }
+  }
+
+  function rememberMatter(matter: MatterSummary): string {
+    outputTargets.set(matter.id, matter);
+    return `${OUTPUT_TARGET_PREFIX}${matter.id}`;
+  }
+
+  function matterIdFromTarget(value: unknown): string {
+    if (typeof value === "string" && value.startsWith(OUTPUT_TARGET_PREFIX)) {
+      return value.slice(OUTPUT_TARGET_PREFIX.length);
+    }
+    if (typeof value === "string" && outputTargets.has(value)) {
+      return value;
+    }
+    throw new HostCommandError(
+      "OUTPUT_TARGET_REQUIRED",
+      "Choose the matter that receives the outputs (Browse).",
+    );
+  }
+
+  function openedFromDocument(doc: WorkspaceDocument) {
+    const thresholdBytes = getLargeDocThresholdBytes();
+    return {
+      bytesToken: doc.size < thresholdBytes ? doc.id : null,
+      fileGrant: doc.id,
+      name: doc.name,
+      sizeBytes: doc.size,
+      thresholdBytes,
+    };
+  }
+
+  function pickedForAdd(doc: WorkspaceDocument) {
+    return { grant: doc.id, name: doc.name, sizeBytes: doc.size, source: "pdf" as const };
+  }
+
+  async function openPicked(files: readonly MatterFile[]) {
+    const opened: ReturnType<typeof pickedForAdd>[] = [];
+    const skipped: { name: string; message: string }[] = [];
+    for (const file of files) {
+      try {
+        opened.push(pickedForAdd(await api.openDocument(file.file_id, file.version_id)));
+      } catch (error) {
+        skipped.push({ name: file.name, message: errorMessage(error) });
+      }
+    }
+    return { files: opened, thresholdBytes: getLargeDocThresholdBytes(), skipped };
+  }
+
+  async function saveBytesAs(bytes: Uint8Array, suggestedName: string) {
+    const target = await pickers.pickSaveTarget({ title: "Save to a matter", suggestedName });
+    if (!target) {
+      return null;
+    }
+    const staged = await api.uploadBytes(target.name, bytes);
+    const saved = await api.saveDocumentAs(staged.id, { matterId: target.matter.id, name: target.name });
+    return { fileGrant: saved.id, name: target.name };
+  }
+
+  const local: Record<string, LocalCommand> = {
+    async open_pdf_dialog() {
+      const picked = await pickers.pickMatterFiles({ title: "Open a PDF", multiple: false });
+      const first = picked?.[0];
+      if (!first) {
+        return null;
+      }
+      return openedFromDocument(await api.openDocument(first.file.file_id, first.file.version_id));
+    },
+    async take_startup_pdf() {
+      const id = startupDocumentId;
+      startupDocumentId = null;
+      if (!id) {
+        return null;
+      }
+      return openedFromDocument(await api.getDocument(id));
+    },
+    async read_opened_pdf_bytes(args) {
+      return api.readContent(stringArg(args, "token"));
+    },
+    async read_pdf_range(args) {
+      const grant = stringArg(args, "grant");
+      const offset = numberArg(args, "offset");
+      const length = numberArg(args, "length");
+      try {
+        return await api.readContent(grant, { offset, length });
+      } catch (error) {
+        throw rangeError(error);
+      }
+    },
+    async pick_pdfs_for_add() {
+      const picked = await pickers.pickMatterFiles({ title: "Add PDFs", multiple: true });
+      if (!picked) {
+        return null;
+      }
+      return openPicked(picked.map((entry) => entry.file));
+    },
+    async scan_folder_for_add() {
+      const matter = await pickers.pickMatter({
+        title: "Add every PDF on a matter",
+        description: "Every PDF on the matter you pick is offered.",
+      });
+      if (!matter) {
+        return null;
+      }
+      const files = await api.listMatterFiles(matter.id);
+      const token = nextToken("scan");
+      folderScans.set(token, files);
+      return {
+        token,
+        folderName: matterLabel(matter),
+        totalPdfs: files.length,
+        topLevelPdfs: files.length,
+        subfolderPdfs: 0,
+        skippedNonPdf: 0,
+        skippedHidden: 0,
+        skippedLinks: 0,
+        permissionFailures: 0,
+        permissionFailureExamples: [],
+        truncated: false,
+      };
+    },
+    async claim_folder_scan(args) {
+      const token = stringArg(args, "token");
+      const files = folderScans.get(token);
+      folderScans.delete(token);
+      if (!files) {
+        throw new HostCommandError("SCAN_EXPIRED", "That matter scan is no longer available. Pick the matter again.");
+      }
+      return openPicked(files);
+    },
+    async pick_output_directory() {
+      const matter = await pickers.pickMatter({ title: "Pick the matter for outputs" });
+      if (!matter) {
+        return null;
+      }
+      const value = rememberMatter(matter);
+      return { grant: value, path: value };
+    },
+    async save_pdf_to_path(args, invokeOptions) {
+      const bytes = bytesArg(args);
+      const grant = headerValue(invokeOptions, HEADER_FILE_GRANT);
+      if (!grant) {
+        throw new HostCommandError("GRANT_NOT_FOUND", "This document has no working copy to save.");
+      }
+      try {
+        const saved = await api.saveDocument(grant, bytes);
+        const doc = await api.getDocument(saved.id).catch(() => null);
+        return { fileGrant: saved.id, name: doc?.name ?? "" };
+      } catch (error) {
+        if (error instanceof TogavsuApiError && error.code === "SAVE_AS_REQUIRED") {
+          const doc = await api.getDocument(grant).catch(() => null);
+          return saveBytesAs(bytes, doc?.name ?? "Document.pdf");
+        }
+        throw error;
+      }
+    },
+    async save_pdf_dialog(args, invokeOptions) {
+      const bytes = bytesArg(args);
+      const suggestedName = headerValue(invokeOptions, HEADER_SUGGESTED_NAME) ?? "Document.pdf";
+      return saveBytesAs(bytes, suggestedName);
+    },
+    async save_pdf_into_dir(args, invokeOptions) {
+      const bytes = bytesArg(args);
+      const matterId = matterIdFromTarget(headerValue(invokeOptions, HEADER_DIRECTORY_GRANT));
+      const name = headerValue(invokeOptions, HEADER_FILE_NAME) ?? "Document.pdf";
+      const staged = await api.uploadBytes(name, bytes);
+      const saved = await api.saveDocumentAs(staged.id, { matterId, name });
+      return { fileGrant: saved.id, name };
+    },
+    async save_pdf_copy_dialog(args) {
+      const sourceGrant = stringArg(args, "sourceGrant");
+      const suggestedName = optionalString(args, "suggestedName") ?? "Document.pdf";
+      const target = await pickers.pickSaveTarget({ title: "Save a copy to a matter", suggestedName });
+      if (!target) {
+        return null;
+      }
+      const saved = await api.saveDocumentAs(sourceGrant, { matterId: target.matter.id, name: target.name });
+      return { fileGrant: saved.id, name: target.name };
+    },
+    async save_pdf_copy_into_dir(args) {
+      const sourceGrant = stringArg(args, "sourceGrant");
+      const matterId = matterIdFromTarget(stringArg(args, "directoryGrant"));
+      const name = optionalString(args, "fileName") ?? "Document.pdf";
+      const saved = await api.saveDocumentAs(sourceGrant, { matterId, name });
+      return { fileGrant: saved.id, name };
+    },
+    async dropped_pdf_begin(_args, invokeOptions) {
+      const name = headerValue(invokeOptions, HEADER_FILE_NAME) ?? "Dropped.pdf";
+      const size = Number(headerValue(invokeOptions, HEADER_DROPPED_PDF_SIZE) ?? "0");
+      const uploadId = await api.uploadBegin(name, Number.isFinite(size) ? size : 0);
+      uploadOffsets.set(uploadId, 0);
+      return uploadId;
+    },
+    async dropped_pdf_append(args, invokeOptions) {
+      const uploadId = requiredHeader(invokeOptions, HEADER_DROPPED_PDF_TOKEN);
+      const chunk = bytesArg(args);
+      const offset = uploadOffsets.get(uploadId) ?? 0;
+      await api.uploadChunk(uploadId, offset, chunk);
+      uploadOffsets.set(uploadId, offset + chunk.byteLength);
+      return null;
+    },
+    async dropped_pdf_finish(_args, invokeOptions) {
+      const uploadId = requiredHeader(invokeOptions, HEADER_DROPPED_PDF_TOKEN);
+      uploadOffsets.delete(uploadId);
+      return openedFromDocument(await api.uploadFinish(uploadId));
+    },
+    async dropped_pdf_abort(_args, invokeOptions) {
+      const uploadId = requiredHeader(invokeOptions, HEADER_DROPPED_PDF_TOKEN);
+      uploadOffsets.delete(uploadId);
+      await api.uploadAbort(uploadId);
+      return null;
+    },
+    async pick_protected_output_target(args) {
+      const suggestedName = optionalString(args, "suggestedName") ?? "Protected.pdf";
+      const target = await pickers.pickSaveTarget({ title: "Save the protected copy to a matter", suggestedName });
+      if (!target) {
+        return null;
+      }
+      const targetToken = nextToken("protect");
+      protectedTargets.set(targetToken, { matter_id: target.matter.id, name: target.name });
+      return { targetToken, name: target.name };
+    },
+    async release_protected_output_target(args) {
+      return protectedTargets.delete(stringArg(args, "targetToken"));
+    },
+    async protect_to_target(args) {
+      const { targetToken, ...rest } = objectArgs(args);
+      const target = typeof targetToken === "string" ? protectedTargets.get(targetToken) : undefined;
+      if (!target) {
+        throw new HostCommandError("TARGET_NOT_FOUND", "Choose where the protected copy goes, then try again.");
+      }
+      protectedTargets.delete(targetToken as string);
+      return remote("protect_to_target", { ...rest, target }, undefined);
+    },
+    async read_production_continuation(args) {
+      const directoryGrant = stringArg(args, "directoryGrant");
+      const matterId = matterIdFromTarget(directoryGrant);
+      const matter = outputTargets.get(matterId);
+      const picked = await pickers.pickMatterFiles({
+        title: `Pick the prior production package${matter ? ` on ${matterLabel(matter)}` : ""}`,
+        multiple: false,
+        accept: (file) => /\.(zip|json)$/i.test(file.name),
+      });
+      const file = picked?.[0]?.file;
+      if (!file) {
+        throw new HostCommandError("CANCELLED", "No prior production package was picked.");
+      }
+      continuationFiles.set(directoryGrant, file.file_id);
+      return remote("read_production_continuation", { file_id: file.file_id }, undefined);
+    },
+    async engine_start() {
+      const response = await remote("engine_start", {}, undefined);
+      return response;
+    },
+    async engine_stop() {
+      return null;
+    },
+  };
+
+  /** Builders take `{"matter_id"}` in place of an output folder path. */
+  function translateBuilderArgs(command: string, args: Record<string, unknown>): Record<string, unknown> {
+    const translate = (record: Record<string, unknown>) => {
+      const next: Record<string, unknown> = { ...record };
+      if ("outputDir" in next) {
+        next.outputDir = { matter_id: matterIdFromTarget(next.outputDir) };
+      }
+      if (command === "build_production_set" && typeof next.continueFrom === "string") {
+        const fileId = continuationFiles.get(next.continueFrom);
+        next.continueFrom = fileId ? { file_id: fileId } : null;
+      }
+      return next;
+    };
+    if (args.args && typeof args.args === "object" && !Array.isArray(args.args)) {
+      return { ...args, args: translate(args.args as Record<string, unknown>) };
+    }
+    return translate(args);
+  }
+
+  async function remote(
+    command: string,
+    args: InvokeArgs | undefined,
+    invokeOptions: InvokeOptions | undefined,
+  ): Promise<unknown> {
+    const path = `/host/${encodeURIComponent(command)}`;
+    let init: RequestInit;
+    if (args instanceof Uint8Array || args instanceof ArrayBuffer || Array.isArray(args)) {
+      const bytes = args instanceof Uint8Array
+        ? args
+        : args instanceof ArrayBuffer
+          ? new Uint8Array(args)
+          : Uint8Array.from(args as number[]);
+      init = {
+        method: "POST",
+        headers: { ...plainHeaders(invokeOptions), "Content-Type": "application/pdf" },
+        body: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
+      };
+    } else {
+      let body = (args ?? {}) as Record<string, unknown>;
+      if (BUILDER_COMMANDS.has(command)) {
+        body = translateBuilderArgs(command, body);
+      }
+      init = {
+        method: "POST",
+        headers: { ...plainHeaders(invokeOptions), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      };
+    }
+
+    let response: Response;
+    try {
+      response = await api.request(path, init);
+    } catch (error) {
+      if (error instanceof TogavsuApiError && error.status === 404 && error.code === UNAVAILABLE_CODE) {
+        throw unavailable(command);
+      }
+      throw toCommandError(error);
+    }
+
+    let result: unknown;
+    if (response.status === 202) {
+      const accepted = (await response.json()) as { job_id?: unknown };
+      if (typeof accepted.job_id !== "string") {
+        throw new HostCommandError("BAD_RESPONSE", "The PDF module started a job without an id.");
+      }
+      try {
+        result = await api.followJob(accepted.job_id, { onEvent: emit });
+      } catch (error) {
+        throw toCommandError(error);
+      }
+    } else {
+      result = await readBody(response);
+    }
+    return BUILDER_COMMANDS.has(command) ? publishedOutputsAsNames(result) : result;
+  }
+
+  const invoke: HostInvoke = async <T>(
+    command: string,
+    args?: InvokeArgs,
+    invokeOptions?: InvokeOptions,
+  ): Promise<T> => {
+    if (UNSUPPORTED_COMMANDS.has(command)) {
+      throw unavailable(command);
+    }
+    const handler = local[command];
+    try {
+      if (handler) {
+        return (await handler(args, invokeOptions)) as T;
+      }
+      return (await remote(command, args, invokeOptions)) as T;
+    } catch (error) {
+      throw toCommandError(error);
+    }
+  };
+
+  const listen: HostListen = async <T>(event: string, handler: (event: HostEvent<T>) => void) => {
+    let handlers = listeners.get(event);
+    if (!handlers) {
+      handlers = new Set();
+      listeners.set(event, handlers);
+    }
+    const entry = handler as Handler;
+    handlers.add(entry);
+    return () => {
+      handlers?.delete(entry);
+    };
+  };
+
+  const openWindow = options.openWindow ?? ((url: string) => {
+    window.open(url, "_blank", "noopener,noreferrer");
+  });
+
+  const openBlankTab = options.openBlankTab ?? (() => window.open("about:blank", "_blank"));
+  const baseUri = () => options.baseUri ?? document.baseURI;
+
+  return {
+    kind: "togavsu",
+    capabilities: TOGAVSU_CAPABILITIES,
+    api,
+    engineFetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+      api.engineFetch(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init)) as typeof fetch,
+    invoke,
+    listen,
+    async openExternal(url: string) {
+      openWindow(url);
+    },
+    describeOutputTarget(value: string) {
+      if (!value) {
+        return null;
+      }
+      const id = value.startsWith(OUTPUT_TARGET_PREFIX) ? value.slice(OUTPUT_TARGET_PREFIX.length) : value;
+      const matter = outputTargets.get(id);
+      return matter ? `Matter ${matterLabel(matter)}` : null;
+    },
+    async printInNewTab(source: PrintSource) {
+      // Open the tab inside the click so the browser allows it, then point it
+      // at the one-time print URL once the module has made it.
+      const tab = openBlankTab();
+      try {
+        const url = new URL(await api.printUrl(source), baseUri()).href;
+        if (tab) {
+          tab.location.href = url;
+        } else {
+          openWindow(url);
+        }
+      } catch (error) {
+        tab?.close();
+        throw toCommandError(error);
+      }
+    },
+    async pickOutputTarget() {
+      const matter = await pickers.pickMatter({ title: "Pick the matter for outputs" });
+      return matter ? rememberMatter(matter) : null;
+    },
+  };
+}
+
+/**
+ * Builders answer with published outputs as `{document_id, file_id, name}`
+ * where the shell gave paths; the UI shows them by name.
+ */
+export function publishedOutputsAsNames(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(publishedOutputsAsNames);
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (typeof record.document_id === "string" && typeof record.name === "string") {
+      return record.name;
+    }
+    const next: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(record)) {
+      next[key] = publishedOutputsAsNames(entry);
+    }
+    return next;
+  }
+  return value;
+}
+
+async function readBody(response: Response): Promise<unknown> {
+  if (response.status === 204) {
+    return null;
+  }
+  const type = response.headers.get("Content-Type") ?? "";
+  if (type.includes("json")) {
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+  }
+  return response.arrayBuffer();
+}
+
+function plainHeaders(options: InvokeOptions | undefined): Record<string, string> {
+  const headers = options?.headers;
+  if (!headers) {
+    return {};
+  }
+  if (headers instanceof Headers) {
+    return Object.fromEntries(headers.entries());
+  }
+  if (Array.isArray(headers)) {
+    return Object.fromEntries(headers);
+  }
+  return { ...(headers as Record<string, string>) };
+}
+
+function headerValue(options: InvokeOptions | undefined, name: string): string | null {
+  const headers = plainHeaders(options);
+  const key = Object.keys(headers).find((entry) => entry.toLowerCase() === name);
+  if (!key) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(headers[key]!);
+  } catch {
+    return headers[key]!;
+  }
+}
+
+function requiredHeader(options: InvokeOptions | undefined, name: string): string {
+  const value = headerValue(options, name);
+  if (!value) {
+    throw new HostCommandError("BAD_REQUEST", `Missing ${name}.`);
+  }
+  return value;
+}
+
+function objectArgs(args: InvokeArgs | undefined): Record<string, unknown> {
+  if (args && typeof args === "object" && !(args instanceof Uint8Array) && !(args instanceof ArrayBuffer) && !Array.isArray(args)) {
+    return args as Record<string, unknown>;
+  }
+  return {};
+}
+
+function stringArg(args: InvokeArgs | undefined, name: string): string {
+  const value = objectArgs(args)[name];
+  if (typeof value !== "string" || !value) {
+    throw new HostCommandError("BAD_REQUEST", `Missing ${name}.`);
+  }
+  return value;
+}
+
+function optionalString(args: InvokeArgs | undefined, name: string): string | null {
+  const value = objectArgs(args)[name];
+  return typeof value === "string" && value ? value : null;
+}
+
+function numberArg(args: InvokeArgs | undefined, name: string): number {
+  const value = objectArgs(args)[name];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new HostCommandError("BAD_REQUEST", `Missing ${name}.`);
+  }
+  return value;
+}
+
+function bytesArg(args: InvokeArgs | undefined): Uint8Array {
+  if (args instanceof Uint8Array) {
+    return args;
+  }
+  if (args instanceof ArrayBuffer) {
+    return new Uint8Array(args);
+  }
+  if (Array.isArray(args)) {
+    return Uint8Array.from(args as number[]);
+  }
+  throw new HostCommandError("BAD_REQUEST", "Expected PDF bytes.");
+}
+
+function unavailable(command: string): HostCommandError {
+  return new HostCommandError(UNAVAILABLE_CODE, `${command} is not available in the Togavsu PDF module.`);
+}
+
+function rangeError(error: unknown): unknown {
+  if (error instanceof TogavsuApiError) {
+    if (error.status === 416) {
+      return new HostCommandError("OUT_OF_BOUNDS", error.message);
+    }
+    if (error.status === 404) {
+      return new HostCommandError("GRANT_NOT_FOUND", error.message);
+    }
+    if (error.code === "FILE_CHANGED" || error.status === 409 || error.status === 412) {
+      return new HostCommandError("FILE_CHANGED", error.message);
+    }
+  }
+  return toCommandError(error);
+}
+
+function toCommandError(error: unknown): unknown {
+  if (error instanceof HostCommandError) {
+    return error;
+  }
+  if (error instanceof TogavsuApiError) {
+    return new HostCommandError(error.code, error.message);
+  }
+  return error;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "The file could not be opened.";
+}

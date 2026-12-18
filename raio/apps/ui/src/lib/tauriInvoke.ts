@@ -12,6 +12,7 @@
  */
 
 import type { InvokeArgs, InvokeOptions } from "@tauri-apps/api/core";
+import { hostInvoke } from "./host";
 
 /**
  * Mirrors the real `@tauri-apps/api/core` `invoke` signature (including the
@@ -35,8 +36,9 @@ export async function getTauriInvoke(): Promise<TauriInvoke> {
     return window.__RAIOPDF_TEST_TAURI_INVOKE__;
   }
 
-  const { invoke } = await import("@tauri-apps/api/core");
-  return invoke;
+  // Togavsu: resolve through the host layer (the Tauri shell on the desktop,
+  // the module server in the togavsu build).
+  return hostInvoke();
 }
 
 export function hasTestInvoke(): boolean {

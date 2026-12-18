@@ -1,0 +1,293 @@
+// Togavsu: new file. A small stand-in for Togavsu and the PDF module, for the
+// browser smoke test. It serves the module UI build under /m/pdf/app/ with the
+// core's sandbox CSP (so the app runs in an opaque origin), a parent page that
+// frames it, and a fake /m/pdf/api/ that follows docs/contracts/host-api.md.
+// Synthetic data only (the core's fixture firm).
+
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+
+export const CONTEXT_TOKEN = "smoke-context-token";
+export const SANDBOX =
+  "allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation";
+
+const MATTER = { id: "matter-0001", number: "2026-0001", name: "Sample v. Placeholder" };
+
+const CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+  ".ttf": "font/ttf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+};
+
+/**
+ * @param {{ distDir: string, fixturePdf: Uint8Array, fixtureName?: string }} options
+ */
+export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Complaint.pdf" }) {
+  const state = {
+    /** Requests to /m/pdf/api/ that arrived without the context token. */
+    missingToken: [],
+    /** Every API request: method and path (never the token). */
+    apiRequests: [],
+    /** Bodies posted to POST /documents/doc-1/save. */
+    saves: [],
+    prefs: new Map(),
+    prefWrites: [],
+  };
+
+  const doc = {
+    id: "doc-1",
+    name: fixtureName,
+    size: fixturePdf.byteLength,
+    matter_id: MATTER.id,
+    file_id: "file-1",
+    version_id: "version-1",
+    attorney_only: false,
+  };
+
+  const server = createServer((request, response) => {
+    handle(request, response).catch((error) => {
+      response.writeHead(500, { "Content-Type": "text/plain" });
+      response.end(String(error?.stack ?? error));
+    });
+  });
+
+  async function handle(request, response) {
+    const url = new URL(request.url ?? "/", "http://module.test");
+    const pathname = url.pathname;
+
+    if (pathname === "/" || pathname === "/index.html") {
+      // The parent page: Togavsu's module frame, sandboxed like the core's.
+      const frameSrc = `/m/pdf/app/?doc=${doc.id}&context=${encodeURIComponent(CONTEXT_TOKEN)}`;
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(`<!doctype html><html><head><title>Togavsu</title>
+<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style></head>
+<body><iframe id="module" title="PDF" sandbox="${SANDBOX}" src="${frameSrc}"></iframe></body></html>`);
+      return;
+    }
+
+    if (pathname.startsWith("/m/pdf/app")) {
+      await serveApp(pathname, response);
+      return;
+    }
+
+    if (pathname.startsWith("/m/pdf/api/")) {
+      await serveApi(request, response, pathname.slice("/m/pdf/api".length), url);
+      return;
+    }
+
+    response.writeHead(404, { "Content-Type": "text/plain" });
+    response.end("not found");
+  }
+
+  async function serveApp(pathname, response) {
+    let relative = pathname.replace(/^\/m\/pdf\/app\/?/, "");
+    if (!relative) {
+      relative = "index.html";
+    }
+    const filePath = path.join(distDir, relative);
+    if (!filePath.startsWith(distDir)) {
+      response.writeHead(403).end();
+      return;
+    }
+    let bytes;
+    try {
+      const info = await stat(filePath);
+      bytes = await readFile(info.isDirectory() ? path.join(filePath, "index.html") : filePath);
+    } catch {
+      response.writeHead(404, appHeaders("text/plain"));
+      response.end("not found");
+      return;
+    }
+    response.writeHead(200, appHeaders(CONTENT_TYPES[path.extname(filePath)] ?? "application/octet-stream"));
+    response.end(bytes);
+  }
+
+  function appHeaders(contentType) {
+    return {
+      "Content-Type": contentType,
+      // The core serves module pages with a sandbox CSP and never allow-same-origin.
+      "Content-Security-Policy": `sandbox ${SANDBOX}`,
+      // The frame's origin is opaque ("null"): module scripts, fonts and the
+      // pdf.js worker load in CORS mode.
+      "Access-Control-Allow-Origin": "*",
+      "Cache-Control": "no-store",
+    };
+  }
+
+  function apiHeaders(extra = {}) {
+    return {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Expose-Headers": "Content-Range, Content-Length",
+      "Cache-Control": "no-store",
+      ...extra,
+    };
+  }
+
+  function json(response, status, value) {
+    response.writeHead(status, apiHeaders({ "Content-Type": "application/json" }));
+    response.end(JSON.stringify(value));
+  }
+
+  function apiError(response, status, code, message = code) {
+    json(response, status, { error: { code, message } });
+  }
+
+  async function readBody(request) {
+    const chunks = [];
+    for await (const chunk of request) {
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  async function serveApi(request, response, route, url) {
+    const method = request.method ?? "GET";
+    if (method === "OPTIONS") {
+      response.writeHead(204, apiHeaders({
+        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
+        "Access-Control-Allow-Headers": request.headers["access-control-request-headers"] ?? "*",
+        "Access-Control-Max-Age": "600",
+      }));
+      response.end();
+      return;
+    }
+
+    state.apiRequests.push(`${method} ${route}`);
+    if (request.headers["x-togavsu-context-token"] !== CONTEXT_TOKEN) {
+      state.missingToken.push(`${method} ${route}`);
+      apiError(response, 401, "CONTEXT_REQUIRED");
+      return;
+    }
+    if (url.search.includes(CONTEXT_TOKEN)) {
+      state.missingToken.push(`token in URL: ${method} ${route}`);
+    }
+
+    if (method === "GET" && route === "/prefs") {
+      json(response, 200, Object.fromEntries(state.prefs));
+      return;
+    }
+    const prefMatch = /^\/prefs\/([^/]+)$/.exec(route);
+    if (prefMatch) {
+      const key = decodeURIComponent(prefMatch[1]);
+      if (method === "PUT") {
+        const value = (await readBody(request)).toString("utf8");
+        state.prefs.set(key, value);
+        state.prefWrites.push(key);
+        response.writeHead(204, apiHeaders());
+        response.end();
+        return;
+      }
+      if (method === "DELETE") {
+        state.prefs.delete(key);
+        response.writeHead(204, apiHeaders());
+        response.end();
+        return;
+      }
+    }
+
+    if (method === "GET" && route === "/matters") {
+      json(response, 200, [MATTER]);
+      return;
+    }
+    if (method === "GET" && route === `/matters/${MATTER.id}/files`) {
+      json(response, 200, [{
+        file_id: doc.file_id,
+        version_id: doc.version_id,
+        name: doc.name,
+        size: doc.size,
+        attorney_only: false,
+        updated_at: "2026-12-18T00:00:00Z",
+      }]);
+      return;
+    }
+
+    if (method === "POST" && route === "/documents") {
+      json(response, 200, doc);
+      return;
+    }
+    if (method === "GET" && route === `/documents/${doc.id}`) {
+      json(response, 200, { ...doc, dirty: false });
+      return;
+    }
+    if (method === "GET" && route === `/documents/${doc.id}/content`) {
+      serveRange(request, response, fixturePdf);
+      return;
+    }
+    if (method === "POST" && route === `/documents/${doc.id}/save`) {
+      const body = await readBody(request);
+      state.saves.push(new Uint8Array(body));
+      json(response, 200, { id: doc.id, file_id: doc.file_id, version_id: `version-${state.saves.length + 1}` });
+      return;
+    }
+
+    const hostMatch = /^\/host\/([a-z_]+)$/.exec(route);
+    if (method === "POST" && hostMatch) {
+      const command = hostMatch[1];
+      const body = await readBody(request);
+      if (command === "diagnostics_record_event") {
+        json(response, 200, null);
+        return;
+      }
+      if (command === "diagnostics_scrub_text") {
+        json(response, 200, JSON.parse(body.toString("utf8") || "{}").text ?? "");
+        return;
+      }
+      if (command === "path_ops_status") {
+        json(response, 200, {
+          ops: [],
+          toolchain: { qpdf: false, ghostscript: false, ocrmypdf: false, node: false },
+          filingSteps: {},
+        });
+        return;
+      }
+      if (command === "engine_start") {
+        json(response, 200, { baseUrl: "/m/pdf/api/engine", authToken: "", disabled: true });
+        return;
+      }
+      apiError(response, 404, "UNAVAILABLE", `${command} is not served by the smoke server.`);
+      return;
+    }
+
+    apiError(response, 404, "NOT_FOUND");
+  }
+
+  function serveRange(request, response, bytes) {
+    const range = /^bytes=(\d+)-(\d+)?$/.exec(request.headers.range ?? "");
+    if (!range) {
+      response.writeHead(200, apiHeaders({ "Content-Type": "application/pdf", "Content-Length": String(bytes.byteLength) }));
+      response.end(Buffer.from(bytes));
+      return;
+    }
+    const start = Number(range[1]);
+    const end = Math.min(range[2] === undefined ? bytes.byteLength - 1 : Number(range[2]), bytes.byteLength - 1);
+    if (start >= bytes.byteLength || start > end) {
+      response.writeHead(416, apiHeaders({ "Content-Range": `bytes */${bytes.byteLength}` }));
+      response.end();
+      return;
+    }
+    response.writeHead(206, apiHeaders({
+      "Content-Type": "application/pdf",
+      "Content-Range": `bytes ${start}-${end}/${bytes.byteLength}`,
+      "Content-Length": String(end - start + 1),
+    }));
+    response.end(Buffer.from(bytes.subarray(start, end + 1)));
+  }
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const origin = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+
+  return {
+    origin,
+    state,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}

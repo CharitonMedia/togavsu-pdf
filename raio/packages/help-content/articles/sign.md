@@ -4,6 +4,7 @@ title: Sign
 group: edit
 summary: Place a signature on a page — drawn by hand or from an image.
 order: 50
+moduleNote: "In Togavsu, saved signatures are kept with your Togavsu account. Only you can use them."
 ---
 
 # Sign

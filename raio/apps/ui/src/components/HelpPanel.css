@@ -222,3 +222,13 @@
     scroll-behavior: auto;
   }
 }
+
+/* Togavsu: the module note at the top of an article in the module build. */
+.help-panel__module-note {
+  margin: 0 0 var(--space-3);
+  border-left: 3px solid var(--border);
+  padding: var(--space-2) var(--space-3);
+  background: var(--hover-ground);
+  color: var(--body);
+  font-size: var(--text-sm);
+}

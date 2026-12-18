@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Togavsu: module UI build output (vite --mode togavsu)
+dist-togavsu/
 coverage/
 .turbo/
 .vite/

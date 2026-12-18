@@ -8,6 +8,10 @@ import {
   type ExhibitIdentifierStyle,
   type ExhibitLabelLayout,
 } from "./exhibitLabels";
+// Togavsu: preferences go through the host storage shim.
+import { appLocalStorage } from "./host/hostStorage";
+import { isTogavsuHost } from "./host";
+import { withMemoryLock } from "./host/locks";
 
 /**
  * Stored exhibit-stamp templates and their counters.
@@ -354,6 +358,11 @@ const STORE_LOCK_NAME = "raiopdf.exhibit-stamps.v1";
  * revision check remains as the best-effort fallback guard.
  */
 function withStoreLock<T>(run: () => T): Promise<T> {
+  // Togavsu: the module frame is an opaque origin, where Web Locks refuse
+  // requests; one frame needs only an in-memory lock.
+  if (isTogavsuHost()) {
+    return withMemoryLock(STORE_LOCK_NAME, run);
+  }
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
 
   if (!locks?.request) {
@@ -453,7 +462,8 @@ function readRaw(): string | null {
   }
 
   try {
-    return window.localStorage.getItem(STORAGE_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    return appLocalStorage().getItem(STORAGE_KEY);
   } catch {
     return null;
   }
@@ -483,7 +493,8 @@ function writeStore(serialized: string): boolean {
   }
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, serialized);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    appLocalStorage().setItem(STORAGE_KEY, serialized);
     return true;
   } catch {
     return false;

@@ -189,6 +189,7 @@ import {
 } from "./lib/pdfRangeTransport";
 import {
   filePort,
+  hasHostFiles, // Togavsu
   hashFileForGrant,
   isFileChangedError,
   openFileInNewWindow,
@@ -208,6 +209,8 @@ import {
   materializeDroppedFileGrant,
   materializePdfBytesGrant,
 } from "./lib/dropMaterialize";
+// Togavsu: runtime features come from the host layer.
+import { getHost, hostCapabilities, hostInvoke, isTogavsuHost, type PrintSource } from "./lib/host";
 import {
   addFolderFilesForAdd,
   fileAddBatchMessage,
@@ -1289,7 +1292,8 @@ export function App() {
   // error); the click-time deep capability check remains the real gate.
   const [wordAvailable, setWordAvailable] = useState(true);
   useEffect(() => {
-    if (!isPathOpsRuntime()) {
+    // Togavsu: Word is a host capability (desktop only).
+    if (!hostCapabilities().word) {
       return;
     }
     let cancelled = false;
@@ -1329,7 +1333,7 @@ export function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const status = await invoke<{ enabled: boolean; path: string | null }>(
           "mcp_status",
         );
@@ -1395,7 +1399,7 @@ export function App() {
     // click wins) instead of racing a create against a remove.
     mcpToggleChainRef.current = mcpToggleChainRef.current.then(async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("mcp_set_enabled", { enabled: next });
         if (mcpToggleRequestRef.current === requestId) {
           setMcpEnabled(next);
@@ -1404,7 +1408,7 @@ export function App() {
       } catch {
         // Best-effort resync to the persisted truth on failure.
         try {
-          const { invoke } = await import("@tauri-apps/api/core");
+          const invoke = hostInvoke(); // Togavsu: through the host layer
           const status = await invoke<{ enabled: boolean; path: string | null }>(
             "mcp_status",
           );
@@ -1425,7 +1429,7 @@ export function App() {
     setDiagnosticsStatus("Preparing diagnostics...");
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const result = await invoke<{ path: string } | null>("diagnostics_export_dialog");
         setDiagnosticsStatus(result ? `Saved to ${result.path}` : "Export canceled.");
       } catch {
@@ -1635,11 +1639,12 @@ export function App() {
     void handleCheckForUpdates("auto");
   }, [handleCheckForUpdates]);
   const handleSaveCrashReport = useCallback(async (): Promise<string | null> => {
-    if (!isTauriRuntime() || !crashReportPayload) {
+    // Togavsu: crash reports are a host capability (desktop only).
+    if (!hostCapabilities().crashReports || !crashReportPayload) {
       return null;
     }
 
-    const { invoke } = await import("@tauri-apps/api/core");
+    const invoke = hostInvoke(); // Togavsu: through the host layer
     const result = await invoke<{ path: string } | null>("crash_report_save_dialog", {
       payload: crashReportPayload,
     });
@@ -1650,7 +1655,8 @@ export function App() {
     // layer records as an unclean shutdown. Skip the crash-report prompt in e2e
     // builds so its scrim modal never blocks the harness at startup. `MODE` is
     // inlined at build time, so this is a no-op (and stripped) in shipped builds.
-    if (!isTauriRuntime() || import.meta.env.MODE === "e2e") {
+    // Togavsu: crash reports are a host capability (desktop only).
+    if (!hostCapabilities().crashReports || import.meta.env.MODE === "e2e") {
       return;
     }
 
@@ -1658,7 +1664,7 @@ export function App() {
 
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const payload = await invoke<CrashReportPayload | null>(
           "crash_report_take_pending",
         );
@@ -1702,7 +1708,7 @@ export function App() {
   const handleNeverAskCrashReport = useCallback(() => {
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("crash_report_never_ask");
         setCrashReportPayload(null);
         setCrashReportOpenStatus(null);
@@ -1725,7 +1731,7 @@ export function App() {
         MISSING_GRANT_MESSAGE,
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         indexLocation: string | null;
@@ -1776,7 +1782,7 @@ export function App() {
         "Batch cleanup needs PDFs opened from local desktop paths.",
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         reportPdf: string;
@@ -1837,7 +1843,7 @@ export function App() {
         "Filing packet needs PDFs opened from local desktop paths.",
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         outputs: string[];
@@ -2859,7 +2865,8 @@ export function App() {
     }
 
     const source = document.source;
-    if (source?.kind !== "rangeFile" || !isTauriRuntime()) {
+    // Togavsu: any host that stages files (the shell, or the module's uploads).
+    if (source?.kind !== "rangeFile" || !hasHostFiles()) {
       return;
     }
 
@@ -4103,7 +4110,9 @@ export function App() {
       });
     };
 
-    if (!isTauriRuntime()) {
+    // Togavsu: only the desktop gets OS "open this file" events; the module
+    // drains its one startup document (`?doc=`) and stops.
+    if (!hostCapabilities().windows) {
       drainPendingFiles();
       return () => {
         disposed = true;
@@ -4189,7 +4198,8 @@ export function App() {
 
   // Folder add needs a shell folder picker and real paths; the browser build
   // hides the entry point rather than offering one that cannot work.
-  const folderAddSupported = isTauriRuntime();
+  // Togavsu: folder scan is a host capability (a matter in the module).
+  const folderAddSupported = hostCapabilities().folderScan;
 
   /**
    * Folder add for the package workspaces. Same return contract as their file
@@ -4385,7 +4395,17 @@ export function App() {
       // Size-check BEFORE reading [R2-4]: an above-threshold drop becomes a
       // rangeFile source and is never arrayBuffer()ed — a real streamed open,
       // superseding the interim "too large to open this way" gate.
-      void readBrowserFileSource(file)
+      // Togavsu: the module uploads a dropped file to its work folder and
+      // opens it unsaved; Save then asks which matter it goes on.
+      const opened = isTogavsuHost()
+        ? materializeDroppedFileGrant(file).then((source) => {
+          if (!source) {
+            throw new Error("The dropped PDF could not be uploaded.");
+          }
+          return source;
+        })
+        : readBrowserFileSource(file);
+      void opened
         .then(openFileSource)
         .catch((error: unknown) => {
           setErrorWithDiagnostic(
@@ -5092,10 +5112,28 @@ export function App() {
     );
   }, [activeTabId, document.source, documentTabs, editingSyncedSource, moveActiveTabToNewWindow, setError]);
 
+  // Togavsu: the module frame can't call window.print() (no allow-modals) and
+  // has no printers; it opens the PDF in a new tab for the browser to print.
+  const printInModuleTab = useCallback((source: PrintSource) => {
+    const print = getHost().printInNewTab;
+    if (!print) {
+      return;
+    }
+    void print(source).catch((error: unknown) => {
+      setErrorWithDiagnostic("print.failed", error, "The document could not be opened for printing.");
+    });
+  }, [setErrorWithDiagnostic]);
+
   const printDocument = useCallback(() => {
     if (streamedDocument) {
       if (editing.hasUnsavedEdits) {
         setError("Save the pending edits before printing this very large document.");
+        return;
+      }
+
+      // Togavsu: print the working copy in a new tab.
+      if (pathOpsGrant && isTogavsuHost()) {
+        printInModuleTab({ documentId: pathOpsGrant });
         return;
       }
 
@@ -5137,11 +5175,22 @@ export function App() {
       hasUnsavedEdits: editing.hasUnsavedEdits,
     });
     if (route.via === "path-ops") {
+      // Togavsu: print the saved working copy in a new tab.
+      if (isTogavsuHost()) {
+        printInModuleTab({ documentId: route.grant });
+        return;
+      }
       setPrintDialogOpen(true);
       return;
     }
     if (route.via === "save-first") {
       setError("Save your changes before printing — printing sends the saved file.");
+      return;
+    }
+
+    // Togavsu: an in-memory document with no working copy prints its bytes.
+    if (isTogavsuHost()) {
+      printInModuleTab({ bytes: document.bytes, name: document.fileName ?? "Document.pdf" });
       return;
     }
 
@@ -5156,10 +5205,12 @@ export function App() {
   }, [
     document.bytes,
     document.dirty,
+    document.fileName, // Togavsu: used by the module's print tab
     document.filePath,
     document.source,
     editing.hasUnsavedEdits,
     pathOpsGrant,
+    printInModuleTab, // Togavsu
     setError,
     streamedDocument,
   ]);
@@ -8747,7 +8798,8 @@ export function App() {
   }, [handleNativeMenuCommand]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    // Togavsu: native menus are a host capability (desktop only).
+    if (!hostCapabilities().nativeMenus) {
       return;
     }
 
@@ -8774,7 +8826,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    // Togavsu: native menus are a host capability (desktop only).
+    if (!hostCapabilities().nativeMenus) {
       return;
     }
 
@@ -8835,6 +8888,20 @@ export function App() {
    * count, so no snapshot transition can be missed.
    */
   const lastReportedUnsavedRef = useRef<boolean | null>(null);
+  // Togavsu: the module frame guards unsaved work with `beforeunload`.
+  const unsavedWorkRef = useRef(false);
+  useEffect(() => {
+    if (hostCapabilities().windows) {
+      return;
+    }
+    const guard = (event: BeforeUnloadEvent) => {
+      if (unsavedWorkRef.current) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, []);
   useEffect(() => {
     const unsaved = hasUnsavedWork({
       tabDirtyFlags: documentTabs.map((tab) => tab.document.dirty),
@@ -8847,7 +8914,9 @@ export function App() {
       activeTabPendingRedactionCount: pendingRedactions.length,
       stashedBackgroundTabCount: tabEditingSnapshotsRef.current.size,
     });
-    if (!isTauriRuntime() || lastReportedUnsavedRef.current === unsaved) {
+    // Togavsu: without desktop windows, `beforeunload` is the quit guard.
+    unsavedWorkRef.current = unsaved;
+    if (!hostCapabilities().windows || lastReportedUnsavedRef.current === unsaved) {
       return;
     }
 
@@ -9201,7 +9270,8 @@ export function App() {
             onAddFile={openBatchCleanupFile}
             onAddFolder={folderAddSupported ? openBatchCleanupFolder : undefined}
             onRun={buildBatchCleanupFromUi}
-            onOpenPackageRoot={openPackageRootFolder}
+            // Togavsu: "open the package folder" is a desktop host feature.
+            onOpenPackageRoot={hostCapabilities().revealInFolder ? openPackageRootFolder : undefined}
             onHelpRequested={() => openHelp("batch-cleanup")}
           />
         </FloatingDialog>
@@ -9227,7 +9297,8 @@ export function App() {
             onContinueFromPriorProduction={folderAddSupported ? openProductionContinuation : undefined}
             onHashGrant={folderAddSupported ? hashProductionSetGrant : undefined}
             onRun={buildProductionSetFromUi}
-            onOpenPackageRoot={openPackageRootFolder}
+            // Togavsu: "open the package folder" is a desktop host feature.
+            onOpenPackageRoot={hostCapabilities().revealInFolder ? openPackageRootFolder : undefined}
             onHelpRequested={() => openHelp("production-set")}
           />
         </FloatingDialog>
@@ -9293,8 +9364,9 @@ export function App() {
             onDiscardPreparedCopy={cancelPdfSecurityOperation}
             onCreateProtectedCopy={createProtectedCopy}
             onSaveUnlockedCopy={saveUnlockedCopy}
-            onOpenProtectedCopy={openProtectedCopy}
-            onShowProtectedCopyInFolder={showProtectedCopyInFolder}
+            // Togavsu: new windows and the file manager are desktop host features.
+            onOpenProtectedCopy={hostCapabilities().windows ? openProtectedCopy : undefined}
+            onShowProtectedCopyInFolder={hostCapabilities().revealInFolder ? showProtectedCopyInFolder : undefined}
           />
         </FloatingDialog>
       );
@@ -10872,6 +10944,4 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}
+// Togavsu: the local Tauri check is gone; features ask the host's capabilities.

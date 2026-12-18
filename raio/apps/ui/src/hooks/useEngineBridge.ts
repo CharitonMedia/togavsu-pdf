@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SidecarPdfEngine } from "@raiopdf/engine-sidecar";
 import { getTauriInvoke, hasTestInvoke } from "../lib/tauriInvoke";
+// Togavsu: the engine is a host capability; the module serves it over HTTP.
+import { getHost } from "../lib/host";
 import type {
   PdfAFlavor,
   PdfCompressOptions,
@@ -21,6 +23,10 @@ interface EngineStartResponse {
   disabled?: boolean;
   port?: number;
   token?: string;
+  // Togavsu: the module answers a base URL (`/m/pdf/api/engine`) and an empty
+  // token; the server adds the engine's loopback token itself.
+  baseUrl?: string;
+  authToken?: string;
   ocrToolchain?: EngineOcrToolchainStatus;
 }
 
@@ -138,7 +144,8 @@ export function isEngineBridgeUnavailableError(
 }
 
 export function useEngineBridge(): EngineBridge {
-  const runtimeAvailable = useMemo(() => isTauriRuntime() || hasTestInvoke(), []);
+  // Togavsu: host capability instead of the Tauri runtime check.
+  const runtimeAvailable = useMemo(() => getHost().capabilities.engine || hasTestInvoke(), []);
   const [disabled, setDisabled] = useState(false);
   const [ocrToolchainMissing, setOcrToolchainMissing] = useState<readonly string[]>([]);
   const [starting, setStarting] = useState(false);
@@ -199,7 +206,14 @@ export function useEngineBridge(): EngineBridge {
         throw new EngineBridgeUnavailableError();
       }
 
-      if (typeof response.port !== "number" || typeof response.token !== "string") {
+      // Togavsu: a module answer carries `baseUrl` instead of a loopback port.
+      const moduleBaseUrl = typeof response.baseUrl === "string" && response.baseUrl
+        ? new URL(response.baseUrl, document.baseURI).href
+        : null;
+      if (
+        moduleBaseUrl === null &&
+        (typeof response.port !== "number" || typeof response.token !== "string")
+      ) {
         // Malformed start response: fail this attempt but do NOT latch
         // disabled — a later attempt may succeed.
         engineRef.current = null;
@@ -210,15 +224,29 @@ export function useEngineBridge(): EngineBridge {
         ? response.ocrToolchain.missing
         : []);
 
-      const engine = new SidecarPdfEngine({
-        authToken: response.token,
-        // The shell binds the authenticated proxy to IPv4 loopback. On Windows,
-        // WebView may resolve localhost to ::1 first and fail before retrying.
-        baseUrl: `http://127.0.0.1:${response.port}`,
-        ...(window.__RAIOPDF_TEST_ENGINE_FETCH__
-          ? { fetch: window.__RAIOPDF_TEST_ENGINE_FETCH__ }
-          : {}),
-      });
+      // Togavsu: in the module the engine lives under /m/pdf/api/engine and
+      // every request carries the context header (the host's engine fetch).
+      const hostEngineFetch = getHost().engineFetch;
+      const engine = moduleBaseUrl !== null
+        ? new SidecarPdfEngine({
+          ...(response.authToken ? { authToken: response.authToken } : {}),
+          baseUrl: moduleBaseUrl,
+          ...(window.__RAIOPDF_TEST_ENGINE_FETCH__
+            ? { fetch: window.__RAIOPDF_TEST_ENGINE_FETCH__ }
+            : hostEngineFetch
+              ? { fetch: hostEngineFetch }
+              : {}),
+        })
+        : new SidecarPdfEngine({
+          // Checked above: without a module base URL, port and token are set.
+          authToken: response.token as string,
+          // The shell binds the authenticated proxy to IPv4 loopback. On Windows,
+          // WebView may resolve localhost to ::1 first and fail before retrying.
+          baseUrl: `http://127.0.0.1:${response.port}`,
+          ...(window.__RAIOPDF_TEST_ENGINE_FETCH__
+            ? { fetch: window.__RAIOPDF_TEST_ENGINE_FETCH__ }
+            : {}),
+        });
       engineRef.current = engine;
 
       return engine;
@@ -626,6 +654,3 @@ async function closeHandle(
   }
 }
 
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}

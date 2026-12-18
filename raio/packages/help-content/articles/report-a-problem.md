@@ -4,6 +4,7 @@ title: Report a problem
 group: getting-started
 summary: Two ways to tell us something went wrong — email it, or hand it to your own AI assistant to diagnose first.
 order: 30
+moduleNote: "In Togavsu, crash reports, Export Diagnostics and Open Raio to AI are not part of the PDF module. Tell your Togavsu admin, who can see the module's scrubbed diagnostics."
 ---
 
 # Report a problem

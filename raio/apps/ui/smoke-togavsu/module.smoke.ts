@@ -1,0 +1,198 @@
+// Togavsu: new file. MOD-PDF-15: the UI runs in a sandboxed opaque-origin
+// frame and opens, renders, annotates and saves a document with no storage or
+// same-origin errors. The server stands in for Togavsu and the module API.
+import { fileURLToPath } from "node:url";
+import { expect, test, type ConsoleMessage, type Frame, type Page } from "@playwright/test";
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFString, PDFHexString, StandardFonts } from "pdf-lib";
+// @ts-expect-error -- plain ESM test server without type declarations
+import { startModuleServer } from "./moduleServer.mjs";
+
+type ModuleServer = {
+  origin: string;
+  state: {
+    missingToken: string[];
+    apiRequests: string[];
+    saves: Uint8Array[];
+    prefs: Map<string, string>;
+    prefWrites: string[];
+  };
+  close: () => Promise<void>;
+};
+
+const distDir = fileURLToPath(new URL("../dist-togavsu", import.meta.url));
+
+/** Console text that means the app touched storage or same-origin APIs it can't use here. */
+const STORAGE_OR_SECURITY = [
+  /localStorage/i,
+  /sessionStorage/i,
+  /indexedDB/i,
+  /SecurityError/i,
+  /sandboxed/i,
+  /allow-same-origin/i,
+  /cross-origin/i,
+  /blocked by CORS/i,
+  /Access to (fetch|script|font|XMLHttpRequest)/i,
+  /Failed to construct 'Worker'/i,
+  /Locks API/i,
+  /Content Security Policy/i,
+];
+
+let server: ModuleServer;
+
+test.beforeAll(async () => {
+  server = await startModuleServer({ distDir, fixturePdf: await createFixturePdf() });
+});
+
+test.afterAll(async () => {
+  await server?.close();
+});
+
+test("runs in the sandboxed module frame: opens, renders, annotates and saves", async ({ page }) => {
+  const consoleLines: string[] = [];
+  const recordConsole = (message: ConsoleMessage) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      consoleLines.push(`${message.type()}: ${message.text()}`);
+    }
+  };
+  page.on("console", recordConsole);
+  page.on("pageerror", (error) => consoleLines.push(`pageerror: ${error.message}`));
+
+  await page.goto(`${server.origin}/`);
+  const frame = await moduleFrame(page);
+
+  // The frame really is an opaque origin, like Togavsu's module frame.
+  expect(await frame.evaluate(() => self.origin)).toBe("null");
+  expect(await frame.evaluate(() => {
+    try {
+      // The shim replaced the global; the browser's own storage would throw here.
+      window.localStorage.getItem("raiopdf.uiPreferences.v1");
+      return "ok";
+    } catch (error) {
+      return String(error);
+    }
+  })).toBe("ok");
+
+  // pdf.js runs its worker from a blob URL (the server's URL is refused here).
+  await expect.poll(() => frame.evaluate(() => document.documentElement.dataset.togavsuPdfjs)).toBe("blob-worker");
+
+  // Opens the startup document (?doc=) and renders page 1 with text.
+  const app = page.frameLocator("iframe#module");
+  await expect(app.getByRole("button", { name: "Page 1", exact: true })).toBeVisible();
+  const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
+  await expect(canvas).toBeVisible();
+  await expect.poll(() => canvasHasInk(frame)).toBe(true);
+
+  // Adds a comment annotation.
+  const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
+  await clickAt(page, canvas, 0.6, 0.4);
+  await app.getByLabel("Comment text").fill("Check exhibit reference");
+  await app.getByRole("button", { name: "Save Note" }).click();
+  await expect(app.locator(".edit-layer__comment-pin")).toHaveCount(1);
+
+  // Saves: a new version of the matter file, through the module API.
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => server.state.saves.length).toBe(1);
+  await expect(app.getByLabel("Unsaved changes")).toBeHidden();
+  await expectPdfComment(server.state.saves[0]!, "Check exhibit reference");
+
+  // A preference change writes through to the module (no browser storage).
+  await app.getByRole("menuitem", { name: "File" }).click();
+  await app.getByRole("menuitem", { name: "Settings..." }).click();
+  const settings = app.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("switch", { name: "Enable experimental features" }).click();
+  await expect.poll(() => server.state.prefWrites).toContain("raiopdf.uiPreferences.v1");
+  expect(server.state.prefs.get("raiopdf.uiPreferences.v1")).toContain("experimentalFeaturesEnabled");
+  // Desktop-only settings are hidden in the module.
+  await expect(settings.getByText("Update checks")).toHaveCount(0);
+  await expect(settings.getByText("Word integration")).toHaveCount(0);
+  await expect(settings.getByText("RaioPDF in Togavsu", { exact: false })).toBeVisible();
+
+  // Every API request carried the context token, and none put it in a URL.
+  expect(server.state.missingToken).toEqual([]);
+  expect(server.state.apiRequests).toEqual(expect.arrayContaining([
+    "GET /prefs",
+    "GET /documents/doc-1",
+    "POST /documents/doc-1/save",
+  ]));
+
+  // No storage or same-origin errors anywhere in the console.
+  const offending = consoleLines.filter((line) => STORAGE_OR_SECURITY.some((pattern) => pattern.test(line)));
+  expect(offending, consoleLines.join("\n")).toEqual([]);
+  expect(consoleLines.filter((line) => line.startsWith("pageerror")), consoleLines.join("\n")).toEqual([]);
+  test.info().annotations.push({ type: "console", description: consoleLines.join("\n") || "(none)" });
+});
+
+async function moduleFrame(page: Page): Promise<Frame> {
+  await expect.poll(() => page.frames().some((frame) => frame.url().includes("/m/pdf/app/"))).toBe(true);
+  return page.frames().find((frame) => frame.url().includes("/m/pdf/app/"))!;
+}
+
+async function clickAt(
+  page: Page,
+  locator: ReturnType<ReturnType<Page["frameLocator"]>["locator"]>,
+  xFraction: number,
+  yFraction: number,
+): Promise<void> {
+  const box = await locator.boundingBox();
+  if (!box) {
+    throw new Error("Canvas bounding box unavailable.");
+  }
+  await page.mouse.click(box.x + box.width * xFraction, box.y + box.height * yFraction);
+}
+
+async function canvasHasInk(frame: Frame): Promise<boolean> {
+  return frame.evaluate(() => {
+    const canvas = document.querySelector('[data-testid="pdf-page-canvas"]');
+    if (!(canvas instanceof HTMLCanvasElement) || canvas.width === 0 || canvas.height === 0) {
+      return false;
+    }
+    const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+    if (!data) {
+      return false;
+    }
+    for (let index = 0; index < data.length; index += 4) {
+      if ((data[index + 3] ?? 0) !== 0 && ((data[index] ?? 255) < 245 || (data[index + 1] ?? 255) < 245)) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+async function createFixturePdf(): Promise<Uint8Array> {
+  // Synthetic data only: the core's fixture firm and matter.
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([612, 792]);
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const lines = [
+    "IN THE CIRCUIT COURT OF TESTCOUNTY",
+    "Sample v. Placeholder, Case No. 2026-0001",
+    "Avery Sample, Plaintiff, v. Riley Placeholder, Defendant.",
+    "Filed by Jordan Testwell, Example Law LLC.",
+  ];
+  lines.forEach((line, index) => {
+    page.drawText(line, { x: 72, y: 700 - index * 24, size: 14, font });
+  });
+  return pdf.save();
+}
+
+async function expectPdfComment(bytes: Uint8Array, contents: string): Promise<void> {
+  const pdf = await PDFDocument.load(bytes);
+  const annotations = pdf.getPage(0).node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+  expect(annotations, "expected the saved page to carry an /Annots array").toBeTruthy();
+  const found = annotations!
+    .asArray()
+    .map((entry) => (entry instanceof PDFRef ? pdf.context.lookup(entry, PDFDict) : entry))
+    .filter((entry): entry is PDFDict => entry instanceof PDFDict)
+    .some((dict) => {
+      if (dict.get(PDFName.of("Subtype")) !== PDFName.of("Text")) {
+        return false;
+      }
+      const value = dict.get(PDFName.of("Contents"));
+      const text = value instanceof PDFString || value instanceof PDFHexString ? value.decodeText() : "";
+      return text === contents;
+    });
+  expect(found, `expected a /Text annotation with "${contents}"`).toBe(true);
+}

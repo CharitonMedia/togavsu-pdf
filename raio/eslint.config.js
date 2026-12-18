@@ -4,7 +4,8 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/dist/**", "**/coverage/**", "**/node_modules/**", "**/public/pdfjs/**"],
+    // Togavsu: also ignore the module UI build output (vite --mode togavsu).
+    ignores: ["**/dist/**", "**/dist-togavsu/**", "**/coverage/**", "**/node_modules/**", "**/public/pdfjs/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

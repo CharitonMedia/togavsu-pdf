@@ -2,7 +2,12 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-export default defineConfig({
+// Togavsu: `vite build --mode togavsu` builds the Togavsu module UI, served by
+// the module at /m/pdf/app/ into its own folder; every other mode is unchanged.
+export default defineConfig(({ mode }) => ({
+  ...(mode === "togavsu"
+    ? { base: "/m/pdf/app/", build: { outDir: "dist-togavsu" } }
+    : {}),
   plugins: [react()],
   resolve: {
     alias: {
@@ -29,4 +34,4 @@ export default defineConfig({
       ),
     },
   },
-});
+}));

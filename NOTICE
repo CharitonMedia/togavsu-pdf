@@ -19,5 +19,19 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
-  raio/      (none yet; each PR that changes raio/ adds a line here)
+  raio/      Web host adapter for the Togavsu module (every changed block is marked "Togavsu:"):
+             - apps/ui/src/lib/host/ (new): one Host interface with the Tauri shell as the desktop
+               host and a Togavsu host that talks HTTP to /m/pdf/api (context header, NDJSON job
+               progress, in-app pickers, document ids for file grants, HostStorage, memory lock).
+             - apps/ui: `--mode togavsu` build (base /m/pdf/app/, dist-togavsu/); host capability
+               flags replace the scattered Tauri runtime checks; localStorage/sessionStorage reads
+               and writes go through the host storage; pdf.js starts from a blob-URL worker in the
+               module (main-thread fallback); engine bridge takes the module's engine base URL;
+               Print opens a new tab in the module; desktop-only features (new windows, Word,
+               updater, crash reports, MCP toggle, show in folder, native menus) hidden there;
+               About screen adds the module credit line; new picker dialog, module tests and a
+               sandboxed-frame Playwright smoke (smoke-togavsu/, playwright.togavsu.config.ts).
+             - packages/help-content: optional `moduleNote` and `desktopOnly` front matter, set on
+               13 articles; the desktop app ignores both.
+             - eslint.config.js and .gitignore: ignore dist-togavsu/.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.

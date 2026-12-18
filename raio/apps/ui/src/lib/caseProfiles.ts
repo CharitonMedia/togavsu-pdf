@@ -1,4 +1,6 @@
 import type { PdfCaptionData, PdfCaptionParty } from "@raiopdf/engine-api";
+// Togavsu: preferences go through the host storage shim.
+import { appLocalStorage } from "./host/hostStorage";
 
 const STORAGE_KEY = "raio.caseProfiles.v1";
 
@@ -67,7 +69,8 @@ function readStore(): CaseProfileStore {
   }
 
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    const raw = appLocalStorage().getItem(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : {};
 
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -96,7 +99,8 @@ function writeStore(store: CaseProfileStore): void {
     return;
   }
 
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+  appLocalStorage().setItem(STORAGE_KEY, JSON.stringify(store));
 }
 
 function emptyStore(): CaseProfileStore {
