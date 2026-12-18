@@ -1,0 +1,48 @@
+# Pinned to Togavsu core commit a50db8bc1822ba4d2d45b576587435fac8927727 (main, Dec 18 2026).
+# The core's module-release.yml builds this repository's Dockerfile (default target,
+# linux/amd64) at the tag, pushes ghcr.io/charitonmedia/togavsu-pdf:<tag> and records its
+# digest on a draft release. It never signs; signatures are made off GitHub and attached
+# with operation=attach-signature (core docs/release/README.md).
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "Publish an image or attach a signature made off GitHub"
+        type: choice
+        options:
+          - publish
+          - attach-signature
+        default: publish
+      tag:
+        description: "v<manifest version> or v<manifest version>-rc.N"
+        type: string
+        required: true
+      digest:
+        description: "attach-signature: sha256 digest from digests.json"
+        type: string
+      signature:
+        description: "attach-signature: base64 signature"
+        type: string
+      payload:
+        description: "attach-signature: base64 simple-signing payload"
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release:
+    uses: CharitonMedia/togavsu/.github/workflows/module-release.yml@a50db8bc1822ba4d2d45b576587435fac8927727
+    with:
+      operation: ${{ github.event_name == 'push' && 'publish' || inputs.operation }}
+      tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      digest: ${{ inputs.digest || '' }}
+      signature: ${{ inputs.signature || '' }}
+      payload: ${{ inputs.payload || '' }}
+      core_ref: a50db8bc1822ba4d2d45b576587435fac8927727
