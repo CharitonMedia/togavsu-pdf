@@ -10,6 +10,10 @@ What the web host adapter in `raio/apps/ui/src/lib/host/` calls. All paths are u
 - Errors: HTTP 4xx/5xx with `{"error": {"code", "message"}}`, codes from `PathOpErrorCode` where one fits.
 - Progress: endpoints that run a job answer `202 {"job_id"}` unless called with `?wait=true`. Progress streams are read with `fetch` as NDJSON from `GET /jobs/{job_id}/events` (not EventSource, which can't send the header). Each line is `{"event": "<tauri event name>", "payload": {...}}`, then a final `{"result": ...}` or `{"error": ...}`. `GET /jobs/{job_id}` gives status and the final result; `POST /jobs/{job_id}/cancel` cancels. A Tauri `jobToken`/cancel token in a payload is used as the job id.
 
+## App settings
+
+- `GET /config` → the module settings the app reads, for every firm user: `{"default_pack", "ocr_languages": ["eng"], "large_doc_threshold_bytes", "node_lane_max_bytes", "max_input_bytes"}`
+
 ## Matters and files (pickers)
 
 - `GET /matters?query=` → matters the viewer can see: `[{"id", "number", "name"}]`
