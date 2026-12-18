@@ -4,7 +4,7 @@ PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed bef
 
 ## Scan of Dec 18 2026
 
-- Image: the `runtime-base` target at commit 0660d38 of `claude/pdf-image` (`sha256:2bcc4bdf64f0656c13ebd2bf368c8a7a2f309fd095d2a702c77abf0d936723a7`), built on LawLab. It is the module image without the three parts that other slices are still building: the Go server `pdf`, `raio-serverd` and the module UI build. Those add one static Go binary, one Rust binary and static web files; scan the full image again when they land (CI does it on every run once they are on the branch).
+- Image: the `runtime-base` target of `claude/pdf-image`, built on LawLab and scanned at commit 0660d38 (`sha256:2bcc4bdf64f0656c13ebd2bf368c8a7a2f309fd095d2a702c77abf0d936723a7`) and again at 4d160fc (`sha256:accc846e02746e74a17ba77ad13176bee68a20067592608bcc34831420ed30fc`), with the same findings. Size: 495 MB compressed (`docker save`), 1.57 GB on disk. It is the module image without the three parts that other slices are still building: the Go server `pdf`, `raio-serverd` and the module UI build. Those add one static Go binary, one Rust binary and static web files; scan the full image again when they land (CI does it on every run once they are on the branch).
 - Scanner: Trivy 0.77.0 (`aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36`), `trivy image --scanners vuln --severity HIGH,CRITICAL`.
 - Base: Debian 13.8 (trixie), `apt-get upgrade` at build time.
 
