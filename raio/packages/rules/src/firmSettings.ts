@@ -190,7 +190,17 @@ export function resetFirmValue(
     return { ok: false, errors: [{ pointer, reason: errorMessage(error) }] };
   }
 
-  const remaining = overrides.filter((override) => override.pointer !== pointer);
+  const target = safeTokens(pointer);
+  const remaining = overrides.filter((override) => {
+    if (override.pointer === pointer) {
+      return false;
+    }
+
+    // A mark at /constraints/<id> for a constraint the firm added stands for the
+    // "/constraints/-" value that added it; reset removes that addition only.
+    const appendedId = appendedConstraintId(safeTokens(override.pointer), override.value);
+    return !(appendedId !== null && target.length === 2 && target[0] === "constraints" && target[1] === appendedId);
+  });
   const result = applyFirmOverrides(base, remaining);
 
   if (!result.ok) {
@@ -418,6 +428,16 @@ function mergeOverrides(base: JurisdictionPack, overrides: readonly FirmOverride
     }
 
     const bundled = readAt(baseJson, tokens);
+    const appendedId = appendedConstraintId(tokens, override.value);
+
+    if (appendedId !== null && readAt(working, ["constraints", appendedId]).found) {
+      errors.push({
+        index,
+        pointer: override.pointer,
+        reason: `A constraint with the id "${appendedId}" is already in this pack; change it at /constraints/${appendedId} instead.`,
+      });
+      return;
+    }
 
     try {
       writeAt(working, tokens, cloneJson(override.value));
@@ -426,9 +446,13 @@ function mergeOverrides(base: JurisdictionPack, overrides: readonly FirmOverride
       return;
     }
 
-    marksByPointer.delete(override.pointer);
-    marksByPointer.set(override.pointer, {
-      pointer: override.pointer,
+    // Each added constraint is its own firm value, marked at its own pointer
+    // (/constraints/<id>), so two additions are both disclosed and cited and can
+    // be reset one at a time.
+    const markPointer = appendedId === null ? override.pointer : formatJsonPointer(["constraints", appendedId]);
+    marksByPointer.delete(markPointer);
+    marksByPointer.set(markPointer, {
+      pointer: markPointer,
       value: cloneJson(override.value),
       ...(bundled.found ? { bundledValue: cloneJson(bundled.value) } : {}),
       changedBy: override.changedBy.trim(),
@@ -441,6 +465,8 @@ function mergeOverrides(base: JurisdictionPack, overrides: readonly FirmOverride
   if (errors.length > 0) {
     return { ok: false, errors };
   }
+
+  syncPolicyAuthorities(working, overrides);
 
   let pack: JurisdictionPack;
   try {
@@ -532,6 +558,13 @@ function checkIdsForPointer(
       if (constraint) ids.add(constraint.id);
       const mergedAtIndex = /^\d+$/u.test(second) ? merged.constraints[Number(second)] : undefined;
       if (mergedAtIndex) ids.add(mergedAtIndex.id);
+      // The authority of a constraint that backs a policy is the policy's too
+      // (syncPolicyAuthorities), so it feeds the policy's prep step as well.
+      if (touchesConstraintAuthority(tokens)) {
+        for (const field of policyFieldsFor(ids)) {
+          for (const id of PREP_STEPS[field] ?? []) ids.add(id);
+        }
+      }
     }
   } else if (head in POLICY_KEYS) {
     ids.add(POLICY_KEYS[head as PolicyKey]);
@@ -557,7 +590,11 @@ function citeFirmSettings(pack: JurisdictionPack, marks: readonly FirmSettingMar
 
   for (const mark of marks) {
     const tokens = safeTokens(mark.pointer);
-    const policyKey = tokens[0] !== undefined && tokens[0] in POLICY_KEYS ? (tokens[0] as PolicyKey) : null;
+    const policyKeys: PolicyKey[] = tokens[0] !== undefined && tokens[0] in POLICY_KEYS
+      ? [tokens[0] as PolicyKey]
+      : touchesConstraintAuthority(tokens)
+        ? policyFieldsFor(mark.checkIds)
+        : [];
 
     for (const checkId of mark.checkIds) {
       const constraint = cited.constraints.find((entry) => entry.id === checkId);
@@ -566,7 +603,7 @@ function citeFirmSettings(pack: JurisdictionPack, marks: readonly FirmSettingMar
       }
     }
 
-    if (policyKey) {
+    for (const policyKey of policyKeys) {
       // The prep plan and some preflight checks read the policy's own authority.
       // When the policy has none, they fall back to the constraint's, so cite that.
       const policy = cited[policyKey] as { authority?: string };
@@ -576,6 +613,79 @@ function citeFirmSettings(pack: JurisdictionPack, marks: readonly FirmSettingMar
   }
 
   return { ...(cited as unknown as JurisdictionPack), firmSettings: marks.map((mark) => ({ ...mark })) };
+}
+
+/** The id of the constraint a "/constraints/-" value adds, or null for any other value. */
+function appendedConstraintId(tokens: readonly string[], value: unknown): string | null {
+  if (tokens.length !== 2 || tokens[0] !== "constraints" || tokens[1] !== "-") {
+    return null;
+  }
+
+  const id = typeof value === "object" && value !== null ? (value as { id?: unknown }).id : undefined;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+/** True for a pointer that sets a constraint's authority: the list, one constraint, or its authority. */
+function touchesConstraintAuthority(tokens: readonly string[]): boolean {
+  return tokens[0] === "constraints"
+    && tokens[1] !== "-"
+    && (tokens.length <= 2 || (tokens.length === 3 && tokens[2] === "authority"));
+}
+
+/** Policy fields (pdfa, activeContent, ...) whose constraint id is among ids. */
+function policyFieldsFor(ids: Iterable<string>): PolicyKey[] {
+  const wanted = new Set(ids);
+  return (Object.keys(POLICY_KEYS) as PolicyKey[]).filter((field) => wanted.has(POLICY_KEYS[field]));
+}
+
+/**
+ * A policy (activeContent, encryption, ...) and the constraint that backs it
+ * (active-content, encryption, ...) each carry the rule's authority; preflight
+ * and the prep plan read the policy's. When a firm value sets one of the two
+ * and not the other, the other follows, so the firm's authority is the one
+ * every check and step reports. When both are set, each keeps its own.
+ */
+function syncPolicyAuthorities(working: Record<string, unknown>, overrides: readonly FirmOverride[]): void {
+  const constraints = Array.isArray(working.constraints) ? working.constraints as Record<string, unknown>[] : [];
+  const constraintSet = new Set<string>();
+  const policySet = new Set<PolicyKey>();
+
+  for (const override of overrides) {
+    const tokens = safeTokens(override.pointer);
+    const head = tokens[0];
+
+    if (head !== undefined && head in POLICY_KEYS && (tokens.length === 1 || (tokens.length === 2 && tokens[1] === "authority"))) {
+      policySet.add(head as PolicyKey);
+    } else if (touchesConstraintAuthority(tokens)) {
+      if (tokens.length === 1) {
+        for (const entry of constraints) {
+          if (typeof entry?.id === "string") constraintSet.add(entry.id);
+        }
+      } else {
+        const position = arrayIndex(constraints, tokens[1]!, true);
+        const id = position === null ? undefined : constraints[position]?.id;
+        if (typeof id === "string") constraintSet.add(id);
+      }
+    }
+  }
+
+  for (const field of Object.keys(POLICY_KEYS) as PolicyKey[]) {
+    const constraintId = POLICY_KEYS[field];
+    const policy = working[field];
+    const constraint = constraints.find((entry) => entry?.id === constraintId);
+
+    if (typeof policy !== "object" || policy === null || Array.isArray(policy) || !constraint) {
+      continue;
+    }
+
+    const policyAuthority = (policy as { authority?: unknown }).authority;
+
+    if (constraintSet.has(constraintId) && !policySet.has(field) && typeof constraint.authority === "string") {
+      (policy as { authority?: unknown }).authority = constraint.authority;
+    } else if (policySet.has(field) && !constraintSet.has(constraintId) && typeof policyAuthority === "string") {
+      constraint.authority = policyAuthority;
+    }
+  }
 }
 
 function appendCitation(authority: string, citation: string): string {

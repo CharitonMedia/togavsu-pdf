@@ -145,8 +145,116 @@ describe("applyFirmOverrides", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.pack.constraints.at(-1)?.id).toBe("testcounty-cover-sheet");
+    expect(result.pack.firmSettings[0]?.pointer).toBe("/constraints/testcounty-cover-sheet");
     expect(result.pack.firmSettings[0]?.checkIds).toEqual(["testcounty-cover-sheet"]);
     expect(result.pack.firmSettings[0]).not.toHaveProperty("bundledValue");
+  });
+
+  function firmConstraint(id: string, authority: string) {
+    return {
+      id,
+      label: `Firm rule ${id}`,
+      kind: "rule",
+      authority,
+      lastVerified: "2026-12-18",
+      applicability: { scope: "varies" },
+    };
+  }
+
+  it("marks, cites and resets each added constraint on its own", () => {
+    const overrides = [
+      change("/constraints/-", firmConstraint("testcounty-cover-sheet", "Testcounty Local Rule 9"), "2026-12-01"),
+      change("/constraints/-", firmConstraint("testcounty-exhibit-tabs", "Testcounty Local Rule 10")),
+    ];
+    const result = applyFirmOverrides(base, overrides);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.pack.firmSettings.map((mark) => [mark.pointer, mark.checkIds])).toEqual([
+      ["/constraints/testcounty-cover-sheet", ["testcounty-cover-sheet"]],
+      ["/constraints/testcounty-exhibit-tabs", ["testcounty-exhibit-tabs"]],
+    ]);
+    const authorityOf = (id: string) => result.pack.constraints.find((constraint) => constraint.id === id)?.authority;
+    expect(authorityOf("testcounty-cover-sheet")).toBe("Testcounty Local Rule 9; Firm setting (changed by Jordan Testwell on 2026-12-01)");
+    expect(authorityOf("testcounty-exhibit-tabs")).toBe(`Testcounty Local Rule 10; ${CITATION}`);
+
+    const reset = resetFirmValue(base, overrides, "/constraints/testcounty-cover-sheet");
+    expect(reset.ok).toBe(true);
+    if (!reset.ok) return;
+    expect(reset.removed).toBe(true);
+    expect(reset.overrides).toEqual([overrides[1]]);
+    expect(reset.pack.constraints.some((constraint) => constraint.id === "testcounty-cover-sheet")).toBe(false);
+    expect(reset.pack.constraints.some((constraint) => constraint.id === "testcounty-exhibit-tabs")).toBe(true);
+  });
+
+  it("refuses to add a constraint whose id the pack already has", () => {
+    const twice = [
+      change("/constraints/-", firmConstraint("testcounty-cover-sheet", "Testcounty Local Rule 9")),
+      change("/constraints/-", firmConstraint("testcounty-cover-sheet", "Testcounty Local Rule 10")),
+    ];
+    expect(checkFirmOverrides(base, twice)).toEqual([
+      expect.objectContaining({ index: 1, reason: expect.stringMatching(/already in this pack/u) }),
+    ]);
+    expect(checkFirmOverrides(base, [change("/constraints/-", firmConstraint("file-size", "Testcounty Local Rule 9"))])).toEqual([
+      expect.objectContaining({ index: 0, reason: expect.stringMatching(/already in this pack/u) }),
+    ]);
+  });
+
+  it("uses a firm authority on a policy-backed constraint in preflight and Prepare for Filing", () => {
+    const moed = getPack("federal-moed-cmecf");
+    const index = moed.constraints.findIndex((constraint) => constraint.id === "encryption");
+    const result = applyFirmOverrides(moed, [
+      change("/constraints/active-content/authority", "Testcounty Local Rule 7"),
+      change(`/constraints/${index}/authority`, "Testcounty Local Rule 8"),
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.pack.activeContent.authority).toBe(`Testcounty Local Rule 7; ${CITATION}`);
+    expect(result.pack.encryption.authority).toBe(`Testcounty Local Rule 8; ${CITATION}`);
+    expect(result.pack.firmSettings[0]?.checkIds).toEqual(["active-content", "sanitize-content"]);
+    expect(result.pack.firmSettings[1]?.checkIds).toEqual(["encryption", "remove-encryption"]);
+
+    const checks = preflight(facts, result.pack).checks;
+    expect(checks.find((check) => check.checkId === "active-content")?.authority).toBe(`Testcounty Local Rule 7; ${CITATION}`);
+    expect(checks.find((check) => check.checkId === "encryption")?.authority).toBe(`Testcounty Local Rule 8; ${CITATION}`);
+
+    const plan = resolvePrepPlan(result.pack, facts);
+    const sanitize = plan.find((step) => step.id === "sanitize-content")?.authority;
+    expect(sanitize).toContain("Testcounty Local Rule 7");
+    expect(sanitize).toContain(CITATION);
+    expect(plan.find((step) => step.id === "remove-encryption")?.authority).toBe(`Testcounty Local Rule 8; ${CITATION}`);
+  });
+
+  it("gives a policy-backed constraint the firm authority set on its policy", () => {
+    const moed = getPack("federal-moed-cmecf");
+    const result = applyFirmOverrides(moed, [change("/encryption/authority", "Testcounty Local Rule 8")]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.constraints.find((constraint) => constraint.id === "encryption")?.authority)
+      .toBe(`Testcounty Local Rule 8; ${CITATION}`);
+    expect(preflight(facts, result.pack).checks.find((check) => check.checkId === "encryption")?.authority)
+      .toBe(`Testcounty Local Rule 8; ${CITATION}`);
+  });
+
+  it("leaves the policy's authority alone for other constraint changes, and keeps both when both are set", () => {
+    const moed = getPack("federal-moed-cmecf");
+    const label = applyFirmOverrides(moed, [change("/constraints/active-content/label", "No scripts")]);
+    expect(label.ok).toBe(true);
+    if (!label.ok) return;
+    expect(label.pack.activeContent.authority).toBe(moed.activeContent.authority);
+    expect(preflight(facts, label.pack).checks.find((check) => check.checkId === "active-content")?.authority)
+      .toBe(moed.activeContent.authority);
+
+    const both = applyFirmOverrides(moed, [
+      change("/constraints/active-content/authority", "Testcounty Local Rule 7"),
+      change("/activeContent/authority", "Testcounty Local Rule 70"),
+    ]);
+    expect(both.ok).toBe(true);
+    if (!both.ok) return;
+    expect(both.pack.activeContent.authority).toBe(`Testcounty Local Rule 70; ${CITATION}`);
+    expect(both.pack.constraints.find((constraint) => constraint.id === "active-content")?.authority)
+      .toBe(`Testcounty Local Rule 7; ${CITATION}`);
   });
 
   it("marks only the last value when one pointer is set twice", () => {

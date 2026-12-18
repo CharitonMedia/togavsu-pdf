@@ -152,7 +152,7 @@ export function CaptionWorkspace({
       court: selectedTemplate.court,
       doctype: templateDoctype,
       part: templatePart,
-      fields: captionToTemplateFields(caption, selectedTemplate.fields),
+      fields: captionToTemplateFields(caption, { court: selectedTemplate.court, doctype: templateDoctype }, selectedTemplate.fields),
     });
     return { bytes: result.bytes, name: templateFileName(caption, templatePart) };
   }

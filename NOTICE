@@ -24,13 +24,16 @@ What we changed
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
       data/SOURCES-missouri-federal.md, registered in registry.ts and packLoader.node.ts
       and in packs.manifest.json; firm settings over packs (src/firmSettings.ts:
-      JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack);
+      JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack;
+      each added constraint is its own firm value; a policy and the constraint that
+      backs it share a firm-set authority);
       a host-set default pack id (registry.ts); the clerk stamp check now names each
       pack's own reserved area (preflight.ts); tests extended for the new packs.
     apps/ui: packs read from one store a host can fill with effective firm packs and
       its default (lib/courtPacks.ts, App.tsx); Prepare for Filing lists firm settings
       and cites them on checks; the Case Caption tool offers formbook court templates
       when the host provides them (lib/courtTemplates.ts, CaptionWorkspace.tsx,
-      lib/captionActions.ts), with formbook's not-reviewed notice and credit.
+      lib/captionActions.ts), with formbook's not-reviewed notice and credit, filling
+      each template's header the way that court and document type lay it out.
     skills/raiopdf/SKILL.md: lists the four new packs.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
