@@ -37,3 +37,49 @@ Short calls answer plain JSON. Errors before a call starts (auth, bad path, unkn
 ## render_template
 
 `POST /ops/render_template` with `{"job_id", "args": {"court": "<path>", "doctype": "<name>", "part": "caption"|"cover", "fields": {...}, "output_dir": "<path>"}}` runs Typst 0.15.1 on the formbook template with the fields as its YAML header and returns `{"path": "<pdf>"}`. Typst errors return `{"error": {"code": "OP_FAILED", "message": "<typst's message>"}}`.
+
+## Details fixed by the first implementation
+
+Added with slice 2 (raio-serverd). Nothing above changed; these pin down what it left open.
+
+**Op arguments.** `args` keep the Tauri command's argument names as the UI sends them (camelCase). Grant arguments keep their names and hold paths; `grant` also accepts `path`. Every op that writes takes `output_dir`. The Tauri `jobToken` is the body's `job_id`.
+
+| Op | `args` |
+| --- | --- |
+| `page_count`, `document_facts` | `grant` |
+| `inspect_protection` | `grant`, `password` |
+| `protect` | `inputGrant`, `openPassword`, `allowPrinting`, `allowCopying`, `output_dir`, optional `outputName` (default `<stem>-protected.pdf`) |
+| `decrypt` | `grant`, `password`, `output_dir` |
+| `extract_pages` | `grant`, `pageIndexes`, `output_dir` |
+| `merge` | `inputGrants`, `output_dir` |
+| `insert_pages` | `grant`, `insertGrant`, `atIndex`, `output_dir` |
+| `replace_page` | `grant`, `replacementGrant`, `pageIndex`, `output_dir` |
+| `split_by_max_bytes` | `grant`, `maxBytes`, `output_dir` |
+| `repair`, `linearize`, `compress`, `scrub_metadata`, `sanitize`, `normalize` | `grant`, `output_dir` |
+| `bates_stamp`, `page_numbers`, `watermark` | `grant`, `options`, `output_dir` |
+| `ocr` | `grant`, optional `mode` (`skip-text` default, `force-ocr`), `pageIndexes`, and the additions `languages` (default `["eng"]`) and `deskew` |
+| `redact_areas` | `grant`, `areas` (`pageIndex`, `x`, `y`, `w`, `h`), `output_dir` |
+| `prepare_filing` | `grant`, `plan`, `output_dir` |
+| `build_binder` | `grant`, `exhibits` (`kind: "grant"` with `grant`, or `kind: "bytes"` with `bytes`; `label`, `description`, `sourceFileName`), `options`, `outputName`, `output_dir` |
+| `apply_edits` | `grant`, `payload` (`edits`, `applyOptions`, `flatten`, `outputName`), `output_dir` |
+| `status` | none |
+
+**Results.** `outputGrant` and `fileGrant` become `path`; split and filing parts carry `path`, `name`, `pageIndexes`, `byteLength`, `oversized`. `status.resources` reports `nodeLaneMaxBytes` from `node_lane_max_mb` and `tempDirAvailableBytes` for the work root.
+
+**Outputs.** An op works in a private `.raio-stage-*` folder inside `output_dir` and publishes only after its checks pass; on error or cancel the folder is deleted and nothing is left. An output never replaces an existing file: a name already in `output_dir` is `INVALID_INPUT`. `output_dir` must be a folder inside the work root (not the root itself) and is created when missing. `protect` runs on Linux here (the desktop shell offers it only on Windows).
+
+**Paths.** A path is refused when it is relative, has `.` or `..` segments, leaves the work root, or passes through a symlink anywhere (as `apps/mcp/src/paths.ts` refuses symlinks). For `/tools/*`, every string under a path key (`path`, `input`, `inputs`, `main`, `mainPath`, `output`, `outputDir`, `outputPath`, `tempPath`, `continueFrom`, `packageRoot`, at any depth) is checked before the child starts.
+
+**Progress.** Each progress object carries `event` (`raiopdf-ocr-progress` or `raiopdf-protect-progress`) and `jobToken` (the `job_id`), then the shell event's own fields (`phase`, `description`, `completed`, `total`, `unit` for OCR; `phase` for protect).
+
+**Errors before a call starts.** 400 `INVALID_INPUT` (bad body, args or path; argument errors for ops that carry a password never echo values), 401 `UNAUTHORIZED`, 404 `UNKNOWN_OP` / `UNKNOWN_TOOL` / `NOT_FOUND`, 409 `INVALID_INPUT` when a call with the same `job_id` is running.
+
+**Cancel.** A cancel that arrives before its call starts is kept for 60 seconds (the shell's rule). OCR, protect, prepare_filing and the Node lane stop at once; other ops finish their tool run and then end with `PATH_OP_CANCELLED` without publishing. A client that disconnects mid-stream cancels its call.
+
+**Tools.** `/tools/*` errors carry the tool's own code (`PATH_POLICY`, `INVALID_ARGUMENT`, `ENGINE_ERROR`, ...). `node_lane_max_mb` is also the Node lane's input cap for MCP tools (`RAIOPDF_MCP_MAX_INPUT_BYTES`). MCP tools run with no outer deadline, as in RaioPDF's MCP server; `build_binder` and `apply_edits` keep the shell's size-scaled deadline. A tool that needs the engine shares raio-serverd's engine: its engine host is `raio-serverd` in attach mode, which calls `POST /internal/engine-attach` with a per-boot lane token only Node children get (`X-Raio-Serverd-Lane-Token`); the Go server never calls it. `raiopdf_diagnostics` reads the engine folder through `raio-serverd --diagnostics`.
+
+**Engine.** Engine state and `engine.log` live in `<work root>/engine` unless `RAIOPDF_APP_DATA_DIR` names another folder. `/engine/*` drops `X-Raio-Serverd-Token` and any `X-Togavsu-*` header before forwarding. `/engine/*` answers 503 `ENGINE_UNAVAILABLE` when the payload has no engine and 503 `ENGINE_START_FAILED` when it doesn't start. A new heap applies when the engine next starts; a new idle time applies at once.
+
+**Programs.** Each program is taken from the payload first, then the `RAIOPDF_ENGINE_QPDF` / `_GHOSTSCRIPT` / `_OCRMYPDF` / `_JAVA` overrides (and `RAIOPDF_TYPST`), then `PATH`, so Debian's qpdf, Ghostscript and OCRmyPDF work without copies. Typst is `<payload>/typst/typst` (or `typst/bin/typst`). RaioPDF's progress wrapper is used only from the payload.
+
+**Templates.** `render_template` returns the first page Typst renders. The markdown under the YAML header is the template's sample reduced to its top-level headings, so templates that require sections render and no sample text reaches the page. Typst runs with formbook's `fonts/` as `--font-path`, `--ignore-system-fonts`, and `<payload>/typst/packages` as `--package-cache-path` when present (formbook templates import `@preview/cmarker:0.1.10`; the image must vendor it, since the module has no network). A missing Typst is `TOOLCHAIN_MISSING`. In `GET /templates`, `fields` is the union of the top-level YAML keys in each document type's `usage/INPUT-*.md`.
