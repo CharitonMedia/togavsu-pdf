@@ -18,7 +18,9 @@ vi.mock("../lib/captionActions", () => ({
   saveCourtTemplatePdf: mocks.saveCourtTemplatePdf,
 }));
 vi.mock("./PdfMiniThumb", () => ({
-  PdfMiniThumb: ({ label }: { label: string }) => <div data-testid="pdf-mini-thumb">{label}</div>,
+  PdfMiniThumb: ({ label, bytes }: { label: string; bytes: Uint8Array | null }) => (
+    <div data-testid="pdf-mini-thumb" data-bytes={bytes ? bytes.length : 0}>{label}</div>
+  ),
 }));
 
 import { CaptionWorkspace } from "./CaptionWorkspace";
@@ -117,6 +119,46 @@ describe("CaptionWorkspace court templates", () => {
     await click(buttonByText("Preview template"));
 
     expect(host?.textContent).toContain("The court template could not be rendered: error: unknown variable: case_number");
+  });
+
+  it("drops a template preview whose caption changed while it rendered", async () => {
+    let finish: (() => void) | null = null;
+    setCourtTemplateTransport({
+      listTemplates: async () => [
+        { court: MO_SUPREME, name: "Supreme Court of Missouri", doctypes: ["motion-brief", "reply-brief"], fields: [] },
+      ],
+      renderTemplate: (request) => {
+        renderRequests.push(request);
+        return new Promise((resolve) => {
+          finish = () => resolve({ documentId: "0193f0a0-0000-7000-8000-000000000003", name: "ignored.pdf", bytes: TEMPLATE_BYTES });
+        });
+      },
+    });
+    await renderWorkspace();
+    await fillValidCaption();
+    await select(selectByLabel("Court template"), MO_SUPREME);
+    const thumb = () => [...host!.querySelectorAll<HTMLElement>("[data-testid='pdf-mini-thumb']")]
+      .find((element) => element.textContent === "Court template preview")!;
+
+    // The document type changes while the first render is out.
+    await click(buttonByText("Preview template"));
+    await select(selectByLabel("Document type"), "reply-brief");
+    await act(async () => {
+      finish?.();
+      for (let index = 0; index < 6; index += 1) await Promise.resolve();
+    });
+    expect(thumb().dataset.bytes).toBe("0");
+    expect(host?.textContent).toContain("The caption changed while it rendered. Preview it again.");
+
+    // A render whose inputs stayed the same is shown.
+    await click(buttonByText("Preview template"));
+    await act(async () => {
+      finish?.();
+      for (let index = 0; index < 6; index += 1) await Promise.resolve();
+    });
+    expect(renderRequests.map((request) => request.doctype)).toEqual(["motion-brief", "reply-brief"]);
+    expect(thumb().dataset.bytes).toBe(String(TEMPLATE_BYTES.length));
+    expect(host?.textContent).toContain("Court template rendered.");
   });
 
   function installTransport(failure?: Error) {

@@ -1,5 +1,5 @@
 // Togavsu: plain-language lines for firm settings on a pack (Togavsu PDF module).
-import { firmSettingsOf, parseJsonPointer, type FirmSettingMark, type JurisdictionPack } from "@raiopdf/rules";
+import { firmSettingsOf, listPacks, parseJsonPointer, type FirmSettingMark, type JurisdictionPack } from "@raiopdf/rules";
 
 const FIELD_LABELS: Record<string, string> = {
   name: "Pack name",
@@ -44,6 +44,20 @@ export type FirmSettingLine = {
   bundledValue: string | null;
   citation: string;
 };
+
+/**
+ * A firm pack: a copy of a pack that a firm admin made under its own id and
+ * name, for a court no bundled pack covers. Its jurisdiction and portal are the
+ * source pack's, so only its name tells it apart.
+ */
+export function isFirmPack(pack: JurisdictionPack): boolean {
+  return !listPacks().some((bundled) => bundled.id === pack.id);
+}
+
+/** How the pack picker names a pack: RaioPDF's label, or a firm pack's own name. */
+export function packOptionLabel(pack: JurisdictionPack): string {
+  return isFirmPack(pack) ? `${pack.name} (firm pack)` : `${pack.jurisdiction} - ${pack.portal}`;
+}
 
 /** One display line per firm value on the pack, in the order the firm set them. */
 export function firmSettingLines(pack: JurisdictionPack): FirmSettingLine[] {

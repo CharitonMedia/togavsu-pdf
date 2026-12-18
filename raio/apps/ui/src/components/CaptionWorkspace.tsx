@@ -107,6 +107,9 @@ export function CaptionWorkspace({
   const [templateDoctype, setTemplateDoctype] = useState("");
   const [templatePart, setTemplatePart] = useState<CourtTemplatePart>("caption");
   const [templatePreview, setTemplatePreview] = useState<Uint8Array | null>(null);
+  // Counts changes to what a template preview is rendered from, so a render that
+  // finishes after the caption, court, document type or page changed is dropped.
+  const templateRevision = useRef(0);
   const selectedTemplate = templates.find((entry) => entry.court === templateCourt) ?? null;
   const usingTemplate = selectedTemplate !== null && templateDoctype !== "";
 
@@ -134,6 +137,7 @@ export function CaptionWorkspace({
   }, []);
 
   useEffect(() => {
+    templateRevision.current += 1;
     setTemplatePreview(null);
   }, [caption, templateCourt, templateDoctype, templatePart]);
 
@@ -165,13 +169,20 @@ export function CaptionWorkspace({
 
     setWorking(true);
     setStatus("Rendering court template...");
+    const revision = templateRevision.current;
 
     try {
       const rendered = await renderSelectedTemplate();
+      if (revision !== templateRevision.current) {
+        setStatus("The caption changed while it rendered. Preview it again.");
+        return;
+      }
       setTemplatePreview(rendered.bytes);
       setStatus("Court template rendered.");
     } catch (error) {
-      setStatus(templateErrorMessage(error));
+      setStatus(revision === templateRevision.current
+        ? templateErrorMessage(error)
+        : "The caption changed while it rendered. Preview it again.");
     } finally {
       setWorking(false);
     }

@@ -29,7 +29,7 @@ import { PackageRootPathField } from "./PackageRootPathField";
 import { ExperimentalFeatureLock } from "./ExperimentalFeatureLock";
 // Togavsu: firm settings on packs are shown with their citation.
 import { firmCitationsIn } from "@raiopdf/rules";
-import { firmSettingLines } from "../lib/firmSettingsDisplay";
+import { firmSettingLines, isFirmPack, packOptionLabel } from "../lib/firmSettingsDisplay";
 import "./PrepareForFilingWorkspace.css";
 
 export type FilingProgressPhase =
@@ -1131,7 +1131,8 @@ function PackPicker({
             >
               {availablePacks.map((availablePack) => (
                 <option key={availablePack.id} value={availablePack.id}>
-                  {availablePack.jurisdiction} - {availablePack.portal}
+                  {/* Togavsu: a firm pack goes by its own name (packOptionLabel). */}
+                  {packOptionLabel(availablePack)}
                   {/* Togavsu: name packs that carry firm settings. */}
                   {firmSettingLines(availablePack).length > 0 ? " (firm settings)" : ""}
                 </option>
@@ -1147,6 +1148,8 @@ function PackPicker({
         ) : null}
       </div>
       <div className="filing-pack__summary">
+        {/* Togavsu: a firm pack's own name, above the source pack's portal. */}
+        {isFirmPack(pack) ? <p className="filing-pack__firm-pack">{pack.name}</p> : null}
         <p className="filing-pack__portal">{pack.portal}</p>
         <p className="filing-pack__court-system">{pack.courtSystem}</p>
         <p className="filing-pack__scope-note">{pack.scopeNote}</p>

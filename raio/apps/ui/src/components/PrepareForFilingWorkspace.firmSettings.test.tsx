@@ -2,7 +2,7 @@
 // Togavsu: Prepare for Filing shows firm-changed pack values with their citation.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { applyFirmOverrides, getPack, preflight, resolvePrepPlan, type DocumentFacts } from "@raiopdf/rules";
+import { applyFirmOverrides, copyPackAsFirmPack, getPack, preflight, resolvePrepPlan, type DocumentFacts, type JurisdictionPack } from "@raiopdf/rules";
 import { PrepareForFilingWorkspace } from "./PrepareForFilingWorkspace";
 import type { DocumentState } from "../hooks/useDocument";
 
@@ -89,6 +89,47 @@ describe("PrepareForFilingWorkspace firm settings", () => {
 
     expect(html).not.toContain("Firm settings");
     expect(html).not.toContain("Firm setting (");
+  });
+
+  it("names a firm pack by its own name in the picker and the summary", () => {
+    const bundled = getPack("missouri-efiling");
+    const copy = copyPackAsFirmPack(bundled, [], { id: "testcounty-circuit", name: "Testcounty Circuit Court" });
+    expect(copy.ok).toBe(true);
+    if (!copy.ok) return;
+    const firmPack = copy.pack;
+    const facts: DocumentFacts = { pages: [], fileBytes: 2 * MB, filename: "petition.pdf" };
+    const render = (pack: JurisdictionPack) => renderToStaticMarkup(
+      <PrepareForFilingWorkspace
+        document={memoryDocument()}
+        pack={pack}
+        availablePacks={[bundled, firmPack]}
+        prepPlan={resolvePrepPlan(pack, facts)}
+        courtProfiles={[]}
+        selectedCourtProfile={null}
+        facts={facts}
+        report={preflight(facts, pack)}
+        loadingReport={false}
+        progress={{ phase: "idle", message: null }}
+        result={null}
+        impact={null}
+        pdfAAvailable
+        compressAvailable
+        onPackChange={() => undefined}
+        onCourtProfileSelect={() => undefined}
+        onCourtProfileSave={() => undefined}
+        onPrepare={() => undefined}
+        onDismissImpact={() => undefined}
+        onCompressFirst={() => undefined}
+      />,
+    );
+
+    const withFirmPack = render(firmPack);
+    expect(withFirmPack).toContain(">Missouri - Missouri eFiling System</option>");
+    expect(withFirmPack).toContain(">Testcounty Circuit Court (firm pack)</option>");
+    expect(withFirmPack).toContain('<p class="filing-pack__firm-pack">Testcounty Circuit Court</p>');
+
+    // A bundled pack keeps RaioPDF's summary, with no firm pack name.
+    expect(render(bundled)).not.toContain("filing-pack__firm-pack");
   });
 });
 
