@@ -10,6 +10,10 @@
 // Run it with scripts/ci/container-smoke.sh <image>, which builds nothing and sets
 // PDF_SMOKE_IMAGE. It needs Docker and TOGAVSU_TEST_DATABASE_URL (Postgres reachable on
 // the host network), like the acceptance suite.
+//
+// testdata/scan.pdf is synthetic (the core's fixture names): a one-page caption set in
+// Typst with formbook's Liberation Serif and rasterized by Ghostscript's pdfimage8 device
+// at 150 dpi, so it has no text layer until OCR runs.
 package containersmoke
 
 import (

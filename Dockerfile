@@ -18,7 +18,7 @@
 # Gradle and pnpm fetch their own dependencies: Stirling's from Maven Central at the
 # pinned Stirling commit (engine/vendor.sh refuses any other commit), RaioPDF's from npm
 # through pnpm-lock.yaml (integrity hashes, --frozen-lockfile). OCRmyPDF's wheels install
-# with pip --require-hashes.
+# with pip --require-hashes (scripts/image/ocrmypdf-requirements.txt).
 
 # debian:trixie-slim, Debian 13.
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -46,9 +46,6 @@ ARG PNPM_SHA256=39d7b6600239712bc9581ea219b17ffef46ba60998779cb717be2e068be029ef
 # checksum; computed from the download.
 ARG TYPST_URL=https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
 ARG TYPST_SHA256=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
-# raio/installer/ocrmypdf-linux-requirements.txt, as PINS.linux-x64.env pins it.
-ARG OCRMYPDF_REQUIREMENTS_SHA256=0127a2f775a092889caf4da1cf8cc0fd8cf4aadd426055a0d256ee956a3714ac
-
 # Where the runtime payload lives (the engine-sidecar-core payload layout plus typst/ and
 # formbook/, docs/contracts/serverd.md). The Go server hands it to raio-serverd as
 # RAIO_SERVERD_PAYLOAD_DIR.
@@ -193,20 +190,20 @@ RUN if [ ! -f go.mod ] || [ ! -d cmd/pdf ]; then \
 RUN CGO_ENABLED=0 go build -trimpath -o /out/pdf ./cmd/pdf
 
 # --------------------------------------------------------------------------------------
-# OCRmyPDF 17.8.0 in a venv on Debian's Python 3.13, from RaioPDF's hash-pinned wheels.
-# The cp313 manylinux wheels in the requirements file match Debian 13's Python 3.13
-# as they are; no entry needed changing. pip itself is removed after the install.
+# OCRmyPDF 17.8.0 in a venv on Debian's Python 3.13, from hash-pinned wheels:
+# scripts/image/ocrmypdf-requirements.txt is RaioPDF's ocrmypdf-linux-requirements.txt
+# (its cp313 wheels fit Debian 13's Python as they are) with the security updates the
+# image scan asked for, listed at its top. pip itself is removed after the install.
 # --------------------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE} AS ocr-venv
-ARG PAYLOAD OCRMYPDF_REQUIREMENTS_SHA256
+ARG PAYLOAD
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
  && rm -rf /var/lib/apt/lists/*
-COPY raio/installer/ocrmypdf-linux-requirements.txt /tmp/requirements.txt
-RUN echo "$OCRMYPDF_REQUIREMENTS_SHA256  /tmp/requirements.txt" | sha256sum -c - \
- && python3 -m venv "$PAYLOAD/ocr/python" \
+COPY scripts/image/ocrmypdf-requirements.txt /tmp/requirements.txt
+RUN python3 -m venv "$PAYLOAD/ocr/python" \
  && "$PAYLOAD/ocr/python/bin/python3" -m pip install --no-input --disable-pip-version-check --no-compile \
       --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
  && "$PAYLOAD/ocr/python/bin/python3" -m pip uninstall -y pip \
