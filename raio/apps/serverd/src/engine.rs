@@ -231,11 +231,30 @@ mod tests {
         let payload = root.join("payload");
         std::fs::create_dir_all(payload.join("engine")).unwrap();
         std::fs::write(payload.join("engine/stirling.jar"), b"jar").unwrap();
-        let config = config(&payload, &root.join("app"), 768, 15);
-        assert!(!config.disabled());
-        let spec = engine_sidecar_core::engine_spawn_spec(&config, 41234).expect("spec");
+        let configured = config(&payload, &root.join("app"), 768, 15);
+        assert!(!configured.disabled());
+        let spec = engine_sidecar_core::engine_spawn_spec(&configured, 41234).expect("spec");
         assert!(
             spec.args.iter().any(|arg| arg == "-Xmx768m"),
+            "{:?}",
+            spec.args
+        );
+        assert!(
+            spec.args.iter().any(|arg| arg == "-Xms128m"),
+            "{:?}",
+            spec.args
+        );
+        // A heap below the usual initial size starts at that heap instead: the
+        // JVM refuses an initial heap above its maximum.
+        let small = config(&payload, &root.join("app"), 64, 15);
+        let spec = engine_sidecar_core::engine_spawn_spec(&small, 41234).expect("spec");
+        assert!(
+            spec.args.iter().any(|arg| arg == "-Xms64m"),
+            "{:?}",
+            spec.args
+        );
+        assert!(
+            spec.args.iter().any(|arg| arg == "-Xmx64m"),
             "{:?}",
             spec.args
         );

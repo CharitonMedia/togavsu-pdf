@@ -279,6 +279,44 @@ fn a_split_that_fails_on_a_later_part_removes_its_earlier_parts() {
     no_stage_left(&out);
 }
 
+#[cfg(unix)]
+#[test]
+fn apply_edits_runs_the_node_lane_with_no_deadline() {
+    if !have("qpdf", "apply_edits_runs_the_node_lane_with_no_deadline") {
+        return;
+    }
+    let scratch = unique("lane-deadline");
+    // A Node lane that copies the main PDF to its output and reports it.
+    let payload = fake_node_payload(
+        &scratch,
+        r#"req="$here/last-request.json"; main=$(sed -n 's/.*"mainPath":"\([^"]*\)".*/\1/p' "$req"); out=$(sed -n 's/.*"outputPath":"\([^"]*\)".*/\1/p' "$req"); cp "$main" "$out"; printf '{"ok":true,"output":"%s"}\n' "$out""#,
+    );
+    let server = start("lane-deadline", Some(&payload));
+    let source = server.root.join("docs/source.pdf");
+    make_pdf(&source, 2);
+    let out = server.root.join("jobs/edits");
+    let outcome = call(
+        server.port,
+        "apply_edits",
+        "e1",
+        json!({ "grant": path_str(&source), "output_dir": path_str(&out), "payload": {
+            "edits": [{ "type": "text" }], "outputName": "edited.pdf"
+        }}),
+    );
+    let notes = result(&outcome)["opReport"]["notes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        notes
+            .iter()
+            .all(|note| !note.as_str().unwrap_or("").starts_with("timeout")),
+        "the lane ran with a deadline: {notes:?}"
+    );
+    assert!(out.join("edited.pdf").is_file());
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn protect_inspect_and_decrypt_round_trip_without_logging_the_password() {
     if !have(

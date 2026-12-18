@@ -498,6 +498,43 @@ fn a_cancelled_tool_leaves_none_of_its_reserved_outputs() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+#[cfg(unix)]
+#[test]
+fn one_shot_only_tools_get_at_most_the_servers_input_cap() {
+    let scratch = unique("tool-cap");
+    let payload = fake_node_payload(&scratch, "echo '{\"ok\":true}'");
+    let server = start("tool-cap", Some(&payload));
+    let pdf = server.root.join("docs/a.pdf");
+    make_pdf(&pdf, 1);
+    let cap = 400 * 1024 * 1024_u64;
+    let sent = |tool: &str, job: &str, max: Option<u64>| {
+        let mut args = json!({ "mainPath": path_str(&pdf), "outputPath": path_str(&server.root.join("docs/out.pdf")) });
+        if let Some(max) = max {
+            args["maxInputBytes"] = json!(max);
+        }
+        let response = post(
+            server.port,
+            &format!("/tools/{tool}"),
+            &json!({ "job_id": job, "args": args }),
+        );
+        assert_eq!(response.outcome()["result"]["ok"], true);
+        let request: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(payload.join("last-request.json")).unwrap())
+                .unwrap();
+        request["maxInputBytes"].clone()
+    };
+    assert_eq!(sent("build_binder", "c1", Some(cap * 10)), json!(cap));
+    assert_eq!(sent("apply_edits", "c2", Some(cap * 10)), json!(cap));
+    assert_eq!(sent("build_binder", "c3", None), json!(cap));
+    assert_eq!(sent("apply_edits", "c4", Some(1024)), json!(1024));
+    // Other tools keep their arguments as sent.
+    assert_eq!(
+        sent("pdf_page_count", "c5", Some(cap * 10)),
+        json!(cap * 10)
+    );
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[test]
 fn a_running_job_id_cannot_be_reused() {
     let server = start("dup", None);

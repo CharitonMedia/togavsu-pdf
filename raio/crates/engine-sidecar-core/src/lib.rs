@@ -1128,7 +1128,9 @@ pub fn engine_spawn_spec(config: &SidecarConfig, port: u16) -> std::io::Result<E
     Ok(EngineSpawnSpec {
         program: config.java_path.clone(),
         args: vec![
-            OsString::from("-Xms128m"),
+            // Togavsu: the initial heap never exceeds a configured heap below 128 MB
+            // (the JVM refuses -Xms above -Xmx); the desktop default is unchanged.
+            OsString::from(format!("-Xms{}m", config.engine_max_heap_mb.min(128))),
             // Togavsu: configurable heap (default ENGINE_MAX_HEAP_MB).
             OsString::from(format!("-Xmx{}m", config.engine_max_heap_mb)),
             OsString::from("-jar"),

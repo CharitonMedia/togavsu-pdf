@@ -298,6 +298,15 @@ fn prepare_tool(tool: &str, args: Value, state: &AppState) -> Result<ops::Prepar
     state.jail.check_value_paths(&args)?;
     let tool = tool.to_string();
     Ok(Box::new(move |env: &ops::OpEnv| {
+        let mut args = args;
+        // build_binder and apply_edits check sizes only against the request's
+        // maxInputBytes (RAIOPDF_MCP_MAX_INPUT_BYTES doesn't reach them), so
+        // the server's node_lane_max_mb caps it.
+        if matches!(tool.as_str(), "build_binder" | "apply_edits") {
+            let limit = env.state.node_lane_max_bytes();
+            let asked = args.get("maxInputBytes").and_then(Value::as_u64);
+            args["maxInputBytes"] = json!(asked.map_or(limit, |asked| asked.min(limit)));
+        }
         let stdout = node_lane::run(
             &env.state.lane_env(),
             node_lane::OneShot {
