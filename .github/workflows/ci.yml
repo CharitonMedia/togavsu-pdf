@@ -113,14 +113,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      # corepack must run before setup-node: the pnpm cache resolver needs pnpm on PATH.
       - name: Enable pnpm from packageManager
         run: corepack enable
+      # No setup-node pnpm cache: it resolves the store path from the repository root,
+      # which isn't the pnpm workspace (raio/ is), and its post step then fails.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: raio/pnpm-lock.yaml
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       # The UI imports @raiopdf/help-content's generated dist/index.ts (not in git), so
