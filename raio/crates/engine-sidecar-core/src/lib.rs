@@ -1,4 +1,6 @@
 pub mod docx_scan;
+// Togavsu: path-op support shared by the desktop shell and apps/serverd.
+pub mod op_support;
 pub mod path_ops;
 pub mod print_ops;
 #[cfg(windows)]
@@ -88,6 +90,9 @@ pub struct SidecarConfig {
     initial_backoff: Duration,
     max_backoff: Duration,
     idle_shutdown: Option<Duration>,
+    // Togavsu: the JVM heap ceiling is configurable (RAIOPDF_ENGINE_MAX_HEAP_MB or
+    // `with_engine_max_heap_mb`); the default stays ENGINE_MAX_HEAP_MB.
+    engine_max_heap_mb: u32,
 }
 
 impl SidecarConfig {
@@ -138,6 +143,7 @@ impl SidecarConfig {
         let mut initial_backoff = DEFAULT_INITIAL_BACKOFF;
         let mut max_backoff = DEFAULT_MAX_BACKOFF;
         let mut idle_shutdown = idle_shutdown_from_minutes(DEFAULT_IDLE_SHUTDOWN_MINUTES);
+        let mut engine_max_heap_mb = ENGINE_MAX_HEAP_MB;
         let mut path_env_key = OsString::from("PATH");
         let mut inherited_path = None;
         let platform = RuntimePlatform::current();
@@ -201,6 +207,15 @@ impl SidecarConfig {
                 "RAIOPDF_ENGINE_IDLE_SHUTDOWN_MINUTES" => {
                     if let Some(minutes) = parse_u64(&value) {
                         idle_shutdown = idle_shutdown_from_minutes(minutes);
+                    }
+                }
+                // Togavsu: heap ceiling from the environment (module setting).
+                "RAIOPDF_ENGINE_MAX_HEAP_MB" => {
+                    if let Some(megabytes) = parse_u64(&value)
+                        .filter(|megabytes| *megabytes > 0)
+                        .and_then(|megabytes| u32::try_from(megabytes).ok())
+                    {
+                        engine_max_heap_mb = megabytes;
                     }
                 }
                 _ if key.to_string_lossy().eq_ignore_ascii_case("PATH") => {
@@ -278,7 +293,25 @@ impl SidecarConfig {
             initial_backoff,
             max_backoff,
             idle_shutdown,
+            engine_max_heap_mb,
         }
+    }
+
+    // Togavsu: setters and getters for the limits a host sets from its settings.
+    pub fn with_engine_max_heap_mb(mut self, megabytes: u32) -> Self {
+        if megabytes > 0 {
+            self.engine_max_heap_mb = megabytes;
+        }
+        self
+    }
+
+    pub fn engine_max_heap_mb(&self) -> u32 {
+        self.engine_max_heap_mb
+    }
+
+    pub fn with_idle_shutdown_minutes(mut self, minutes: u64) -> Self {
+        self.idle_shutdown = idle_shutdown_from_minutes(minutes);
+        self
     }
 
     pub fn disabled(&self) -> bool {
@@ -962,6 +995,15 @@ impl SidecarManager {
         wake_idle.notify_one();
     }
 
+    // Togavsu: change the idle shutdown window of a running manager (module
+    // setting). Zero disables idle shutdown, as RAIOPDF_ENGINE_IDLE_SHUTDOWN_MINUTES does.
+    pub fn set_idle_shutdown_minutes(&self, minutes: u64) {
+        let (idle, wake_idle) = &*self.idle;
+        let mut idle = idle.lock().expect("sidecar idle lock poisoned");
+        idle.timer.shutdown_after = idle_shutdown_from_minutes(minutes);
+        wake_idle.notify_one();
+    }
+
     pub fn stop_idle_supervisor(&self) {
         let (idle, wake_idle) = &*self.idle;
         let mut idle = idle.lock().expect("sidecar idle lock poisoned");
@@ -1087,7 +1129,8 @@ pub fn engine_spawn_spec(config: &SidecarConfig, port: u16) -> std::io::Result<E
         program: config.java_path.clone(),
         args: vec![
             OsString::from("-Xms128m"),
-            OsString::from(format!("-Xmx{ENGINE_MAX_HEAP_MB}m")),
+            // Togavsu: configurable heap (default ENGINE_MAX_HEAP_MB).
+            OsString::from(format!("-Xmx{}m", config.engine_max_heap_mb)),
             OsString::from("-jar"),
             jar_path.as_os_str().to_os_string(),
             OsString::from("--server.address=127.0.0.1"),
@@ -3188,7 +3231,8 @@ pub fn request_has_valid_auth(request_head: &[u8], token: &str) -> bool {
 /// Constant-time byte comparison so auth-token checking doesn't leak length or
 /// content through timing. The token is 32 OS-random bytes on loopback, so the
 /// exposure is low, but the check should not be an early-exit `==`.
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+// Togavsu: public so apps/serverd checks its own token the same way.
+pub fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }

@@ -1360,33 +1360,10 @@ pub(crate) struct McpOneShotOptions {
     pub node_options: Option<String>,
 }
 
-/// Node hardening flag applied to every one-shot child. It MUST travel via
-/// `NODE_OPTIONS`: the launcher execs `node <entrypoint> <args...>`, so any
-/// flag passed as a command-line argument lands AFTER the entrypoint where
-/// Node treats it as an inert script argument — and it shifts the
-/// `--one-shot` marker the runtime dispatches on. Passing it positionally
-/// shipped in v0.1.0–v0.1.2 and broke every one-shot tool.
-pub(crate) const NODE_SECURITY_FLAG: &str = "--disallow-code-generation-from-strings";
-
-/// This spawn choke point is the single owner of the security flag — callers
-/// never add it themselves. The ambient-`NODE_OPTIONS` dedup below only guards
-/// against a user's own environment already carrying the flag.
-fn one_shot_node_options(explicit: Option<String>) -> String {
-    let base = explicit.unwrap_or_else(|| match std::env::var("NODE_OPTIONS") {
-        Ok(existing) if !existing.trim().is_empty() => existing,
-        _ => String::new(),
-    });
-    if base
-        .split_whitespace()
-        .any(|flag| flag == NODE_SECURITY_FLAG)
-    {
-        base
-    } else if base.is_empty() {
-        NODE_SECURITY_FLAG.to_string()
-    } else {
-        format!("{base} {NODE_SECURITY_FLAG}")
-    }
-}
+// Togavsu: the security flag, its NODE_OPTIONS choke point and the failure
+// sanitizer moved to engine-sidecar-core (op_support) so apps/serverd shares them.
+pub(crate) use engine_sidecar_core::op_support::NODE_SECURITY_FLAG;
+use engine_sidecar_core::op_support::{one_shot_node_options, sanitize_one_shot_failure};
 
 /// Build the one-shot child command.
 ///
@@ -1438,42 +1415,6 @@ pub(crate) fn run_mcp_one_shot_with_options<T: Serialize>(
     }
 
     Ok(output.stdout)
-}
-
-/// On a tool failure the one-shot MCP runtime writes a structured
-/// `{ "ok": false, "error": { "code", "message", "action" } }` blob to stderr
-/// (see apps/mcp `runOneShot` → `toolError`). Many of those failures are
-/// user-correctable — a non-empty output folder, an unwritable destination — so
-/// surfacing only a generic "please try again" strips the actionable guidance
-/// and the retry can't succeed. Recover the child's `error.message` (which the
-/// UI's `formatWorkflowError` then maps to friendly text) and fall back to the
-/// generic line only when stderr isn't the expected shape.
-fn sanitize_one_shot_failure(stderr: &[u8]) -> String {
-    const GENERIC: &str = "RaioPDF couldn't complete that operation. Please try again.";
-    let Ok(text) = std::str::from_utf8(stderr) else {
-        return GENERIC.to_string();
-    };
-    // The structured payload is a single JSON line, but tolerate leading Node
-    // warnings by scanning for the last line that parses with an error message.
-    for line in text.lines().rev() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if let Some(message) = value
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|message| !message.is_empty())
-        {
-            return message.to_string();
-        }
-    }
-    GENERIC.to_string()
 }
 
 struct OneShotChildOutput {

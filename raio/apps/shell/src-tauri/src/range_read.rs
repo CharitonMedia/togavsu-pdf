@@ -20,31 +20,15 @@ use std::{
     time::SystemTime,
 };
 
-/// Default large-document threshold: 50 MB. Files at or above this size are
-/// opened as range-read grants instead of being materialized in memory.
-pub const DEFAULT_LARGE_DOC_THRESHOLD_BYTES: u64 = 52_428_800;
+// Togavsu: the threshold moved to engine-sidecar-core (op_support) so
+// apps/serverd reports the same value.
+pub use engine_sidecar_core::op_support::large_doc_threshold_bytes;
+#[cfg(test)]
+use engine_sidecar_core::op_support::{threshold_from, DEFAULT_LARGE_DOC_THRESHOLD_BYTES};
 
 /// Floor for the per-call read cap: pdf.js viewer chunks are ~1 MB, so 4 MB
 /// leaves generous headroom without letting a single call balloon.
 const MIN_RANGE_CALL_CAP_BYTES: u64 = 4 * 1024 * 1024;
-
-/// The shell owns the threshold; the env override exists so testers can
-/// exercise the streamed path with small fixtures. The value is returned with
-/// open results so UI and shell always agree.
-pub fn large_doc_threshold_bytes() -> u64 {
-    threshold_from(
-        std::env::var("RAIOPDF_LARGE_DOC_THRESHOLD_BYTES")
-            .ok()
-            .as_deref(),
-    )
-}
-
-fn threshold_from(override_value: Option<&str>) -> u64 {
-    override_value
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_LARGE_DOC_THRESHOLD_BYTES)
-}
 
 pub fn range_call_cap_bytes(threshold: u64) -> u64 {
     threshold.max(MIN_RANGE_CALL_CAP_BYTES)
