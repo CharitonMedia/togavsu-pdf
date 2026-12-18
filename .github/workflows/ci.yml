@@ -44,6 +44,9 @@ jobs:
       # at run time (scripts/ci/start-postgres.sh); this fails on a committed one.
       - name: No committed database credentials
         run: bash scripts/ci/check-no-committed-db-credentials.sh
+      # AGENTS.md, Hygiene: scratch images, containers and volumes are named claude-pdf-*.
+      - name: Scratch Docker names use the claude-pdf- prefix
+        run: bash scripts/ci/check-scratch-names.sh
       - id: parts
         run: |
           set -euo pipefail
@@ -173,20 +176,20 @@ jobs:
           df -h /
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the runtime base
-        run: docker buildx build --progress=plain --target runtime-base --load -t togavsu-pdf-base:ci .
+        run: docker buildx build --progress=plain --target runtime-base --load -t claude-pdf-base:ci .
       - name: RaioPDF live engine check in the image
         run: docker buildx build --progress=plain --target engine-check .
       - name: Image tools check
-        run: bash scripts/ci/image-tools-check.sh togavsu-pdf-base:ci
+        run: bash scripts/ci/image-tools-check.sh claude-pdf-base:ci
       # PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed before a
       # release; findings with no fix yet are listed in docs/SCAN.md. This step reports the
       # fixable ones on every run (as a warning, so one stale library doesn't block the
       # other slices' PRs); the release gate is docs/SCAN.md's count being zero.
       - name: Trivy (fixable HIGH and CRITICAL, report)
-        run: bash scripts/ci/trivy-fixable.sh togavsu-pdf-base:ci
+        run: bash scripts/ci/trivy-fixable.sh claude-pdf-base:ci
       - name: Build the module image
         if: needs.parts.outputs.all == 'true'
-        run: docker buildx build --progress=plain --load -t togavsu-pdf:ci .
+        run: docker buildx build --progress=plain --load -t claude-pdf-module:ci .
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
         if: needs.parts.outputs.all == 'true'
         with:
@@ -196,7 +199,7 @@ jobs:
         run: bash scripts/ci/start-postgres.sh
       - name: Container smoke test
         if: needs.parts.outputs.all == 'true'
-        run: bash scripts/ci/container-smoke.sh togavsu-pdf:ci
+        run: bash scripts/ci/container-smoke.sh claude-pdf-module:ci
       - name: Trivy on the module image (fixable HIGH and CRITICAL, report)
         if: needs.parts.outputs.all == 'true'
-        run: bash scripts/ci/trivy-fixable.sh togavsu-pdf:ci
+        run: bash scripts/ci/trivy-fixable.sh claude-pdf-module:ci

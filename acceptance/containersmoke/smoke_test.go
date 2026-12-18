@@ -61,7 +61,7 @@ func TestContainerSmoke(t *testing.T) {
 	}
 	name := os.Getenv("PDF_SMOKE_NAME")
 	if name == "" {
-		name = "togavsu-pdf-smoke"
+		name = "claude-pdf-smoke"
 	}
 
 	c := coretest.New(t)

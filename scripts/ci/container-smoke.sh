@@ -6,8 +6,8 @@
 #
 #   scripts/ci/container-smoke.sh <image>
 #
-# PDF_SMOKE_NAME names the container and its data volume (default togavsu-pdf-smoke);
-# the test removes both when it ends.
+# PDF_SMOKE_NAME names the container and its data volume (default claude-pdf-smoke:
+# AGENTS.md names scratch Docker resources claude-pdf-*); the test removes both when it ends.
 set -euo pipefail
 
 image=${1:?usage: container-smoke.sh <image>}

@@ -11,7 +11,7 @@
 # coretest acceptance suite makes and drops its own databases and roles.
 set -euo pipefail
 
-name=${1:-togavsu-pdf-ci-postgres}
+name=${1:-claude-pdf-ci-postgres}
 image=${POSTGRES_IMAGE:-mirror.gcr.io/library/postgres:17}
 : "${GITHUB_ENV:?GITHUB_ENV is not set; this script runs inside a GitHub Actions job}"
 

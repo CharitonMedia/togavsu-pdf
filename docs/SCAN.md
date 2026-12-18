@@ -178,10 +178,10 @@ Debian 13 has no fixed version for any of these yet (Trivy status `affected`; pe
 On a machine with Docker, from a checkout of this repository:
 
 ```sh
-docker buildx build --target runtime-base --load -t togavsu-pdf-base:scan .
+docker buildx build --target runtime-base --load -t claude-pdf-base:scan .
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
   aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-  image --scanners vuln --severity HIGH,CRITICAL togavsu-pdf-base:scan
+  image --scanners vuln --severity HIGH,CRITICAL claude-pdf-base:scan
 ```
 
 Once every slice is on the branch, scan the default target (the module image) the same way. CI lists the fixable findings on every run (`scripts/ci/trivy-fixable.sh`).
