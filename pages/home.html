@@ -1,0 +1,37 @@
+{{define "home"}}{{template "head" .}}
+{{template "adminnav" .}}
+<p><a class="button" href="{{link .Context "/app/"}}">Open the PDF app</a></p>
+<section>
+<h2>Recent documents</h2>
+{{with .Data.Docs}}<table>
+<thead><tr><th>Document</th><th>Size</th><th>Last used</th></tr></thead>
+<tbody>{{range .}}
+<tr><td><a href="{{link $.Context "/app/" "doc" .ID}}">{{.Name}}</a>{{if .Dirty}} (unsaved changes){{end}}</td><td>{{mb .Size}}</td><td>{{.LastUsedAt}}</td></tr>
+{{end}}</tbody>
+</table>{{else}}<p>No documents open. Open a matter file below.</p>{{end}}
+</section>
+<section>
+<h2>Open a matter file</h2>
+<form method="get" action="{{prefix}}/home">
+<input type="hidden" name="context" value="{{.Context}}">
+<label>Find a matter <input type="search" name="query" value="{{.Data.Query}}"></label>
+<button type="submit">Find</button>
+</form>
+<ul class="matters">{{range .Data.Matters}}
+<li><a href="{{link $.Context "/home" "matter_id" .ID}}">{{.Number}} {{.Name}}</a></li>
+{{else}}<li>No matters found.</li>{{end}}</ul>
+{{with .Data.Picked}}<h3>{{.Number}} {{.Name}}</h3>{{end}}
+{{if .Data.Picked}}{{template "files" .}}{{end}}
+</section>
+{{template "foot" .}}{{end}}
+
+{{define "files"}}{{with .Data.Files}}<table>
+<thead><tr><th>PDF</th><th>Size</th><th></th></tr></thead>
+<tbody>{{range .}}
+<tr><td>{{.Name}}{{if .AttorneyOnly}} (attorney-only){{end}}</td><td>{{mb .Size}}</td>
+<td><form method="post" action="{{api "/documents"}}">{{template "form" $}}
+<input type="hidden" name="file_id" value="{{.FileID}}">
+<input type="hidden" name="_return" value="/app/?doc={id}">
+<button type="submit">Open</button></form></td></tr>
+{{end}}</tbody>
+</table>{{else}}<p>No PDFs on this matter.</p>{{end}}{{end}}

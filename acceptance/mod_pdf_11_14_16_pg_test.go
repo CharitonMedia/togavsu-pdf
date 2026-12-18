@@ -1,0 +1,317 @@
+package acceptance
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	pdf "github.com/CharitonMedia/togavsu-pdf"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+)
+
+// MOD-PDF-11 (storage side): a firm admin changes a pack value and it is stored and
+// returned with who changed it; reset restores the bundled value; staff can't change
+// packs. The merge over the pack and preflight's citation are @raiopdf/rules' (slice 5).
+func TestMODPDF11PackValuesAreFirmSettings(t *testing.T) {
+	k := installed(t)
+	admin := k.ctx(coretest.Admin, "")
+	var packs []map[string]any
+	k.want(k.call(admin, "GET", "/api/packs", nil), http.StatusOK).json(t, &packs)
+	if len(packs) != 2 || packs[0]["id"] != "federal-test" || packs[1]["id"] != "testcounty-efiling" || packs[1]["source"] != "bundled" {
+		t.Fatalf("packs: %v", packs)
+	}
+	shipped := k.want(k.call(admin, "GET", "/api/packs/testcounty-efiling", nil), http.StatusOK).obj(t)
+	pack := shipped["pack"].(map[string]any)
+	if pack["maxFileBytes"].(float64) != 10485760 || len(shipped["firm_values"].([]any)) != 0 {
+		t.Fatalf("the shipped pack: %v", shipped)
+	}
+
+	// The admin changes two values at once.
+	set := k.want(k.call(admin, "PUT", "/api/packs/testcounty-efiling/values", []map[string]any{
+		{"pointer": "/maxFileBytes", "value": 26214400},
+		{"pointer": "/constraints/0/authority", "value": "Synthetic Rule 1.1 as the firm reads it"},
+	}), http.StatusOK).obj(t)
+	vals := set["firm_values"].([]any)
+	if len(vals) != 2 {
+		t.Fatalf("firm values: %v", vals)
+	}
+	byPointer := map[string]map[string]any{}
+	for _, v := range vals {
+		m := v.(map[string]any)
+		byPointer[m["pointer"].(string)] = m
+	}
+	size := byPointer["/maxFileBytes"]
+	if size["value"].(float64) != 26214400 || size["changed_by"] != k.Admin.ID || size["changed_by_name"] == "" || size["changed_at"] == "" {
+		t.Fatalf("the firm value names no one: %v", size)
+	}
+	// The pack itself is still served exactly as shipped; the firm value rides beside it.
+	again := k.want(k.call(k.ctx(coretest.Staff, ""), "GET", "/api/packs/testcounty-efiling", nil), http.StatusOK).obj(t)
+	if again["pack"].(map[string]any)["maxFileBytes"].(float64) != 10485760 || len(again["firm_values"].([]any)) != 2 {
+		t.Fatalf("staff read: %v", again)
+	}
+
+	// Staff can read packs but not change them.
+	staff := k.ctx(coretest.Staff, "")
+	for _, c := range []struct {
+		method, path string
+		body         any
+	}{{"PUT", "/api/packs/testcounty-efiling/values", []map[string]any{{"pointer": "/maxFileBytes", "value": 1}}},
+		{"DELETE", "/api/packs/testcounty-efiling/values?pointer=%2FmaxFileBytes", nil},
+		{"POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "staff-pack", "name": "No"}}} {
+		if r := k.call(staff, c.method, c.path, c.body); r.Code != http.StatusNotFound {
+			t.Errorf("staff %s %s: %d", c.method, c.path, r.Code)
+		}
+	}
+	attorney := k.ctx(coretest.Attorney, "")
+	if r := k.call(attorney, "PUT", "/api/packs/testcounty-efiling/values", []map[string]any{{"pointer": "/maxFileBytes", "value": 1}}); r.Code != http.StatusNotFound {
+		t.Errorf("an attorney who isn't an admin changed a pack: %d", r.Code)
+	}
+
+	// Refused values: no such place, the wrong kind, the pack's id.
+	for _, bad := range []map[string]any{{"pointer": "/noSuchRule", "value": 1}, {"pointer": "/maxFileBytes", "value": "big"},
+		{"pointer": "/id", "value": "other"}, {"pointer": "maxFileBytes", "value": 1}, {"pointer": "/constraints/7/label", "value": "x"}} {
+		if r := k.call(admin, "PUT", "/api/packs/testcounty-efiling/values", []map[string]any{bad}); r.Code != http.StatusUnprocessableEntity {
+			t.Errorf("value %v: %d %s", bad, r.Code, r.Body)
+		}
+	}
+	if r := k.call(admin, "PUT", "/api/packs/no-such-pack/values", []map[string]any{{"pointer": "/maxFileBytes", "value": 1}}); r.Code != http.StatusNotFound {
+		t.Errorf("an unknown pack: %d", r.Code)
+	}
+
+	// Reset restores the bundled value.
+	reset := k.want(k.call(admin, "DELETE", "/api/packs/testcounty-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil), http.StatusOK).obj(t)
+	if len(reset["firm_values"].([]any)) != 1 {
+		t.Fatalf("after reset: %v", reset["firm_values"])
+	}
+	if r := k.call(admin, "DELETE", "/api/packs/testcounty-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil); r.Code != http.StatusNotFound {
+		t.Errorf("resetting a value that isn't set: %d", r.Code)
+	}
+
+	// A firm pack: a copy of a pack under the firm's own id and name.
+	fp := k.want(k.call(admin, "POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "testcounty-municipal", "name": "Testcounty Municipal Court"}), http.StatusCreated).obj(t)
+	if fp["source"] != "firm" || fp["pack"].(map[string]any)["name"] != "Testcounty Municipal Court" || fp["pack"].(map[string]any)["id"] != "testcounty-municipal" {
+		t.Fatalf("firm pack: %v", fp)
+	}
+	k.want(k.call(admin, "PUT", "/api/packs/testcounty-municipal/values", []map[string]any{{"pointer": "/filenameMaxChars", "value": 60}}), http.StatusOK)
+	if r := k.call(admin, "POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "federal-test", "name": "Clash"}); r.Code != http.StatusConflict {
+		t.Errorf("a firm pack over a bundled id: %d", r.Code)
+	}
+	if r := k.call(admin, "POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "Bad Id", "name": "x"}); r.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a bad pack id: %d", r.Code)
+	}
+	k.want(k.call(admin, "GET", "/api/packs", nil), http.StatusOK).json(t, &packs)
+	if len(packs) != 3 {
+		t.Fatalf("packs with the firm pack: %v", packs)
+	}
+	if r := k.call(admin, "DELETE", "/api/packs/testcounty-efiling", nil); r.Code != http.StatusNotFound {
+		t.Errorf("deleting a bundled pack: %d", r.Code)
+	}
+	k.want(k.call(admin, "DELETE", "/api/packs/testcounty-municipal", nil), http.StatusOK)
+	if r := k.call(admin, "GET", "/api/packs/testcounty-municipal", nil); r.Code != http.StatusNotFound {
+		t.Errorf("a deleted firm pack: %d", r.Code)
+	}
+
+	// The pages: an admin changes and resets a value through the pack page's forms.
+	page := k.page(coretest.Admin, admin, "/admin/packs/testcounty-efiling")
+	if page.Code != http.StatusOK || !strings.Contains(page.Body, "/maxFileBytes") || !strings.Contains(page.Body, "firm setting") {
+		t.Fatalf("pack page: %d %s", page.Code, page.Body)
+	}
+	r := k.form(coretest.Admin, admin, "/api/packs/testcounty-efiling/values", url.Values{"_method": {"PUT"}, "pointer": {"/pageSize"}, "value": {"legal"}, "_return": {"/admin/packs/{id}"}})
+	if r.Code != http.StatusSeeOther {
+		t.Fatalf("pack page change: %d %s", r.Code, r.Body)
+	}
+	got := k.want(k.call(admin, "GET", "/api/packs/testcounty-efiling", nil), http.StatusOK).obj(t)
+	found := false
+	for _, v := range got["firm_values"].([]any) {
+		if m := v.(map[string]any); m["pointer"] == "/pageSize" && m["value"] == "legal" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the page's change didn't store: %v", got["firm_values"])
+	}
+
+	// A bundled pack whose bytes don't match its manifest hash is never served.
+	if err := os.WriteFile(filepath.Join(k.packs, "federal-test.json"), []byte(`{"id":"federal-test","schemaVersion":2,"name":"Tampered","maxFileBytes":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := k.call(admin, "GET", "/api/packs/federal-test", nil); r.Code != http.StatusInternalServerError || !strings.Contains(string(r.Body), "PACK_INTEGRITY") {
+		t.Errorf("a tampered pack: %d %s", r.Code, r.Body)
+	}
+	k.want(k.call(admin, "GET", "/api/packs", nil), http.StatusOK).json(t, &packs)
+	for _, p := range packs {
+		if p["id"] == "federal-test" {
+			t.Error("a tampered pack is still listed")
+		}
+	}
+}
+
+// MOD-PDF-14: preferences round-trip per user; firm defaults apply to users with no
+// value; saved signatures are never readable by another user.
+func TestMODPDF14Preferences(t *testing.T) {
+	k := installed(t)
+	staff := k.ctx(coretest.Staff, "")
+	attorney := k.ctx(coretest.Attorney, "")
+	admin := k.ctx(coretest.Admin, "")
+	put := func(tok, key, value string) {
+		t.Helper()
+		r := k.call(tok, "PUT", "/api/prefs/"+key, []byte(value), "Content-Type", "text/plain")
+		k.want(r, http.StatusOK)
+	}
+	prefs := func(tok string) map[string]string {
+		t.Helper()
+		var m map[string]string
+		k.want(k.call(tok, "GET", "/api/prefs", nil), http.StatusOK).json(t, &m)
+		return m
+	}
+	put(staff, "raiopdf.uiPreferences.v1", `{"theme":"dark"}`)
+	put(staff, "raiopdf.saved-signatures", `[{"name":"Sam Staff","png":"data:image/png;base64,c3ludGhldGlj"}]`)
+	put(attorney, "raiopdf.uiPreferences.v1", `{"theme":"light"}`)
+	if p := prefs(staff); p["raiopdf.uiPreferences.v1"] != `{"theme":"dark"}` || !strings.Contains(p["raiopdf.saved-signatures"], "Sam Staff") {
+		t.Fatalf("staff prefs: %v", p)
+	}
+	ap := prefs(attorney)
+	if ap["raiopdf.uiPreferences.v1"] != `{"theme":"light"}` {
+		t.Fatalf("attorney prefs: %v", ap)
+	}
+	if _, ok := ap["raiopdf.saved-signatures"]; ok {
+		t.Fatal("another user read staff's saved signatures")
+	}
+
+	// A firm default: the admin publishes their own stamp designs.
+	put(admin, "raiopdf.exhibit-stamps.v1", `{"style":"firm-blue"}`)
+	k.want(k.call(admin, "PUT", "/api/prefs/raiopdf.exhibit-stamps.v1/firm", nil), http.StatusOK)
+	if p := prefs(staff); p["raiopdf.exhibit-stamps.v1"] != `{"style":"firm-blue"}` {
+		t.Fatalf("staff with no value of their own don't get the firm default: %v", p)
+	}
+	put(attorney, "raiopdf.exhibit-stamps.v1", `{"style":"mine"}`)
+	if p := prefs(attorney); p["raiopdf.exhibit-stamps.v1"] != `{"style":"mine"}` {
+		t.Fatalf("a user's own value lost to the firm default: %v", p)
+	}
+	var firm []map[string]any
+	k.want(k.call(admin, "GET", "/api/prefs/firm", nil), http.StatusOK).json(t, &firm)
+	if len(firm) != 1 || firm[0]["key"] != "raiopdf.exhibit-stamps.v1" || firm[0]["set_by"] != k.Admin.ID {
+		t.Fatalf("firm defaults: %v", firm)
+	}
+
+	// Saved signatures, and every per-user key, are never a firm default.
+	put(admin, "raiopdf.saved-signatures", `[{"name":"Admin"}]`)
+	for _, key := range []string{"raiopdf.saved-signatures", "raiopdf.uiPreferences.v1", "raiopdf.errorBoundary.reloadAttempts"} {
+		if r := k.call(admin, "PUT", "/api/prefs/"+key+"/firm", nil); r.Code != http.StatusForbidden {
+			t.Errorf("publishing %s firm-wide: %d %s", key, r.Code, r.Body)
+		}
+	}
+	if p := prefs(staff); strings.Contains(p["raiopdf.saved-signatures"], "Admin") {
+		t.Fatal("the admin's signature reached staff")
+	}
+	// The table itself refuses a signature row, whatever writes it.
+	db := k.ModuleDB(pdf.ID)
+	if _, err := db.Exec(`INSERT INTO firm_prefs (key, value, set_by, set_at) VALUES ('raiopdf.saved-signatures', 'x', 'y', now())`); err == nil {
+		t.Fatal("the schema took a firm signature")
+	}
+
+	// Only admins publish or list firm defaults; nobody can publish a value they don't have.
+	if r := k.call(staff, "PUT", "/api/prefs/raiopdf.exhibit-stamps.v1/firm", nil); r.Code != http.StatusNotFound {
+		t.Errorf("staff publishing a firm default: %d", r.Code)
+	}
+	if r := k.call(admin, "PUT", "/api/prefs/raio.caseProfiles.v1/firm", nil); r.Code != http.StatusConflict {
+		t.Errorf("publishing a value the admin doesn't have: %d", r.Code)
+	}
+	if r := k.call(staff, "PUT", "/api/prefs/not.a.raiopdf.key", []byte("x")); r.Code != http.StatusNotFound {
+		t.Errorf("an unknown key: %d", r.Code)
+	}
+
+	// Deleting a value brings the firm default back; removing the firm default leaves nothing.
+	k.want(k.call(attorney, "DELETE", "/api/prefs/raiopdf.exhibit-stamps.v1", nil), http.StatusOK)
+	if p := prefs(attorney); p["raiopdf.exhibit-stamps.v1"] != `{"style":"firm-blue"}` {
+		t.Fatalf("after delete: %v", p)
+	}
+	k.want(k.call(admin, "DELETE", "/api/prefs/raiopdf.exhibit-stamps.v1/firm", nil), http.StatusOK)
+	if _, ok := prefs(staff)["raiopdf.exhibit-stamps.v1"]; ok {
+		t.Fatal("a removed firm default still applies")
+	}
+}
+
+// MOD-PDF-16: every endpoint has an operationId in openapi.json, and the help guide
+// lists them.
+func TestMODPDF16EveryEndpointInOpenAPIAndHelp(t *testing.T) {
+	k := installed(t)
+	var doc struct {
+		Paths      map[string]map[string]map[string]any `json:"paths"`
+		Components struct {
+			SecuritySchemes map[string]map[string]string `json:"securitySchemes"`
+		} `json:"components"`
+	}
+	k.want(k.as(coretest.Staff, "GET", "/api/openapi.json", nil), http.StatusOK).json(t, &doc)
+	if doc.Components.SecuritySchemes["contextToken"]["name"] != "X-Togavsu-Context-Token" {
+		t.Fatalf("security scheme: %v", doc.Components)
+	}
+	seen := map[string]bool{}
+	var ops []string
+	for p, methods := range doc.Paths {
+		if !strings.HasPrefix(p, "/m/pdf/api/") {
+			t.Errorf("a path outside /m/pdf/api/: %s", p)
+		}
+		for m, op := range methods {
+			id, _ := op["operationId"].(string)
+			if id == "" {
+				t.Errorf("%s %s has no operationId", m, p)
+				continue
+			}
+			if seen[id] {
+				t.Errorf("operationId %s twice", id)
+			}
+			seen[id] = true
+			ops = append(ops, id)
+		}
+	}
+	sort.Strings(ops)
+	// The Agents help page lists every operationId.
+	files, err := pdf.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := modulekit.ParseManifest(files[modulekit.ManifestFile])
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := ""
+	for _, p := range m.Help.Pages {
+		if p.ID == "agents" {
+			agents = p.Body
+		}
+	}
+	for _, id := range ops {
+		if !strings.Contains(agents, "`"+id+"`") {
+			t.Errorf("the Agents help page doesn't list %s", id)
+		}
+	}
+	// And it lists nothing the module doesn't serve.
+	listed := regexp.MustCompile("`([a-z][A-Za-z]+)` \\(").FindAllStringSubmatch(agents, -1)
+	if len(listed) != len(ops) {
+		t.Errorf("the Agents help page lists %d endpoints, openapi.json has %d", len(listed), len(ops))
+	}
+	for _, m := range listed {
+		if !seen[m[1]] {
+			t.Errorf("the Agents help page lists %s, which openapi.json doesn't have", m[1])
+		}
+	}
+	// And the core lists the module's agent tools from the same document.
+	tools := k.Admin.Do("GET", "/api/v1/openapi.json", nil)
+	if tools.Code != http.StatusOK {
+		t.Fatalf("core openapi: %d", tools.Code)
+	}
+	raw, _ := json.Marshal(doc)
+	for _, id := range []string{"openDocument", "saveDocumentAs", "runHostCommand", "cancelJob", "setPackValues"} {
+		if !strings.Contains(string(raw), `"`+id+`"`) {
+			t.Errorf("openapi lacks %s", id)
+		}
+	}
+}

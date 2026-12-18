@@ -1,0 +1,49 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="{{prefix}}/static/style.css">
+<script src="{{prefix}}/static/app.js" defer></script>
+</head>
+<body>
+<main>
+<h1>{{.Title}}</h1>
+{{if .Matter}}<p class="matter">{{.Matter.Number}} {{.Matter.Name}}</p>{{end}}
+{{end}}
+
+{{define "foot"}}<footer><p>PDF is built on <a href="https://github.com/Macrify-LLC/raiopdf" target="_blank" rel="noopener">RaioPDF</a> by Macrify LLC and <a href="https://github.com/davidawad/formbook" target="_blank" rel="noopener">formbook</a> by David Awad. <a href="https://github.com/CharitonMedia/togavsu-pdf" target="_blank" rel="noopener">Source</a>.</p></footer>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "form"}}<input type="hidden" name="context" value="{{.Context}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}
+
+{{define "adminnav"}}{{if .Viewer.IsAdmin}}<nav class="admin">Admin:
+<a href="{{link .Context "/admin"}}">Settings</a>
+<a href="{{link .Context "/admin/packs"}}">Court packs</a>
+<a href="{{link .Context "/admin/firm-defaults"}}">Firm defaults</a>
+<a href="{{link .Context "/admin/diagnostics"}}">Diagnostics</a>
+</nav>{{end}}{{end}}
+
+{{define "error"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF</title>
+<link rel="stylesheet" href="{{prefix}}/static/style.css">
+</head>
+<body>
+<main>
+{{if eq .Status 404}}<h1>Not found</h1>
+<p>This page isn't available to you.</p>
+{{else}}<h1>That didn't work</h1>
+<p class="problem">{{index .Body "message"}}</p>
+{{end}}
+</main>
+</body>
+</html>
+{{end}}

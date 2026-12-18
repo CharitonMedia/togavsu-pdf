@@ -1,0 +1,23 @@
+{{define "matter"}}{{template "head" .}}
+<section>
+<h2>PDFs on this matter</h2>
+{{template "files" .}}
+</section>
+<section>
+<h2>Builders</h2>
+<p>Each one opens the PDF app with this matter chosen for its outputs.</p>
+<ul class="builders">
+<li><a href="{{link .Context "/app/" "tool" "production-set" "matter_id" .Matter.ID}}">Production set</a></li>
+<li><a href="{{link .Context "/app/" "tool" "filing-packet" "matter_id" .Matter.ID}}">Filing packet</a></li>
+<li><a href="{{link .Context "/app/" "tool" "exhibit-binder" "matter_id" .Matter.ID}}">Exhibit binder</a></li>
+<li><a href="{{link .Context "/app/" "tool" "batch-cleanup" "matter_id" .Matter.ID}}">Batch cleanup</a></li>
+</ul>
+</section>
+<section>
+<h2>Recent jobs</h2>
+{{with .Data.Jobs}}<table>
+<thead><tr><th>Job</th><th>Status</th><th>Started</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{.Name}}</td><td>{{.Status}}</td><td>{{.CreatedAt}}</td></tr>{{end}}</tbody>
+</table>{{else}}<p>No jobs on this matter yet.</p>{{end}}
+</section>
+{{template "foot" .}}{{end}}

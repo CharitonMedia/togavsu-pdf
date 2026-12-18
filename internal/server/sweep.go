@@ -1,0 +1,136 @@
+package server
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// The retention sweep: working copies unused for work_retention_hours are removed with
+// their folders, and so are abandoned uploads, finished jobs' records and anything left
+// in tmp/ or jobs/ that no running job owns. Nothing in the work folder is a firm record.
+
+func (s *Server) sweeper() {
+	defer s.wg.Done()
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+			if err := s.Sweep(context.Background()); err != nil {
+				s.logf("pdf: retention sweep: %v", err)
+			}
+		}
+	}
+}
+
+// Sweep removes everything older than the retention setting, measured from last use.
+func (s *Server) Sweep(ctx context.Context) error {
+	done, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	hours := s.intSetting(s.settings(ctx), "work_retention_hours")
+	cutoff := s.now().Add(-time.Duration(hours) * hour)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT id FROM workspace_documents WHERE last_used_at < $1`, cutoff)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := s.removeDoc(ctx, id); err != nil {
+			return err
+		}
+	}
+	rows, err = s.c.DB.QueryContext(ctx, `DELETE FROM uploads WHERE updated_at < $1 RETURNING id`, cutoff)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			_ = os.Remove(s.partPath(id))
+		}
+	}
+	rows.Close()
+	if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM jobs WHERE finished_at IS NOT NULL AND finished_at < $1`, cutoff); err != nil {
+		return err
+	}
+	s.jobs.forget(cutoff)
+	// Strays: document folders with no record, job folders no live job owns, and tmp/
+	// files older than the cutoff.
+	known := map[string]bool{}
+	rows, err = s.c.DB.QueryContext(ctx, `SELECT id FROM workspace_documents`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			known[id] = true
+		}
+	}
+	rows.Close()
+	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, docsDir)); err == nil {
+		for _, e := range entries {
+			if !known[e.Name()] {
+				_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, docsDir, e.Name()))
+			}
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, jobsDir)); err == nil {
+		for _, e := range entries {
+			if !s.jobLive(e.Name()) {
+				_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, jobsDir, e.Name()))
+			}
+		}
+	}
+	live := map[string]bool{}
+	rows, err = s.c.DB.QueryContext(ctx, `SELECT id FROM uploads`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			live[id+".part"] = true
+		}
+	}
+	rows.Close()
+	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, tmpDir)); err == nil {
+		for _, e := range entries {
+			info, err := e.Info()
+			if err != nil || live[e.Name()] || info.ModTime().After(cutoff) {
+				continue
+			}
+			_ = os.RemoveAll(filepath.Join(s.c.WorkRoot, tmpDir, e.Name()))
+		}
+	}
+	return nil
+}
+
+// jobLive reports whether a job this process holds is waiting or running.
+func (s *Server) jobLive(id string) bool {
+	s.jobs.mu.Lock()
+	j := s.jobs.byID[id]
+	s.jobs.mu.Unlock()
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.status == jobQueued || j.status == jobRunning
+}
