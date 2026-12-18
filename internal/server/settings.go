@@ -92,11 +92,22 @@ func EngineEnv() map[string]string {
 }
 
 // pushLimits sends the engine limits to raio-serverd when they changed since the last
-// push (or were never pushed).
+// push, or when the raio-serverd process changed since then: a process the supervisor
+// starts again begins with the shipped defaults, so it is configured again. A process
+// is told apart by its per-start token.
 func (s *Server) pushLimits(ctx context.Context, st map[string]string) {
 	want := s.engineLimits(st)
+	instance := ""
+	if s.c.Serverd != nil && s.c.Serverd.Endpoint != nil {
+		base, token, err := s.c.Serverd.Endpoint(ctx)
+		if err != nil {
+			s.logf("pdf: engine limits not sent: %v", err)
+			return
+		}
+		instance = base + " " + token
+	}
 	s.cfgMu.Lock()
-	same := len(s.lastLimits) == len(want)
+	same := s.limitsInstance == instance && len(s.lastLimits) == len(want)
 	for k, v := range want {
 		if s.lastLimits[k] != v {
 			same = false
@@ -111,7 +122,7 @@ func (s *Server) pushLimits(ctx context.Context, st map[string]string) {
 		return
 	}
 	s.cfgMu.Lock()
-	s.lastLimits = want
+	s.lastLimits, s.limitsInstance = want, instance
 	s.cfgMu.Unlock()
 }
 

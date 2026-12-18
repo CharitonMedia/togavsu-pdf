@@ -1,12 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -214,4 +218,80 @@ func sameJSON(a, b json.RawMessage) bool {
 	xa, _ := json.Marshal(x)
 	ya, _ := json.Marshal(y)
 	return string(xa) == string(ya)
+}
+
+// Two requests with the same chunk offset, such as a retry that overlaps the original:
+// the second waits for the first and is then refused, so no byte lands twice.
+func TestOverlappingChunksForOneUploadAppendOnce(t *testing.T) {
+	s := testServer(t)
+	v := viewer{UserID: "user-1"}
+	start := httptest.NewRecorder()
+	s.startUpload(start, httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader([]byte(`{"name":"sample.pdf","size":8}`))), v)
+	if start.Code != http.StatusCreated {
+		t.Fatalf("start: %d %s", start.Code, start.Body)
+	}
+	var up struct {
+		ID string `json:"upload_id"`
+	}
+	if err := json.Unmarshal(start.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	chunk := func(body io.Reader) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, "/api/uploads/"+up.ID+"?offset=0", body)
+		r.SetPathValue("upload_id", up.ID)
+		w := httptest.NewRecorder()
+		s.putUploadChunk(w, r, v)
+		return w
+	}
+
+	// The first request is mid-body (its first bytes read) when the second arrives.
+	pr, pw := io.Pipe()
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- chunk(pr) }()
+	if _, err := pw.Write([]byte("%P")); err != nil {
+		t.Fatal(err)
+	}
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- chunk(bytes.NewReader([]byte("%PDF"))) }()
+	var retry *httptest.ResponseRecorder
+	select {
+	case retry = <-second:
+	case <-time.After(500 * time.Millisecond):
+	}
+	if _, err := pw.Write([]byte("DF")); err != nil {
+		t.Fatal(err)
+	}
+	_ = pw.Close()
+	if w := <-first; w.Code != http.StatusOK {
+		t.Fatalf("first chunk: %d %s", w.Code, w.Body)
+	}
+	if retry == nil {
+		retry = <-second
+	}
+	if retry.Code != http.StatusConflict {
+		t.Fatalf("overlapping chunk: %d %s", retry.Code, retry.Body)
+	}
+	got, err := os.ReadFile(s.partPath(up.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received int64
+	if err := s.c.DB.QueryRow(`SELECT received_bytes FROM uploads WHERE id = $1`, up.ID).Scan(&received); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "%PDF" || received != 4 {
+		t.Fatalf("upload holds %q with %d bytes recorded, want %q and 4", got, received, "%PDF")
+	}
+
+	// The next chunk, at the right offset, goes on.
+	r := httptest.NewRequest(http.MethodPut, "/api/uploads/"+up.ID+"?offset=4", bytes.NewReader([]byte("-1.7")))
+	r.SetPathValue("upload_id", up.ID)
+	w := httptest.NewRecorder()
+	s.putUploadChunk(w, r, v)
+	if w.Code != http.StatusOK {
+		t.Fatalf("next chunk: %d %s", w.Code, w.Body)
+	}
+	if s.uploads[up.ID] != nil {
+		t.Fatal("the upload's lock outlived its requests")
+	}
 }

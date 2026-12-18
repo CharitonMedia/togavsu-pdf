@@ -9,10 +9,44 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Chunked uploads of a local PDF (drag and drop in the app): the chunks go to
 // tmp/<upload id>.part, and finishing makes an unsaved document with no source file.
+
+// uploadLock serializes the requests on one upload: a chunk's offset check, append and
+// counter update, and finish and abort, so a retried chunk that overlaps the original
+// can't append the same bytes twice.
+type uploadLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockUpload holds the upload's lock until the returned func is called.
+func (s *Server) lockUpload(id string) func() {
+	s.uploadsMu.Lock()
+	if s.uploads == nil {
+		s.uploads = map[string]*uploadLock{}
+	}
+	l := s.uploads[id]
+	if l == nil {
+		l = &uploadLock{}
+		s.uploads[id] = l
+	}
+	l.refs++
+	s.uploadsMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.uploadsMu.Lock()
+		l.refs--
+		if l.refs == zero {
+			delete(s.uploads, id)
+		}
+		s.uploadsMu.Unlock()
+	}
+}
 
 func (s *Server) partPath(id string) string {
 	return filepath.Join(s.c.WorkRoot, tmpDir, id+".part")
@@ -79,6 +113,7 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request, v viewer) {
 // putUploadChunk appends one chunk. Its offset (X-Upload-Offset, or ?offset=) must be
 // the bytes received so far, and the chunk may not run past the declared size.
 func (s *Server) putUploadChunk(w http.ResponseWriter, r *http.Request, v viewer) {
+	defer s.lockUpload(r.PathValue("upload_id"))()
 	u, err := s.uploadFor(r, v)
 	if err != nil {
 		s.fail(w, r, err)
@@ -125,6 +160,7 @@ func (s *Server) putUploadChunk(w http.ResponseWriter, r *http.Request, v viewer
 // finishUpload makes the received file an unsaved document (no source file). Save then
 // asks for a matter.
 func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer) {
+	defer s.lockUpload(r.PathValue("upload_id"))()
 	ctx := r.Context()
 	u, err := s.uploadFor(r, v)
 	if err != nil {
@@ -154,6 +190,7 @@ func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, v viewer) 
 }
 
 func (s *Server) abortUpload(w http.ResponseWriter, r *http.Request, v viewer) {
+	defer s.lockUpload(r.PathValue("upload_id"))()
 	u, err := s.uploadFor(r, v)
 	if err != nil {
 		s.fail(w, r, err)

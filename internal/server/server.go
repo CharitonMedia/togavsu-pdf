@@ -73,6 +73,13 @@ type Server struct {
 
 	cfgMu      sync.Mutex
 	lastLimits map[string]int
+	// limitsInstance is the raio-serverd process lastLimits went to (its address and
+	// per-start token).
+	limitsInstance string
+
+	// uploads serializes the requests on one chunked upload (lockUpload).
+	uploadsMu sync.Mutex
+	uploads   map[string]*uploadLock
 
 	// docMu keeps the retention sweep's orphan pass from seeing a document folder that
 	// newDoc has made but not yet recorded: newDoc holds it shared from making the folder
