@@ -69,10 +69,10 @@ RUN get() { curl -fsSL --retry 3 --retry-delay 2 -o "$1" "$2"; echo "$3  $1" | s
  && get pnpm "$PNPM_URL" "$PNPM_SHA256" \
  && get typst.tar.xz "$TYPST_URL" "$TYPST_SHA256" \
  && mkdir -p /opt/jre /opt/jdk /opt/node /opt/typst \
- && tar -xzf jre.tar.gz -C /opt/jre --strip-components=1 \
- && tar -xzf jdk.tar.gz -C /opt/jdk --strip-components=1 \
- && tar -xzf node.tar.gz -C /opt/node --strip-components=1 \
- && tar -xJf typst.tar.xz -C /opt/typst --strip-components=1 \
+ && tar --no-same-owner -xzf jre.tar.gz -C /opt/jre --strip-components=1 \
+ && tar --no-same-owner -xzf jdk.tar.gz -C /opt/jdk --strip-components=1 \
+ && tar --no-same-owner -xzf node.tar.gz -C /opt/node --strip-components=1 \
+ && tar --no-same-owner -xJf typst.tar.xz -C /opt/typst --strip-components=1 \
  && install -m 0755 pnpm /opt/node/bin/pnpm \
  && /opt/jre/bin/java -version \
  && /opt/node/bin/node --version \
@@ -214,12 +214,13 @@ RUN python3 -m venv "$PAYLOAD/ocr/python" \
 # --------------------------------------------------------------------------------------
 # Runtime base: Debian 13 with every runtime tool and the RaioPDF payload.
 #
-# qpdf, Ghostscript and Tesseract come from Debian 13 (trixie): 12.2.0, 10.05.1 and
-# 5.5.0 when this was written. OCRmyPDF 17.8.0's own version checks accept all three:
-# scripts/ci/image-tools-check.sh runs OCRmyPDF (which checks the tesseract, gs and
-# qpdf/pikepdf versions it finds before any work) on a scanned page in this image, and
-# it passes (Dec 18 2026, docs/SCAN.md). So they are not built from RaioPDF's pinned
-# sources; if a later Debian update trips OCRmyPDF's gates that check fails the build's CI.
+# qpdf, Ghostscript and Tesseract come from Debian 13 (trixie): qpdf 12.2.0, Ghostscript
+# 10.05.1 and Tesseract 5.5.0 on Dec 18 2026. OCRmyPDF 17.8.0's own version checks accept
+# all three: it checks the tesseract and gs it finds before doing any work, and
+# scripts/ci/image-tools-check.sh runs it (default PDF/A output through Ghostscript, and
+# RaioPDF's OCR progress wrapper) on a scanned page in this image; both passed on LawLab
+# on Dec 18 2026. So they are not built from RaioPDF's pinned sources. CI runs the same
+# check on every build, so a Debian update that trips OCRmyPDF's gates fails there.
 # --------------------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE} AS runtime-base
 ARG PAYLOAD
@@ -274,6 +275,7 @@ COPY scripts/image/write-source-md.sh /usr/lib/togavsu-pdf/write-source-md.sh
 COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
 RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
  && cp "$PAYLOAD/typst/LICENSE" /usr/share/togavsu-pdf/licenses/typst-LICENSE \
+ && cp "$PAYLOAD/typst/NOTICE" /usr/share/togavsu-pdf/licenses/typst-NOTICE \
  && cp "$PAYLOAD/jre/NOTICE" /usr/share/togavsu-pdf/licenses/temurin-NOTICE \
  && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" > /usr/share/togavsu-pdf/SOURCE.md \
  && rm /usr/lib/togavsu-pdf/write-source-md.sh

@@ -58,7 +58,8 @@ The repository holds, at that commit:
 
 ## Python packages (OCRmyPDF and its dependencies)
 
-Installed from PyPI wheels pinned by hash in \`raio/installer/ocrmypdf-linux-requirements.txt\`.
+Installed from PyPI wheels pinned by hash in \`scripts/image/ocrmypdf-requirements.txt\`
+of this repository (RaioPDF's \`raio/installer/ocrmypdf-linux-requirements.txt\` with security updates).
 Each package's source distribution is on its PyPI page.
 
 | Package | Version | License | Source |
