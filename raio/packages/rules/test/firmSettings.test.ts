@@ -1,0 +1,344 @@
+// Togavsu: tests for firm settings over jurisdiction packs (Togavsu PDF module).
+import { describe, expect, it } from "vitest";
+import missouriJson from "../data/missouri-efiling.json";
+import {
+  applyFirmOverrides,
+  checkFirmOverrides,
+  copyPackAsFirmPack,
+  effectivePackFromBundledJson,
+  firmSettingsForCheck,
+  formatFirmSettingCitation,
+  getPack,
+  isEffectivePack,
+  loadEffectiveBundledPack,
+  parseJsonPointer,
+  preflight,
+  resetFirmValue,
+  resolvePrepPlan,
+  validateEffectivePack,
+  type DocumentFacts,
+  type FirmOverride,
+  type PackManifest,
+} from "../src/index";
+import { validateJurisdictionPack } from "../src/packLoader";
+
+const MB = 1_000_000;
+const BY = "Jordan Testwell";
+const ON = "2026-12-18";
+const CITATION = "Firm setting (changed by Jordan Testwell on 2026-12-18)";
+
+function change(pointer: string, value: unknown, changedAt = ON): FirmOverride {
+  return { pointer, value, changedBy: BY, changedAt };
+}
+
+const facts: DocumentFacts = {
+  filename: "Sample v Placeholder petition.pdf",
+  fileBytes: 9 * MB,
+  searchableText: false,
+  pdfaClaimed: false,
+  encryptionState: "none",
+  activeContentSignals: { possiblyPresent: false, signals: [] },
+  embeddedFileCount: 0,
+  formFields: { count: 0, anyFilled: false },
+  pages: [{ pageIndex: 0, size: { w: 8.5, h: 11, in: true }, orientation: "portrait" }],
+};
+
+describe("JSON pointers", () => {
+  it("parses RFC 6901 pointers with escapes", () => {
+    expect(parseJsonPointer("/ocr/stance")).toEqual(["ocr", "stance"]);
+    expect(parseJsonPointer("/a~1b/c~0d")).toEqual(["a/b", "c~d"]);
+  });
+
+  it("rejects malformed pointers", () => {
+    expect(() => parseJsonPointer("")).toThrow();
+    expect(() => parseJsonPointer("ocr/stance")).toThrow(/start with/u);
+    expect(() => parseJsonPointer("/ocr~2")).toThrow(/escape/u);
+  });
+});
+
+describe("applyFirmOverrides", () => {
+  const base = getPack("missouri-efiling");
+
+  it("merges a firm value, keeps the bundled value on the mark, and cites the firm setting", () => {
+    const result = applyFirmOverrides(base, [change("/maxFileBytes", 10 * MB), change("/recommendedMaxFileBytes", 8 * MB)]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const pack = result.pack;
+    expect(pack.maxFileBytes).toBe(10 * MB);
+    expect(isEffectivePack(pack)).toBe(true);
+    expect(pack.firmSettings).toEqual([
+      expect.objectContaining({ pointer: "/maxFileBytes", value: 10 * MB, bundledValue: 7 * MB, citation: CITATION }),
+      expect.objectContaining({ pointer: "/recommendedMaxFileBytes", value: 8 * MB, bundledValue: 5 * MB }),
+    ]);
+    expect(firmSettingsForCheck(pack, "file-size")).toHaveLength(2);
+
+    const fileSize = pack.constraints.find((constraint) => constraint.id === "file-size");
+    expect(fileSize?.authority).toBe(`${base.constraints.find((c) => c.id === "file-size")!.authority}; ${CITATION}`);
+
+    // The bundled pack is untouched.
+    expect(base.maxFileBytes).toBe(7 * MB);
+    expect(isEffectivePack(base)).toBe(false);
+  });
+
+  it("is accepted unchanged by preflight and resolvePrepPlan, which cite the firm setting", () => {
+    const result = applyFirmOverrides(base, [change("/maxFileBytes", 10 * MB), change("/ocr/stance", "required")]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const checks = preflight(facts, result.pack).checks;
+    const fileSize = checks.find((check) => check.checkId === "file-size");
+    expect(fileSize?.status).toBe("warn");
+    expect(fileSize?.authority).toContain("Missouri eFiling Document and Attachment Help");
+    expect(fileSize?.authority).toContain(CITATION);
+
+    const searchable = checks.find((check) => check.checkId === "searchable-text");
+    expect(searchable?.authority).toContain("Mo. Sup. Ct. R. 84.03(c)");
+    expect(searchable?.authority).toContain(CITATION);
+
+    const plan = resolvePrepPlan(result.pack, facts);
+    expect(plan.find((step) => step.id === "make-searchable")?.authority).toContain(CITATION);
+    expect(plan.find((step) => step.id === "make-searchable")?.stance).toBe("required");
+    expect(plan.find((step) => step.id === "split-by-size")?.authority).toContain(CITATION);
+    expect(plan.find((step) => step.id === "remove-encryption")?.authority).not.toContain("Firm setting");
+  });
+
+  it("cites a policy with no authority of its own through the constraint's authority", () => {
+    const pack = getPack("federal-cmecf");
+    const noAuthority = validateJurisdictionPack(
+      { ...JSON.parse(JSON.stringify(pack)), flattenForms: { stance: "preferred", prepDefault: "on" } },
+      "test pack",
+    );
+    const result = applyFirmOverrides(noAuthority, [change("/flattenForms/prepDefault", "off")]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.pack.flattenForms.authority).toBe(`PACER CM/ECF troubleshooting FAQ; ${CITATION}`);
+    expect(resolvePrepPlan(result.pack, facts).find((step) => step.id === "flatten-forms")?.defaultChecked).toBe(false);
+  });
+
+  it("changes a constraint by id or by index and cites that constraint", () => {
+    const byId = applyFirmOverrides(base, [change("/constraints/redaction/label", "Redact confidential information")]);
+    expect(byId.ok).toBe(true);
+    if (!byId.ok) return;
+    const redaction = byId.pack.constraints.find((constraint) => constraint.id === "redaction");
+    expect(redaction?.label).toBe("Redact confidential information");
+    expect(redaction?.authority).toContain(CITATION);
+    expect(byId.pack.firmSettings[0]?.checkIds).toEqual(["redaction"]);
+
+    const index = base.constraints.findIndex((constraint) => constraint.id === "file-size");
+    const byIndex = applyFirmOverrides(base, [change(`/constraints/${index}/authority`, "Testcounty Local Rule 1")]);
+    expect(byIndex.ok).toBe(true);
+    if (!byIndex.ok) return;
+    expect(byIndex.pack.constraints[index]?.authority).toBe(`Testcounty Local Rule 1; ${CITATION}`);
+  });
+
+  it("adds a firm constraint with a check through the '-' pointer", () => {
+    const result = applyFirmOverrides(base, [change("/constraints/-", {
+      id: "testcounty-cover-sheet",
+      label: "Testcounty cover sheet",
+      kind: "rule",
+      authority: "Testcounty Local Rule 9",
+      lastVerified: "2026-12-18",
+      applicability: { scope: "varies" },
+    })]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.constraints.at(-1)?.id).toBe("testcounty-cover-sheet");
+    expect(result.pack.firmSettings[0]?.checkIds).toEqual(["testcounty-cover-sheet"]);
+    expect(result.pack.firmSettings[0]).not.toHaveProperty("bundledValue");
+  });
+
+  it("marks only the last value when one pointer is set twice", () => {
+    const result = applyFirmOverrides(base, [
+      change("/maxFileBytes", 6 * MB, "2026-12-01"),
+      change("/maxFileBytes", 6.5 * MB, "2026-12-18T09:30:00-06:00"),
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.maxFileBytes).toBe(6.5 * MB);
+    expect(result.pack.firmSettings).toHaveLength(1);
+    expect(result.pack.firmSettings[0]?.citation).toBe(CITATION);
+  });
+
+  it.each([
+    ["an empty pointer", change("", 1), /whole pack/u],
+    ["a pointer without a leading slash", change("maxFileBytes", 1), /start with/u],
+    ["a bad escape", change("/max~2", 1), /escape/u],
+    ["the pack id", change("/id", "other"), /can't be changed/u],
+    ["the schema version", change("/schemaVersion", 3), /can't be changed/u],
+    ["a field no pack has", change("/notAField", 1), /not a field/u],
+    ["a missing parent", change("/nothing/here", 1), /does not exist/u],
+    ["an index past the end", change("/constraints/99/label", "x"), /past the end/u],
+    ["an unknown constraint id", change("/constraints/no-such-rule/label", "x"), /not an index or constraint id/u],
+    ["a prototype key", change("/__proto__", {}), /not a pack field/u],
+  ])("refuses %s and applies nothing", (_name, override, reason) => {
+    const result = applyFirmOverrides(base, [change("/maxFileBytes", 6 * MB), override]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.some((error) => reason.test(error.reason))).toBe(true);
+    expect(getPack("missouri-efiling").maxFileBytes).toBe(7 * MB);
+  });
+
+  it.each([
+    ["a negative file cap", [change("/maxFileBytes", -5)]],
+    ["a fractional file cap", [change("/maxFileBytes", 1.5)]],
+    ["a removed cap via null", [change("/maxFileBytes", null)]],
+    ["a recommended size over the cap", [change("/recommendedMaxFileBytes", 8 * MB)]],
+    ["an unknown stance", [change("/ocr/stance", "mandatory")]],
+    ["an unknown prep default", [change("/encryption/prepDefault", "yes")]],
+    ["a bad orientation", [change("/orientation", "sideways")]],
+    ["an empty authority", [change("/constraints/file-size/authority", "  ")]],
+    ["a bad date", [change("/constraints/file-size/lastVerified", "Dec 18")]],
+    ["an empty constraint list", [change("/constraints", [])]],
+    ["an invalid filename pattern", [change("/filenameCharset", "[")]],
+    ["a non-JSON value", [change("/maxFileBytes", Number.NaN)]],
+    ["no person", [{ pointer: "/maxFileBytes", value: 6 * MB, changedBy: " ", changedAt: ON }]],
+    ["no date", [{ pointer: "/maxFileBytes", value: 6 * MB, changedBy: BY, changedAt: "yesterday" }]],
+  ])("refuses %s that fails validation", (_name, overrides) => {
+    const result = applyFirmOverrides(base, overrides as FirmOverride[]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.length).toBeGreaterThan(0);
+    expect(checkFirmOverrides(base, overrides as FirmOverride[])).toEqual(result.errors);
+  });
+
+  it("refuses the merge if any one override is bad, naming its index", () => {
+    const errors = checkFirmOverrides(base, [change("/maxFileBytes", 6 * MB), change("/nothing/here", 1)]);
+    expect(errors).toEqual([expect.objectContaining({ index: 1, pointer: "/nothing/here" })]);
+  });
+
+  it("accepts an empty override list and returns a pack with no marks", () => {
+    const result = applyFirmOverrides(base, []);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.firmSettings).toEqual([]);
+    const { firmSettings: _marks, ...plain } = result.pack;
+    expect(plain).toEqual(base);
+  });
+
+  it("does not stack citations when an effective pack is used as the base", () => {
+    const first = applyFirmOverrides(base, [change("/maxFileBytes", 6 * MB)]);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const again = applyFirmOverrides(first.pack, [change("/maxFileBytes", 6 * MB)]);
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    const authority = again.pack.constraints.find((constraint) => constraint.id === "file-size")!.authority;
+    expect(authority.split(CITATION)).toHaveLength(2);
+  });
+});
+
+describe("resetFirmValue", () => {
+  const base = getPack("missouri-efiling");
+
+  it("restores the bundled value for one pointer and keeps the others", () => {
+    const overrides = [change("/maxFileBytes", 6 * MB), change("/ocr/stance", "required")];
+    const result = resetFirmValue(base, overrides, "/maxFileBytes");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.removed).toBe(true);
+    expect(result.pack.maxFileBytes).toBe(7 * MB);
+    expect(result.pack.ocr.stance).toBe("required");
+    expect(result.overrides).toEqual([overrides[1]]);
+    expect(result.pack.constraints.find((c) => c.id === "file-size")?.authority).not.toContain("Firm setting");
+  });
+
+  it("reports nothing removed for a pointer with no firm value", () => {
+    const result = resetFirmValue(base, [], "/maxFileBytes");
+    expect(result.ok && result.removed).toBe(false);
+  });
+
+  it("refuses a reset that would leave the pack invalid", () => {
+    const overrides = [change("/maxFileBytes", 12 * MB), change("/recommendedMaxFileBytes", 10 * MB)];
+    const result = resetFirmValue(base, overrides, "/maxFileBytes");
+    expect(result.ok).toBe(false);
+  });
+
+  it("refuses a malformed pointer", () => {
+    expect(resetFirmValue(base, [], "maxFileBytes").ok).toBe(false);
+  });
+});
+
+describe("copyPackAsFirmPack", () => {
+  const base = getPack("missouri-efiling");
+
+  it("copies a pack with its firm values into a new firm pack with a new id and name", () => {
+    const result = copyPackAsFirmPack(base, [change("/maxFileBytes", 6 * MB)], {
+      id: "testcounty-circuit",
+      name: "Testcounty Circuit Court",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack).toMatchObject({ id: "testcounty-circuit", name: "Testcounty Circuit Court", maxFileBytes: 6 * MB });
+    expect(isEffectivePack(result.pack)).toBe(false);
+    expect(JSON.stringify(result.pack)).not.toContain("Firm setting");
+
+    // A firm pack takes firm values of its own.
+    const tuned = applyFirmOverrides(result.pack, [change("/maxFileBytes", 5.5 * MB)]);
+    expect(tuned.ok && tuned.pack.maxFileBytes).toBe(5.5 * MB);
+  });
+
+  it.each([
+    ["a bundled id", { id: "florida", name: "Copy" }, /already exists/u],
+    ["the unknown id", { id: "unknown", name: "Copy" }, /already exists/u],
+    ["a taken firm id", { id: "firm-one", name: "Copy", takenIds: ["firm-one"] }, /already exists/u],
+    ["an id with capitals", { id: "Testcounty", name: "Copy" }, /lowercase/u],
+    ["an id with a slash", { id: "test/county", name: "Copy" }, /lowercase/u],
+    ["an empty name", { id: "testcounty-circuit", name: "  " }, /needs a name/u],
+  ])("refuses %s", (_name, target, reason) => {
+    const result = copyPackAsFirmPack(base, [], target);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors.some((error) => reason.test(error.reason))).toBe(true);
+  });
+
+  it("refuses when the firm values do not validate", () => {
+    expect(copyPackAsFirmPack(base, [change("/maxFileBytes", -1)], { id: "testcounty-circuit", name: "Copy" }).ok).toBe(false);
+  });
+});
+
+describe("integrity before merge", () => {
+  it("loads a bundled pack through the registry and merges firm values", () => {
+    const result = loadEffectiveBundledPack("missouri-efiling", [change("/maxFileBytes", 6 * MB)]);
+    expect(result.ok && result.pack.maxFileBytes).toBe(6 * MB);
+    expect(loadEffectiveBundledPack("no-such-pack", []).ok).toBe(false);
+  });
+
+  it("refuses bundled JSON that does not match the manifest", () => {
+    expect(effectivePackFromBundledJson(missouriJson, []).ok).toBe(true);
+
+    const tampered = { ...missouriJson, maxFileBytes: 99 * MB };
+    const result = effectivePackFromBundledJson(tampered, [change("/maxFileBytes", 6 * MB)]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors[0]?.reason).toMatch(/integrity/u);
+
+    const empty: PackManifest = { version: 1, packs: {} };
+    expect(effectivePackFromBundledJson(missouriJson, [], empty).ok).toBe(false);
+  });
+});
+
+describe("validateEffectivePack", () => {
+  it("round-trips an effective pack through JSON", () => {
+    const result = applyFirmOverrides(getPack("missouri-efiling"), [change("/maxFileBytes", 6 * MB)]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const parsed = validateEffectivePack(JSON.parse(JSON.stringify(result.pack)), "server pack");
+    expect(parsed).toEqual(result.pack);
+  });
+
+  it("accepts a plain pack and refuses bad marks", () => {
+    expect(validateEffectivePack(JSON.parse(JSON.stringify(getPack("florida"))), "plain").firmSettings).toEqual([]);
+    const pack = JSON.parse(JSON.stringify(getPack("florida")));
+    expect(() => validateEffectivePack({ ...pack, firmSettings: {} }, "bad")).toThrow(/must be an array/u);
+    expect(() => validateEffectivePack({ ...pack, firmSettings: [{ pointer: "x" }] }, "bad")).toThrow();
+  });
+});
+
+describe("formatFirmSettingCitation", () => {
+  it("uses the date as written", () => {
+    expect(formatFirmSettingCitation({ changedBy: "Jordan Testwell", changedAt: "2026-12-18T23:59:00-06:00" }))
+      .toBe("Firm setting (changed by Jordan Testwell on 2026-12-18)");
+  });
+});
