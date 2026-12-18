@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "packs": {
+    "federal-cmecf": {
+      "file": "federal-cmecf.json",
+      "sha256": "b7cff8cbcaf6444fab0f04e61a4658da75fc058bd2009d733bb1a1be9eb27e53"
+    },
+    "florida": {
+      "file": "florida.json",
+      "sha256": "ad95dbda556e92228453b14a9fd43bb2167217a5f29117450a7a158dbe8c907c"
+    },
+    "georgia-efilega": {
+      "file": "georgia-efilega.json",
+      "sha256": "4748dfbc70fb33fb718e5624a3e230a701ddb249e5246f9c1b3814c5763e902c"
+    },
+    "georgia-peachcourt": {
+      "file": "georgia-peachcourt.json",
+      "sha256": "39d2ef3acf46c85c9b7cf44fa5c4ad428a7a9ea028246c2572978127cbdb17d8"
+    },
+    "indiana-iefs": {
+      "file": "indiana-iefs.json",
+      "sha256": "f37e7f1949c14974c252f786e019c0b13e81acb9115d82e36107a8c6b86a20e8"
+    }
+  }
+}

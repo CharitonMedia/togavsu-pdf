@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Background updater for an all-users RaioPDF install under /opt/raiopdf.
+
+The in-app updater cannot replace a root-owned /opt install, so this runs as
+root from a systemd timer instead. Each run:
+
+  1. reads latest.json from the fork's GitHub releases,
+  2. stops if the installed version is current or RaioPDF is open,
+  3. downloads the .deb named there and checks its Tauri/minisign signature
+     against the updater public key,
+  4. installs it with install-raiopdf-opt.sh.
+
+Nothing is installed unless the signature verifies. Exit code 0 means
+"current" or "updated"; anything else is logged to the journal.
+"""
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+LIB_DIR = os.path.dirname(os.path.realpath(__file__))
+FEED_URL = os.environ.get(
+    "RAIOPDF_UPDATE_FEED",
+    "https://github.com/CharitonMedia/raiopdf/releases/latest/download/latest.json",
+)
+INSTALL_ROOT = os.environ.get("RAIOPDF_INSTALL_ROOT", "/opt/raiopdf")
+PUBKEY_FILE = os.environ.get("RAIOPDF_UPDATER_PUBKEY", os.path.join(LIB_DIR, "updater.pub"))
+INSTALLER = os.path.join(LIB_DIR, "install-raiopdf-opt.sh")
+PLATFORM_KEYS = ("linux-x86_64-deb",)
+RUNNING_NAMES = ("raiopdf-shell", "raiopdf-engine-")  # /proc comm is cut at 15 chars
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def parse_version(text):
+    core = text.strip().lstrip("v").split("+", 1)[0]
+    if "-" in core:
+        return None  # prerelease feeds are never installed automatically
+    parts = core.split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def installed_version():
+    try:
+        with open(os.path.join(INSTALL_ROOT, "VERSION"), encoding="utf-8") as handle:
+            return handle.read().strip()
+    except FileNotFoundError:
+        return "0.0.0"
+
+
+def raiopdf_running():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/comm", encoding="utf-8") as handle:
+                name = handle.read().strip()
+        except OSError:
+            continue
+        if name in RUNNING_NAMES:
+            return True
+    return False
+
+
+def minisign_blob(text):
+    """Tauri wraps minisign files in base64; return the decoded text lines."""
+    decoded = base64.b64decode(text.strip()).decode("utf-8")
+    return [line for line in decoded.splitlines() if line.strip()]
+
+
+def ed25519_verify(public_key, signature, message):
+    with tempfile.TemporaryDirectory(prefix="raiopdf-verify-") as tmp:
+        key_path = os.path.join(tmp, "pk.der")
+        sig_path = os.path.join(tmp, "sig.bin")
+        msg_path = os.path.join(tmp, "msg.bin")
+        with open(key_path, "wb") as handle:
+            handle.write(ED25519_SPKI_PREFIX + public_key)
+        with open(sig_path, "wb") as handle:
+            handle.write(signature)
+        with open(msg_path, "wb") as handle:
+            handle.write(message)
+        result = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", key_path,
+             "-rawin", "-in", msg_path, "-sigfile", sig_path],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+        return result.returncode == 0
+
+
+def verify_signature(path, signature_text, pubkey_text):
+    """Verify a Tauri updater signature (minisign, Ed25519) over a file."""
+    key_lines = minisign_blob(pubkey_text)
+    key_raw = base64.b64decode(key_lines[-1])
+    if len(key_raw) != 42 or key_raw[:2] != b"Ed":
+        raise ValueError("updater public key is not a minisign Ed25519 key")
+    key_id, public_key = key_raw[2:10], key_raw[10:]
+
+    sig_lines = minisign_blob(signature_text)
+    if len(sig_lines) < 4 or not sig_lines[2].startswith("trusted comment: "):
+        raise ValueError("signature is not in minisign format")
+    sig_raw = base64.b64decode(sig_lines[1])
+    if len(sig_raw) != 74:
+        raise ValueError("signature has the wrong length")
+    algorithm, sig_key_id, signature = sig_raw[:2], sig_raw[2:10], sig_raw[10:]
+    if sig_key_id != key_id:
+        raise ValueError("signature was made with a different key")
+
+    if algorithm == b"ED":
+        digest = hashlib.blake2b(digest_size=64)
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        message = digest.digest()
+    elif algorithm == b"Ed":
+        with open(path, "rb") as handle:
+            message = handle.read()
+    else:
+        raise ValueError("unknown signature algorithm")
+
+    if not ed25519_verify(public_key, signature, message):
+        raise ValueError("signature does not match the file")
+
+    trusted_comment = sig_lines[2][len("trusted comment: "):].encode("utf-8")
+    global_signature = base64.b64decode(sig_lines[3])
+    if not ed25519_verify(public_key, global_signature, signature + trusted_comment):
+        raise ValueError("trusted comment signature does not match")
+
+
+def fetch(url, timeout=60):
+    request = urllib.request.Request(url, headers={"User-Agent": "raiopdf-linux-updater"})
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def main(argv):
+    check_only = "--check" in argv
+    if len(argv) >= 3 and argv[1] == "--verify":
+        # Test hook: raiopdf-update --verify FILE SIGFILE
+        with open(argv[3], encoding="utf-8") as handle:
+            sig = handle.read()
+        with open(PUBKEY_FILE, encoding="utf-8") as handle:
+            verify_signature(argv[2], sig, handle.read())
+        log("signature OK")
+        return 0
+
+    with open(PUBKEY_FILE, encoding="utf-8") as handle:
+        pubkey = handle.read()
+
+    with fetch(FEED_URL) as response:
+        manifest = json.load(response)
+    latest = manifest.get("version", "")
+    current = installed_version()
+    latest_v, current_v = parse_version(latest), parse_version(current) or (0, 0, 0)
+    if latest_v is None:
+        log(f"feed version {latest!r} is not a stable release; nothing to do")
+        return 0
+    if latest_v <= current_v:
+        log(f"RaioPDF {current} is up to date (feed: {latest})")
+        return 0
+
+    log(f"RaioPDF {latest} is available (installed: {current})")
+    if check_only:
+        return 0
+    if raiopdf_running():
+        log("RaioPDF is open; the update installs on a later run after it is closed")
+        return 0
+
+    platforms = manifest.get("platforms", {})
+    entry = next((platforms[k] for k in PLATFORM_KEYS if k in platforms), None)
+    if not entry or not entry.get("url") or not entry.get("signature"):
+        log("feed has no Linux package")
+        return 1
+    url = entry["url"]
+    if not url.startswith("https://github.com/CharitonMedia/raiopdf/releases/download/"):
+        log(f"refusing package URL outside the fork's releases: {url}")
+        return 1
+
+    with tempfile.TemporaryDirectory(prefix="raiopdf-update-", dir="/var/tmp") as tmp:
+        package = os.path.join(tmp, "raiopdf.deb")
+        with fetch(url, timeout=3600) as response, open(package, "wb") as handle:
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                handle.write(chunk)
+        verify_signature(package, entry["signature"], pubkey)
+        log("package signature verified")
+        if raiopdf_running():
+            log("RaioPDF was opened during the download; trying again later")
+            return 0
+        subprocess.run(["bash", INSTALLER, package, latest.lstrip("v")], check=True)
+    log(f"RaioPDF {latest} installed")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except Exception as error:  # noqa: BLE001 - one line in the journal is the point
+        log(f"update failed: {error}")
+        sys.exit(1)

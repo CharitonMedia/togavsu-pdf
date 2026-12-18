@@ -1,0 +1,625 @@
+.edit-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.edit-layer[data-interactive="true"] {
+  pointer-events: auto;
+}
+
+.edit-layer[data-tool="highlight"],
+.edit-layer[data-tool="underline"],
+.edit-layer[data-tool="strikethrough"],
+.edit-layer[data-tool="textBox"],
+.edit-layer[data-tool="formText"],
+.edit-layer[data-tool="formCheckbox"],
+.edit-layer[data-tool="callout"],
+.edit-layer[data-tool="comment"],
+.edit-layer[data-tool="shapeRect"],
+.edit-layer[data-tool="shapeEllipse"],
+.edit-layer[data-tool="shapeLine"],
+.edit-layer[data-tool="shapeArrow"] {
+  cursor: crosshair;
+}
+
+.edit-layer[data-tool="draw"] {
+  cursor: crosshair;
+}
+
+.edit-layer[data-tool="image"],
+.edit-layer[data-tool="sign"],
+.edit-layer[data-tool="stamp"] {
+  cursor: copy;
+}
+
+/* ---- Highlights ---- */
+
+.edit-layer__highlight {
+  position: absolute;
+  background: var(--highlight);
+  opacity: 0.4;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.edit-layer__text-markup-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.edit-layer__message {
+  position: absolute;
+  left: var(--space-3);
+  top: var(--space-3);
+  max-width: min(340px, calc(100% - var(--space-6)));
+  margin: 0;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--danger);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  padding: var(--space-2) var(--space-3);
+  box-shadow: var(--shadow-control);
+  pointer-events: none;
+}
+
+/* ---- Placed items (text boxes, images, signatures) ---- */
+
+.edit-layer__item {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.edit-layer__text-box {
+  border: 1px dashed var(--border);
+  /* visible, not hidden: the pin badge and resize handles sit just outside the
+     box and must not be clipped. The text is clipped by .edit-layer__text-content
+     instead. Matches the stamp overlay. */
+  overflow: visible;
+  cursor: move;
+}
+
+.edit-layer__form-field {
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--primary);
+  background: color-mix(in srgb, var(--accent-pale) 55%, transparent);
+  cursor: move;
+  overflow: visible;
+}
+
+.edit-layer__form-field[data-required="true"] {
+  border-color: var(--danger);
+}
+
+.edit-layer__form-field[data-read-only="true"] {
+  background: color-mix(in srgb, var(--hover-ground) 75%, transparent);
+}
+
+.edit-layer__form-field-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: transparent;
+  color: var(--body);
+  font: inherit;
+  padding: 2px 4px;
+  touch-action: manipulation;
+}
+
+.edit-layer__form-field-checkbox {
+  width: min(80%, 20px);
+  height: min(80%, 20px);
+  margin: 0;
+  touch-action: manipulation;
+}
+
+/* Imported (already-saved) markup, and any pinned item, drop their dashed
+   working border — a pinned item reads as "locked" via its solid pin badge. */
+.edit-layer__text-box[data-status="applied"],
+.edit-layer__stamp[data-status="applied"],
+.edit-layer__form-field[data-status="applied"],
+.edit-layer__text-box[data-pinned="true"],
+.edit-layer__form-field[data-pinned="true"],
+.edit-layer__stamp[data-pinned="true"] {
+  border-style: solid;
+  border-color: transparent;
+}
+
+.edit-layer__text-box[data-selected="true"],
+.edit-layer__stamp[data-selected="true"] {
+  border: 1px solid var(--primary);
+}
+
+.edit-layer__form-field[data-selected="true"] {
+  border-style: solid;
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+/* A pinned item is locked in place and click-through, so it never intercepts
+   clicks meant for the text (or other annotations) underneath. Only its pin
+   badge stays interactive, so it can still be unpinned. Pinning is a user
+   action distinct from `status` — imported (applied) items stay interactive. */
+.edit-layer__item[data-pinned="true"] {
+  cursor: default;
+  pointer-events: none;
+}
+
+.edit-layer__item[data-pinned="true"] .edit-layer__pin-controls,
+.edit-layer__item[data-pinned="true"] .edit-layer__pin-controls * {
+  pointer-events: auto;
+}
+
+.edit-layer__callout-box {
+  border: 1px solid var(--edit-ink);
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  /* visible so the pin badge + resize handles just outside the box show; the
+     text is clipped by .edit-layer__text-content instead. */
+  overflow: visible;
+  cursor: move;
+}
+
+.edit-layer__callout-placement {
+  position: absolute;
+  border: 1px dashed var(--edit-ink);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  pointer-events: none;
+}
+
+.edit-layer__callout-leader {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.edit-layer__text-content {
+  display: block;
+  color: var(--edit-ink);
+  white-space: pre;
+  overflow-wrap: normal;
+  user-select: none;
+  /* The box itself is overflow:visible so the pin badge + resize handles (its
+     absolutely-positioned siblings) aren't clipped; clip the TEXT here instead,
+     so resizing a box smaller than its text hides the overflow rather than
+     spilling it past the border. */
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.edit-layer__text-line {
+  display: block;
+  min-height: 1.2em;
+  white-space: pre;
+}
+
+.edit-layer__stamp {
+  border: 1px dashed var(--border);
+  cursor: move;
+}
+
+/* ---- Exhibit stamps ---- */
+
+/* The sticker draws its own border, fill, and rounding through StampPreview,
+   so the overlay contributes only the working chrome (selection outline,
+   handles) — a second border here would double every edge. */
+.edit-layer__exhibit-stamp {
+  cursor: move;
+}
+
+.edit-layer__exhibit-stamp[data-selected="true"] {
+  outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.edit-layer__stamp-label-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+.edit-layer__stamp-label-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--body);
+  font: inherit;
+  padding: 3px 6px;
+}
+
+.edit-layer__stamp-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.edit-layer__stamp-ghost {
+  position: absolute;
+  border: 1px dashed var(--primary);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ---- Selection chrome ---- */
+
+.edit-layer__item-chrome {
+  position: absolute;
+  z-index: 2;
+  top: -30px;
+  left: -1px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  box-shadow: var(--shadow-page);
+  white-space: nowrap;
+}
+
+.edit-layer__font-size,
+.edit-layer__font-family {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  color: var(--body);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  padding: 1px 2px;
+}
+
+.edit-layer__form-field-chrome {
+  top: -56px;
+  align-items: flex-end;
+}
+
+.edit-layer__form-field-chrome label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--body);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+}
+
+.edit-layer__form-field-chrome label:has(input[type="text"]),
+.edit-layer__form-field-chrome label:has(input[type="number"]) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.edit-layer__form-field-chrome input[type="text"] {
+  width: 132px;
+}
+
+.edit-layer__form-field-chrome input[type="number"] {
+  width: 46px;
+}
+
+.edit-layer__font-family {
+  max-width: 84px;
+}
+
+.edit-layer__text-toggle-group,
+.edit-layer__align-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.edit-layer__text-toggle,
+.edit-layer__align-button {
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--body);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  line-height: 1;
+  cursor: default;
+}
+
+.edit-layer__text-toggle[aria-pressed="true"],
+.edit-layer__align-button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--accent-pale);
+  color: var(--primary-deep);
+}
+
+.edit-layer__chrome-hint {
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  padding-right: var(--space-1);
+}
+
+/* Pin badge + remove X: shown on every floating item so its pinned state
+   reads at a glance. Sits just above the item's top-right corner, like the
+   selection chrome, and always stays clickable (even when the item body is
+   click-through because it's pinned). */
+.edit-layer__pin-controls {
+  position: absolute;
+  z-index: 3;
+  top: -22px;
+  right: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.edit-layer__pin-badge,
+.edit-layer__pin-remove {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  box-shadow: var(--shadow-control);
+  cursor: default;
+  padding: 0;
+}
+
+.edit-layer__pin-badge {
+  color: var(--muted);
+}
+
+.edit-layer__pin-badge:hover {
+  color: var(--primary);
+  background: var(--hover-ground);
+}
+
+/* Pinned: the badge fills in and takes the brand color so a locked annotation
+   is unmistakable from an unpinned (hollow, muted) one at a glance. */
+.edit-layer__pin-badge[data-pinned="true"] {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--accent-pale);
+}
+
+.edit-layer__pin-remove {
+  color: var(--danger);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.edit-layer__pin-remove:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+.edit-layer__resize-handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--primary);
+  border-radius: 2px;
+  background: var(--panel);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.edit-layer__resize-handle[data-corner="nw"] {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.edit-layer__resize-handle[data-corner="ne"] {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.edit-layer__resize-handle[data-corner="sw"] {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+
+.edit-layer__resize-handle[data-corner="se"] {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+
+/* ---- Text box inline editor ---- */
+
+.edit-layer__text-draft {
+  border: 1px solid var(--primary);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.edit-layer__text-input {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+}
+
+.edit-layer__text-draft-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ---- Comment pin + popover ---- */
+
+.edit-layer__comment-pin {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.edit-layer__comment-pin:hover {
+  color: var(--primary-deep);
+}
+
+.edit-layer__comment-popover {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+  pointer-events: auto;
+}
+
+.edit-layer__comment-input {
+  min-height: 64px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--body);
+  resize: vertical;
+}
+
+.edit-layer__comment-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.edit-layer__comment-save,
+.edit-layer__comment-cancel,
+.edit-layer__comment-delete {
+  min-height: 26px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  padding: 0 var(--space-2);
+  cursor: default;
+}
+
+.edit-layer__comment-save {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.edit-layer__comment-save:disabled {
+  opacity: 0.45;
+}
+
+.edit-layer__comment-cancel {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--body);
+}
+
+.edit-layer__comment-cancel:hover {
+  background: var(--hover-ground);
+}
+
+.edit-layer__comment-delete {
+  margin-left: auto;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--danger);
+}
+
+.edit-layer__comment-delete:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger);
+}
+
+/* Focus rings: the global rule covers button/input; cover the layer's
+   selects and textareas explicitly (keyboard-first users are real users). */
+.edit-layer__font-size:focus-visible,
+.edit-layer__text-input:focus-visible,
+.edit-layer__comment-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- Ink ---- */
+
+.edit-layer__ink {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ---- Shapes ---- */
+
+.edit-layer__shapes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.edit-layer__shape-item {
+  pointer-events: visiblePainted;
+  cursor: move;
+}
+
+.edit-layer__shape-hit {
+  pointer-events: visiblePainted;
+  cursor: default;
+}
+
+.edit-layer__shape-selected {
+  stroke-dasharray: 4 3;
+}
+
+.edit-layer__shape-hit-line {
+  stroke: transparent;
+  stroke-width: 12px;
+  pointer-events: stroke;
+  cursor: move;
+}
+
+.edit-layer__shape-draft {
+  opacity: 0.72;
+  pointer-events: none;
+}

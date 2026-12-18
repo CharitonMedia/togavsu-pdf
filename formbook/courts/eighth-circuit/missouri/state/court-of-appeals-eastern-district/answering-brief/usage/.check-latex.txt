@@ -1,0 +1,3 @@
+PASS
+7365c260d972a48d06f4b548e7496619f2f69ff7c9ce200b3f313dcb0b21c900  usage/OUTPUT-answering-brief.latex.pdf
+d4fab64676dedc9fa5bae89c54df46afae5c5d8f1c64b44d0a564a60f923ba0a  usage/OUTPUT-answering-brief.typst.pdf

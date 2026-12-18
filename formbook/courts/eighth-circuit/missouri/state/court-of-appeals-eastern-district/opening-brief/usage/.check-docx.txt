@@ -1,0 +1,4 @@
+PASS
+39047ab73265841049e423ac010cbe3b2ead40e2e181bc49106fbf981300731f  usage/OUTPUT-opening-brief.docx
+e1141d48a4c098045f9ab7b201ea947fa3fb000c6ac7243401a205b0ca119fb0  usage/OUTPUT-opening-brief.docx.pdf
+3c350feaf625e87c27c1774e75d891fb41436b805449f4cc8842b30a9113f3c0  usage/OUTPUT-opening-brief.typst.pdf

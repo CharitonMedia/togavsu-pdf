@@ -1,0 +1,3 @@
+PASS
+f625b701c7e2471b7ceb21b8d4b4569134380d5832a3eb56e454ed1921104716  usage/OUTPUT-reply-brief.latex.pdf
+2403afd6f929c8e66f8eb4b4bbc427a83b6bb5d82bc3d48e315c59cf42d09528  usage/OUTPUT-reply-brief.typst.pdf

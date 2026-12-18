@@ -1,0 +1,2 @@
+PASS
+48d0a1df3c676caabc19783b7e4093913290b44e06d9174da8bf525ae647cfa0  usage/OUTPUT-amicus-brief.latex.pdf

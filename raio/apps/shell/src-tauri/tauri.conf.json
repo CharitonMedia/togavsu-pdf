@@ -1,0 +1,66 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "RaioPDF",
+  "version": "../package.json",
+  "identifier": "me.macrify.raiopdf",
+  "build": {
+    "beforeDevCommand": "pnpm --dir ../ui dev --host 127.0.0.1 --port 5173 --strictPort",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "pnpm --dir ../ui build",
+    "frontendDist": "../../ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RaioPDF",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "decorations": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://ipc.localhost http://127.0.0.1:*; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "publisher": "Macrify LLC",
+    "homepage": "https://raio.macrify.me",
+    "copyright": "Copyright (c) 2026 Macrify LLC",
+    "license": "GPL-3.0-only",
+    "licenseFile": "../../../installer/RAIOPDF-LICENSE-NOTICES.txt",
+    "category": "Productivity",
+    "shortDescription": "Free, local desktop PDF suite for law firms.",
+    "longDescription": "RaioPDF is a free, fully local PDF suite for law firms. It runs on your computer and ships as open-source software under GPL-3.0 with bundled third-party components under their own licenses.",
+    "icon": ["icons/icon.png"],
+    "externalBin": [
+      "binaries/raiopdf-engine-host",
+      "binaries/raiopdf-mcp"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "mimeType": "application/pdf",
+        "name": "RaioPDF.PDF",
+        "description": "PDF Document",
+        "role": "Editor"
+      }
+    ]
+  },
+  "plugins": {
+    "shell": {
+      "open": "https://.+"
+    },
+    "updater": {
+      "allowDowngrades": false,
+      "endpoints": [
+        "https://github.com/CharitonMedia/raiopdf/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDEzOENCOTc5MTMzRjY0NTMKUldSVFpEOFRlYm1NRTZYZkxnNUViUFcrSkFZRmM3amJ2STVmcmx0QWc2bHVGakcwQ3RMN3lGbU8K"
+    }
+  }
+}

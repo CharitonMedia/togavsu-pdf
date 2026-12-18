@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default permissions for the RaioPDF shell",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-start-dragging",
+    "core:window:allow-toggle-maximize",
+    "dialog:allow-confirm",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://github.com/Macrify-LLC/raiopdf/*"
+        },
+        {
+          "url": "mailto:crash-reports@macrify.me*"
+        }
+      ]
+    },
+    "process:default",
+    "shell:allow-open",
+    "updater:default"
+  ]
+}

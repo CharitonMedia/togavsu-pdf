@@ -1,0 +1,159 @@
+@import "./styles/tokens.css";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  color: var(--body);
+  background: var(--chrome);
+  -webkit-font-smoothing: antialiased;
+}
+
+.force-ocr-confirmation {
+  display: grid;
+  gap: var(--space-3);
+  color: var(--body);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.force-ocr-confirmation p {
+  margin: 0;
+}
+
+.force-ocr-confirmation__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.force-ocr-confirmation__primary-button,
+.force-ocr-confirmation__secondary-button {
+  min-height: 30px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 0 var(--space-3);
+  box-shadow: var(--shadow-control);
+  cursor: default;
+}
+
+.force-ocr-confirmation__primary-button {
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-primary);
+}
+
+.force-ocr-confirmation__primary-button:hover {
+  background: var(--primary-deep);
+  box-shadow: var(--shadow-primary-hover);
+}
+
+.force-ocr-confirmation__secondary-button {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--body);
+}
+
+.force-ocr-confirmation__secondary-button:hover {
+  background: var(--hover-ground);
+  box-shadow: var(--shadow-control-hover);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Baseline focus-visible ring for anything not already carrying a more
+   specific rule -- belt-and-suspenders for "focus visible everywhere." */
+:where(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation: none !important;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Print isolation — browser-print (`window.print()`) fallback only.
+
+   The native, file-based print path (Ghostscript on Windows, CUPS `lp` on
+   macOS) is the full-fidelity route and prints the file at any length. On the
+   desktop it is the route for EVERY document — opened files and derived /
+   in-memory docs alike (the latter via their temp-file backing) — so
+   `window.print()` is not reached there. This block governs only the remaining
+   `window.print()` fallback: the non-shipped web / dev build, which has no
+   shell to print through. Its job is narrow — keep that fallback from printing
+   the app's toolbars and panels. It prints the visible pages only, since in
+   that build the browser has no more than the mounted pages to give.
+   --------------------------------------------------------------------------- */
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  /* Hide the whole app, then reveal only the document page column. Using
+     visibility keeps this independent of the exact layout nesting. */
+  body * {
+    visibility: hidden !important;
+  }
+  .page-list,
+  .page-list * {
+    visibility: visible !important;
+  }
+
+  /* Unlock the fixed-height scroller chain so the pages flow onto the sheet
+     instead of being clipped to the on-screen viewport. */
+  .app-shell,
+  .app-shell__body,
+  .canvas-well,
+  .page-list__content {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  /* Lift the page column to the top-left of the sheet (its ancestors are now
+     static, so `absolute` anchors to the page itself). */
+  .page-list {
+    position: absolute !important;
+    inset: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  /* Only mounted pages carry a rendered canvas; drop the placeholder spacers so
+     there's no blank filler, and flow the real pages one per printed sheet. */
+  .page-list__page:not([data-mounted="true"]) {
+    display: none !important;
+  }
+  .page-list__page[data-mounted="true"] {
+    position: static !important;
+    inset: auto !important;
+    margin: 0 auto !important;
+    break-inside: avoid;
+    page-break-after: always;
+  }
+}

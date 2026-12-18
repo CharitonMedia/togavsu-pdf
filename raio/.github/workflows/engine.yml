@@ -1,0 +1,54 @@
+name: Engine
+
+on:
+  pull_request:
+    paths:
+      - engine/**
+      - docs/ENGINE-VENDORING.md
+      - .github/workflows/engine.yml
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+# Engine verification reads public source only; no token write scope or secrets.
+permissions:
+  contents: read
+
+# Cancel stale runs for the same PR/ref while keeping the weekly run isolated.
+concurrency:
+  group: engine-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: Engine
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java 25 runtime
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Set up Java 21 build launcher
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          # no gradle cache: gradle files only exist inside engine/upstream after vendoring
+
+      - name: Vendor engine
+        run: engine/vendor.sh
+
+      - name: Build Linux engine
+        run: PLATFORM=linux-x64 engine/build.sh
+
+      - name: Verify engine live
+        run: |
+          : "${JAVA_HOME_25_X64:?Java 25 runtime was not configured}"
+          JAVA_BIN="$JAVA_HOME_25_X64/bin/java" PLATFORM=linux-x64 engine/verify-live.sh

@@ -1,0 +1,4 @@
+PASS
+33b2147f5052cdaffcd5b0314b7715c9549058a623f757ef464f0d0041982d76  usage/OUTPUT-reply-brief.docx
+05819d0e8c3bcb8f2b7cf2ed4c195c0843006fd916df1f76288ec14dfd9cc1b7  usage/OUTPUT-reply-brief.docx.pdf
+2403afd6f929c8e66f8eb4b4bbc427a83b6bb5d82bc3d48e315c59cf42d09528  usage/OUTPUT-reply-brief.typst.pdf

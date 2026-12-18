@@ -1,0 +1,97 @@
+.accordion-group {
+  border-top: 1px solid var(--border-soft);
+}
+
+.accordion-group__heading {
+  margin: 0;
+}
+
+.accordion-group__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 10px var(--space-4);
+  border: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  cursor: default;
+}
+
+.accordion-group__header:hover {
+  background: var(--chrome);
+}
+
+.accordion-group__header:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.accordion-group[data-variant="legal"] > .accordion-group__heading > .accordion-group__header {
+  color: var(--primary-deep);
+  background: var(--accent-pale);
+}
+
+.accordion-group[data-variant="legal"] > .accordion-group__heading > .accordion-group__header:hover {
+  background: var(--accent-pale);
+}
+
+.accordion-group__icon {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.accordion-group__chevron {
+  margin-left: auto;
+  color: var(--muted);
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) ease;
+}
+
+.accordion-group__chevron[data-open="true"] {
+  transform: rotate(0deg);
+}
+
+.accordion-group__panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.accordion-group__panel[hidden] {
+  display: none;
+}
+
+/* Grow-in on open -- same shape and timing as the inline tool expansions in
+   ToolPanel.css (the two are meant to read as one motion language). Only
+   applied for the instant after a genuine closed->open transition, gated by
+   the `data-grow` attribute the component clears once the animation ends.
+   A generous max-height ceiling (never a fixed height): these panels can
+   hold many tool rows plus an inline expansion, so 640px (right for a
+   single tool's expansion) would clip a tall group and "pop" to full size
+   the instant the animation ends and max-height reverts. */
+.accordion-group__panel[data-grow="true"] {
+  overflow: hidden;
+  animation: accordion-panel-grow-in var(--duration-medium) var(--ease-out);
+}
+
+@keyframes accordion-panel-grow-in {
+  from {
+    opacity: 0;
+    max-height: 0;
+  }
+
+  to {
+    opacity: 1;
+    max-height: 3200px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .accordion-group__panel[data-grow="true"] {
+    animation: none;
+  }
+}

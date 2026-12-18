@@ -1,0 +1,153 @@
+# Court-agnostic tier-1 checks (docs/EVAL-LOOP.md, "Default checks"). `fb check <doc folder>` uses this file for every doc
+# folder that has no checks.yaml of its own, with one INPUT per sample (usage/INPUT-<id>.md) rendered by the folder's typst
+# template. Only properties that hold for essentially any US court filing are here. Numbers a court's rules.md fixes can be
+# supplied (not guessed) in an `eval.yaml` beside rules.md or in the doc folder: its keys are merged over this file.
+#
+# Not in this file on purpose: pleading-paper line numbers, 14 pt rules, cover contents, section order, certificates, TOC/TOA
+# contents (DEF-TOC-001 checks only the layout of a table that is there, and DEF-COVER-001 only how many pages come before
+# the first page number, neither of which needs court data; DEF-COVER-002 compares page 1 with the same-id FILED-EXAMPLE,
+# so its data is the exemplar).
+# Those need court data; they belong in a court-level checks.yaml (see courts/ninth-circuit/court-of-appeals/).
+
+template: typst/main.typ
+templates:
+  latex: latex/template.tex
+
+font:
+  # Overridden per folder by the family the template declares (`#let font-family = (...)`); this is the fallback.
+  typst_family: "Times New Roman"
+  pdf_prefix: "TimesNewRoman|LiberationSerif"   # regex alternation; every embedded font name must start with one
+  size_pt: 12                                   # body text floor; set font.size_pt in eval.yaml when rules.md states another
+
+params:
+  page_width_pt: 612                 # US letter
+  page_height_pt: 792
+  margin_pt: 72                      # legacy all-sides fallback; per-side overrides may be set in eval.yaml
+  cross_engine: report               # Gate 4 CROSS-ENGINE: `report` prints REPORTED; `gate` (eval.yaml, once a folder passes) fails on any difference
+  eps_v_pt: 3.0                      # vertical tolerance (glyph boxes include ascent and descent)
+  eps_pt: 3.0                        # horizontal tolerance: glyph advance boxes of text set exactly at the margin overhang it by 1-3 pt
+  # page_limit: 30                   # unset on purpose: no rules.md states its limit in machine-readable form
+  # cover_pages: 1                   # DEF-COVER-001: unnumbered pages before the first page number; set in eval.yaml for a longer declared cover
+  # cover_structure: gate            # DEF-COVER-002: `gate` or `report`; unset, folders in data/cover-structure-baseline.txt report, all others gate
+  # cover_structure_accepted: []     # DEF-COVER-002: [{finding: <start of a finding>, reason: <the exemplars that set it as the template does>}], tier-3 differences printed ACCEPTED
+
+checks:
+  - id: DEF-CONT-001
+    gate: 0
+    kind: T
+    name: every INPUT block (section, paragraph, quote, list item) appears in the PDF, in order, unaltered
+    method: g0_content
+    expect: "0 blocks missing or altered"
+    fix: {anchor: "set page("}
+  - id: DEF-FORM-001
+    gate: 1
+    kind: M
+    name: every page is US letter, 612 x 792 pt
+    method: page_size
+    expect: "all pages 612 x 792"
+    fix: {anchor: "set page("}
+  - id: DEF-FORM-002
+    gate: 1
+    kind: M
+    name: no body text in the 1 in margins (running headers and footers and pleading line numbers excepted)
+    method: margins_body
+    expect: "body text stays within the configured left, right, top and bottom margins"
+    fix: {anchor: "margin"}
+  - id: DEF-FORM-003
+    gate: 1
+    kind: M
+    name: body text is at least the stated size (12 pt unless the folder's eval.yaml says otherwise)
+    method: body_size
+    expect: "the most common word height is >= the height of the stated size in this font"
+    fix: {anchor: "size"}
+  - id: DEF-FORM-004
+    gate: 1
+    kind: M
+    name: no line of text closer than solid to the line it overlaps, and no words printed over each other
+    method: text_overlap
+    expect: "0 pairs of words whose ems (one type size tall, 0.78 above the baseline) intersect by more than 0.5 pt (single spacing is the least any rule allows)"
+    fix: {anchor: "leading"}
+  - id: DEF-FONT-001
+    gate: 1
+    kind: M
+    name: every font in the PDF is embedded
+    method: fonts_all_embedded
+    expect: "all fonts emb=yes"
+    fix: {anchor: "font"}
+  - id: DEF-FONT-002
+    gate: 1
+    kind: T
+    name: every font is the family the template declares (Times New Roman or its metric twin unless it declares otherwise)
+    method: fonts_embedded
+    expect: "all embedded font names start with a declared family (no fallback)"
+    fix: {anchor: "font-family"}
+  - id: DEF-LEN-001
+    gate: 1
+    kind: M
+    name: the page count is within the court's page limit
+    method: page_limit
+    requires: ".params.page_limit"
+    engines_reason: "no rules.md states a page limit in machine-readable form; set params.page_limit in eval.yaml"
+    expect: "<= params.page_limit pages"
+    fix: {anchor: "set page("}
+  - id: DEF-TOC-001
+    gate: 1
+    kind: M
+    name: a table of contents or authorities, when there is one, never wraps a page reference alone onto a line or sets an entry against the Page(s) rule
+    method: toc_layout
+    expect: "every page reference ends its entry's last line after dot leaders; >= 2 pt clear below the column heading's rule (passes with no table)"
+    fix: {anchor: "outline"}
+  - id: DEF-COVER-001
+    gate: 1
+    kind: T
+    name: the cover is exactly one page (the pages before the first page number), and the first page after it prints the expected number
+    method: cover_pages
+    expect: "params.cover_pages (1) unnumbered pages, then 1, i or C-1 (or the physical page number, the cover counted); a document numbered from page 1 prints 1 there"
+    fix: {anchor: "set page("}
+
+  # ------------------------------------------------------------------ Gate 2: cover structure (fb-595.78)
+  # Page 1 of each OUTPUT against page 1 of its same-id FILED-EXAMPLE: segment order, alignment, horizontal rules and
+  # a date line (tools/fb/src/check/coverstruct.rs; `fb cover-structure` runs it on any pair). A folder listed in
+  # data/cover-structure-baseline.txt (failing when the check came in) prints REPORTED until its cover is fixed and
+  # its line removed; params.cover_structure (`gate` or `report`) in eval.yaml overrides the list.
+  - id: DEF-COVER-002
+    gate: 2
+    kind: C
+    name: page 1 has the structure of page 1 of the same-id FILED-EXAMPLE (order, alignment, rules, date line)
+    method: cover_structure
+    expect: "no segment out of order or aligned otherwise, the same horizontal rules between the same segments, a date where the exemplar has a date line (passes with no same-id FILED-EXAMPLE)"
+    fix: {anchor: "set page("}
+
+# Reported as SKIP by `fb check` (no rule data to test against). DEF-RENDER-001, render succeeds with no typst warnings,
+# is run by the driver itself (`fb render --deny-warnings`) before any of the above.
+
+  # ------------------------------------------------------------------ Gate 4: cross-engine (fb-595.54)
+  # The latex and docx renders of a sample against its typst render (the reference): docs/EVAL-LOOP.md,
+  # "Cross-engine gate". params.cross_engine decides whether a difference fails (gate) or is REPORTED.
+  - id: XENG-001
+    gate: 4
+    kind: T
+    name: same page count as the typst render
+    method: cross_engine_pages
+    engines: [latex, docx]
+    engines_reason: "typst is the reference the other engines are compared with"
+    expect: "page count equal to OUTPUT-<id>.typst.pdf"
+    fix: {anchor: "par("}
+  - id: XENG-002
+    gate: 4
+    kind: T
+    name: every page starts and ends on the same word as the typst render
+    method: cross_engine_ends
+    engines: [latex, docx]
+    engines_reason: "typst is the reference the other engines are compared with"
+    expect: "0 pages with another first or last word"
+    fix: {anchor: "par("}
+  - id: XENG-003
+    gate: 4
+    kind: T
+    name: every typst line breaks after the same word in this engine
+    method: cross_engine_breaks
+    engines: [latex, docx]
+    engines_reason: "typst is the reference the other engines are compared with"
+    expect: "100% of typst lines broken after the same word (no break-word tolerance)"
+    fix: {anchor: "par("}

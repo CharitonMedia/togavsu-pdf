@@ -1,0 +1,11 @@
+[Unit]
+Description=Install signed RaioPDF updates
+Documentation=https://github.com/CharitonMedia/raiopdf/blob/main/docs/LINUX.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/raiopdf-updater/raiopdf-update
+Nice=10
+IOSchedulingClass=idle

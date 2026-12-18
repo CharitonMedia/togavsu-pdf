@@ -1,0 +1,287 @@
+/*
+ * The well is a flex scroller. Children center via `margin: auto` instead of
+ * align/justify `center` — flexbox centering pushes an overflowing child into
+ * unreachable negative overflow (the top of a tall page could never be
+ * scrolled to, which broke drag placement near the page top).
+ */
+.canvas-well {
+  position: relative;
+  background: var(--well);
+  display: flex;
+  padding: var(--space-6);
+  overflow: auto;
+  transition: padding-top var(--duration-fast) ease;
+}
+
+.canvas-well[data-mode-bar="true"]:not([data-viewer="true"]) {
+  padding-top: calc(var(--space-6) + 44px);
+}
+
+/* Continuous-scroll viewer mode: the PageList owns scrolling and padding. */
+.canvas-well[data-viewer="true"] {
+  padding: 0;
+  overflow: hidden;
+}
+
+.canvas-well__mode-bar-slot {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.canvas-well__mode-bar-slot > * {
+  pointer-events: auto;
+}
+
+/* Rides inside the top-center mode-bar stack (above the mode/annotation bars),
+   so it needs no absolute position of its own -- just a width cap so a very
+   wide strip scrolls rather than overflowing the viewer. */
+.canvas-well__markup-rail-slot {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.canvas-well__annotation-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  width: fit-content;
+  max-width: min(100%, 520px);
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-popover);
+  background: var(--panel);
+  box-shadow: var(--shadow-popover);
+}
+
+.canvas-well__signature-card-slot {
+  position: absolute;
+  top: 68px;
+  left: var(--space-4);
+  right: var(--space-4);
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.canvas-well__signature-card-slot > * {
+  pointer-events: auto;
+}
+
+.canvas-well__form-note {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--chrome);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  padding: 3px var(--space-3);
+  /* Floats over the page list, centered near the top of the well. */
+  position: absolute;
+  top: var(--space-2);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.canvas-well[data-mode-bar="true"] .canvas-well__form-note {
+  top: calc(var(--space-4) + 44px);
+}
+
+.canvas-well__empty {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 320px;
+  text-align: center;
+}
+
+.canvas-well__mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--space-2);
+}
+
+.canvas-well__heading {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.canvas-well__hint {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-base);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.canvas-well__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  border: none;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+  --rp-stroke-color: var(--on-primary);
+  --rp-echo-color: var(--on-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: 10px 18px;
+  box-shadow: var(--shadow-primary);
+  cursor: default;
+  transition:
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
+}
+
+.canvas-well__cta:hover:not(:disabled) {
+  background: var(--primary-deep);
+  box-shadow: var(--shadow-primary-hover);
+}
+
+.canvas-well__cta:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--shadow-primary-active);
+}
+
+.canvas-well__cta:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.canvas-well__help-link {
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-2);
+  cursor: default;
+}
+
+.canvas-well__help-link:hover {
+  text-decoration: underline;
+}
+
+.canvas-well__help-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.canvas-well__message {
+  position: relative;
+  margin: 0;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+  border-radius: var(--radius-control);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  padding: var(--space-2) calc(26px + var(--space-2)) var(--space-2)
+    var(--space-3);
+}
+
+.canvas-well__message-text {
+  margin: 0;
+}
+
+.canvas-well__message-close {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+/* Error chip floating over the continuous-scroll viewer. */
+.canvas-well__message--floating {
+  position: absolute;
+  bottom: var(--space-4);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  box-shadow: var(--shadow-control);
+}
+
+.canvas-well__process-loader-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.canvas-well__process-loader-slot > * {
+  pointer-events: auto;
+}
+
+.canvas-well:has(.canvas-well__process-loader-slot) .canvas-well__message--floating {
+  bottom: var(--process-loader-inset, 88px);
+}
+
+/*
+ * The engine-starting moment gets real room: a dim scrim over the whole
+ * well plus a centered card, instead of the 13px inline sun the OCR status
+ * panel uses for every other phase (page render / OCR processing /
+ * verifying -- those keep the small sun; see ToolPanel.tsx, untouched).
+ */
+.canvas-well__engine-starting {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--modal-scrim);
+}
+
+.canvas-well__engine-starting-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 320px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-popover);
+  background: var(--panel);
+  box-shadow: var(--shadow-page);
+  padding: 26px 40px;
+  text-align: center;
+}
+
+.canvas-well__engine-starting-sun {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.canvas-well__engine-starting-text {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: var(--body);
+}

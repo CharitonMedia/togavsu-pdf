@@ -1,0 +1,10 @@
+# Gate 4 CROSS-ENGINE (docs/EVAL-LOOP.md, "Cross-engine gate"): the latex and docx engines are generated from the
+# typst template's layout (typst/layout.yaml; `fb engines gen`, fb-595.54.12) and break every line and page where
+# the typst render does, so a difference fails.
+params:
+  cross_engine: gate
+  # Word only: LibreOffice sets the line that cites footnote 3 on p8 and the note on p9 (the note does not fit p8
+  # and LibreOffice moves the note, not its line); typst and LaTeX move the line with the note to p9 (XENG-002 from
+  # p9, the table's pages follow). A renderer limit outside the layout (fb-595.54.82, "LibreOffice's note
+  # placement"); docs/open-items/fb-595.54.75.md
+  cross_engine_docx: report

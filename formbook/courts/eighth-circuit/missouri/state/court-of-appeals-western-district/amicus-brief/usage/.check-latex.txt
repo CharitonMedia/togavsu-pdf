@@ -1,0 +1,3 @@
+PASS
+b8acb5b05b97fa31d854d3efe76ba3b7f1f95177a839faa1eacaa65886c363da  usage/OUTPUT-amicus-brief.latex.pdf
+4df2a04b49f93f0551a080efb45c4bbacc916567ccea5b721d75634ba11a8b38  usage/OUTPUT-amicus-brief.typst.pdf

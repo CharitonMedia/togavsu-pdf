@@ -1,0 +1,2 @@
+PASS
+3250fed881a4b1df1c3039102759fc5ff3add2d2b55fb0d8f91f626cee967294  usage/OUTPUT-opening-brief.typst.pdf

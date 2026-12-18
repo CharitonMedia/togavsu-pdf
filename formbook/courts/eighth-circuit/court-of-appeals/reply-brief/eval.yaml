@@ -1,0 +1,10 @@
+# Gate 4 CROSS-ENGINE (docs/EVAL-LOOP.md, "Cross-engine gate"): the latex and docx renders break every line and page
+# where the typst render does (fb-595.54.9, on the shared layout model lib/*/xengine*), so a difference fails.
+# The body is set under the model's Word text portions (fb-595.54.10: LibreOffice floors each italic or bold run of a
+# line to a whole twip; typst docx-portions, latex \xeportions): typst and Word now break every line alike (p9 line 14,
+# where "collateral" fits only once the runs before it are floored, was the docx's one difference).
+# The latex sets newtx at Times New Roman's advances (lib/latex/xetimes.sty; fb-595.54.84), so it floors the same runs
+# at the same positions as typst and breaks every line alike too (newtx's own advances, a few ten-thousandths of an em
+# off, had moved a run's end across a twip: p9 line 14, then p14 line 3 when the measure was widened for it).
+params:
+  cross_engine: gate

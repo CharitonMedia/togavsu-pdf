@@ -1,0 +1,41 @@
+node_modules/
+dist/
+coverage/
+.turbo/
+.vite/
+target/
+engine/upstream/
+engine/dist/
+installer/.payload-cache/
+release-assets/
+apps/shell/src-tauri/binaries/*
+!apps/shell/src-tauri/binaries/.gitkeep
+apps/shell/src-tauri/payload/*
+!apps/shell/src-tauri/payload/.gitkeep
+src-tauri/gen/
+**/src-tauri/gen/
+
+*.log
+pnpm-debug.log*
+__pycache__/
+*.py[cod]
+
+.env
+.env.*
+!.env.example
+
+.DS_Store
+Thumbs.db
+
+# Real-engine canary runtime artifacts
+apps/ui/smoke/real-engine/.engine-endpoint.json
+apps/ui/test-results/
+apps/ui/playwright-report/
+
+# Local canary regression fixtures — REAL, often sensitive client PDFs.
+# NEVER commit these. Maintainer-provided; the tests skip when absent.
+apps/ui/smoke/real-engine/fixtures.local/
+**/fixtures.local/
+*.local.pdf
+Canary/test-objects/
+test-objects/

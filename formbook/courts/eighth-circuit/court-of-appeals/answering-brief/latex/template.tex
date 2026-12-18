@@ -1,0 +1,167 @@
+% Eighth Circuit appellee's (answering) brief, LaTeX engine (docs/EVAL-LOOP.md, "Engines").
+% Mirrors ../typst/ca8-answering-brief.typ: page order, Times (newtx) 14 pt type everywhere, double spacing (28 bp line
+% boxes), one-inch margins, no hyphenation, left alignment. ca8.lua builds the cover, the front matter, the tables,
+% the signature block and the certificates from the YAML frontmatter; this file holds the page setup and the macros
+% that filter emits. Compiled by fb render with stock pdflatex: the fonts are TeX Live packages (no repo-local file,
+% no system font).
+%
+% Cross-engine layout (docs/EVAL-LOOP.md, "Cross-engine gate"): this template sets every line and page break where
+% the typst template (the reference) sets them. The model itself (no kerning or ligatures, first-fit breaking, fixed
+% line boxes, no widows, footnote marks, list labels, contents rows) is the shared package lib/latex/xengine.sty,
+% which fb render inlines into the generated .tex in place of \usepackage{xengine}; the inline rules are
+% lib/latex/xengine.lua, run by ca8.lua. Every size and space here is in bp (14 bp = typst's 14 pt), and blocks are
+% spaced with \addvspace (the larger of the space below one and above the next). The names in [brackets] are the
+% typst template's functions.
+\documentclass[14pt,letterpaper]{extarticle}
+% FRAP 32(a)(5)(A): proportionally spaced serif, 14 point.
+\usepackage[T1]{fontenc}
+% Times: newtxtext/newtxmath ship with every TeX Live, so the generated .tex compiles with stock pdflatex and no
+% repo-local file; the faces (TeXGyreTermesX, NewTX) are metric-compatible with Times New Roman.
+\usepackage{newtxtext,newtxmath}
+% FRAP 32(a)(4): letter, 1 in margins; the page number in the bottom margin, as typst sets it.
+\usepackage[letterpaper,margin=1in,headheight=0pt,headsep=0pt,footskip=36bp]{geometry}
+\usepackage{enumitem}
+\usepackage{xengine} % lib/latex/xengine.sty, inlined by fb render
+% Links in the brief are citations (toa:) or none; the fallbacks keep pandoc's output valid.
+\providecommand{\href}[2]{#2}
+\providecommand{\hypertarget}[2]{#2}
+\providecommand{\hyperlink}[2]{#2}
+
+\makeatletter
+% Line boxes [typst pitch-double, pitch-single]: FRAP 32(a)(4) double spacing, 28 bp, for the body and the
+% certificates; single spacing, 17 bp, for headings, quotations, footnotes, the TOC/TOA, the cover and the signature.
+\renewcommand\normalsize{\xe@lines{14}{28}}
+\newcommand\singlespacing{\xe@lines{14}{17}}
+\renewcommand\footnotesize{\xe@lines{14}{17}}
+\normalsize
+\setlength{\parindent}{0.5in} % after xengine.sty's \raggedright, which sets it to zero
+\setcounter{secnumdepth}{-\maxdimen}
+% No italic correction after \emph or \textit (typst and Word add none: a line with an italic word would be wider).
+\def\check@icl{}\def\check@icr{}
+\xe@lists{0.5in}
+% The page number in the 14 bp type, single-spaced.
+\def\ps@plain{\let\@mkboth\@gobbletwo\let\@oddhead\@empty\let\@evenhead\@empty
+  \def\@oddfoot{\reset@font\singlespacing\hfil\thepage\hfil}\let\@evenfoot\@oddfoot}
+\pagestyle{plain}
+
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\pandocbounded}[1]{#1}
+
+% Footnotes [footnote.entry]: 8.5 bp clear of the text, a 30 % rule, 7 bp above each note (15.5 bp in all: the room
+% LibreOffice keeps above a Word document's notes); the mark (58 % of the note's 14 pt) and a quarter em before the
+% text. LaTeX resets the right skip inside a footnote: it is set back here.
+\setlength{\skip\footins}{8.5bp}
+\renewcommand\footnoterule{\vskip 0pt plus 1fill\kern-0.25bp\hrule width 0.3\textwidth height 0.5bp\kern-0.25bp}
+\xe@footnotemarks{14}
+\renewcommand\@makefntext[1]{\rightskip=0pt plus 1fil\relax\parfillskip=0pt plus 1fil\relax\parskip=7bp\relax
+  \vskip 0pt\noindent\xe@mark{\@thefnmark}\hskip 0.25em #1}
+
+% An ellipsis: one 1 em glyph in typst and Word; here three periods spread over 1 em, U+2026 in the PDF text.
+\newcommand\caellipsis{\pdfliteral page{/Span<</ActualText<FEFF2026>>>BDC}%
+  \makebox[1em]{\hfil.\hfil.\hfil.\hfil}\pdfliteral page{EMC}}
+
+% [cover-body]: the gaps between the cover's parts: 14 bp, more to fill the page, none when the page is full (typst:
+% the largest gap at which the cover fits one page); #1 the share of a gap (0.6 at the top, 0.3 around "v.").
+\newcommand\cagap[1][1]{\vskip #1\dimexpr14bp\relax plus #1fill minus #1\dimexpr14bp\relax}
+% [double-rule]: 1.6 bp, 2.5 bp apart, 0.5 bp; the rules cost their own height (no interline glue).
+\newcommand\cadoublerule{\par\nointerlineskip\hrule height 1.6bp\nointerlineskip\vskip 2.5bp\nointerlineskip
+  \hrule height 0.5bp\nointerlineskip}
+
+% Block quotations [quote]: 0.5 in in from both margins, single-spaced, 14 bp above and below, 12.6 bp between
+% paragraphs (the filter puts \caquotepar between them).
+\newcommand\caquotepar{\par\addvspace{12.6bp}}
+\renewenvironment{quote}{%
+  \par\addvspace{14bp}%
+  \begingroup\leftskip=0.5in\rightskip=\dimexpr0.5in\relax plus 1fil\relax\singlespacing\parindent=0pt\relax
+}{%
+  \par\endgroup\addvspace{14bp}%
+}
+
+% Section headings (level 1: centered, bold capitals) and numbered headings. #1 level, #2 indent in
+% half inches (the label sits at #2 x 0.5 in), #3 label, #4 title, #5 index (the TOC refers to
+% ca-hd-<index>), #6 the level from which the text is italic. [style-heading]: 21 / 15.4 bp around a section heading,
+% 15.4 / 12.6 bp around a numbered one; a heading never ends a page (\nobreak, and no orphans after it).
+\newcommand{\cahead}[6]{%
+  \ifnum#1=1
+    \par\addvspace{21bp}%
+    \begingroup\centering\singlespacing\bfseries\leavevmode\label{ca-hd-#5}\MakeUppercase{#4}\par\endgroup
+    \nobreak\addvspace{15.4bp}%
+  \else
+    \par\addvspace{15.4bp}%
+    \begingroup\singlespacing\noindent
+    \hangindent=\dimexpr0.5in*(#2+1)\relax\hangafter=1\relax
+    \hspace*{\dimexpr0.5in*#2\relax}\label{ca-hd-#5}%
+    \makebox[0.5in][l]{\ifnum#1<#6 \textbf{#3}\else\textbf{\emph{#3}}\fi}%
+    \ifnum#1<#6 \textbf{#4}\else\textbf{\emph{#4}}\fi\par
+    \endgroup\nobreak\addvspace{12.6bp}%
+  \fi}
+% A centered point heading (the Argument): bold; 16.8 / 14 bp.
+\newcommand{\cacenter}[3]{%
+  \par\addvspace{16.8bp}%
+  \begingroup\centering\singlespacing\bfseries\leavevmode\label{ca-hd-#3}#1 #2\par\endgroup
+  \nobreak\addvspace{14bp}}
+
+% One table-of-contents row [listing-row]: the text wraps before a 36 bp page column, a dot leader runs to the page.
+% #1 level, #2 indent in half inches, #3 label, #4 title, #5 index.
+\newcommand{\tocline}[5]{%
+  \begingroup\singlespacing\setlength{\xe@col}{36bp}%
+  \xe@row{\ifnum#1=1 8.4bp\else 4.9bp\fi}{\dimexpr0.5in*(#2+1)\relax}{%
+    \ifnum#1>1 \hspace*{\dimexpr0.5in*#2\relax}\makebox[0.5in][l]{#3}\fi
+    \ifnum#1=1 \MakeUppercase{#4}\else#4\fi}{\pageref{ca-hd-#5}}%
+  \endgroup}
+
+% Table of authorities. Each citation writes its page to the .aux file (\toahit, at shipout time);
+% the next run reads them back as \toapg@<key> = "p1,p2,...". \toapages prints the distinct pages in
+% document order. No \pageref is expanded here, so the page numbers come from the same aux pass that LaTeX already
+% reruns for.
+\newcommand{\toahit}[1]{\protected@write\@auxout{}{\string\toarec{#1}{\thepage}}}
+\newcommand{\toarec}[2]{%
+  \@ifundefined{toapg@#1}%
+    {\expandafter\gdef\csname toapg@#1\endcsname{#2,}}%
+    {\expandafter\xdef\csname toapg@#1\endcsname{\csname toapg@#1\endcsname#2,}}}
+\newcounter{toacnt}
+\newcommand{\toapages}[1]{%
+  \setcounter{toacnt}{0}\gdef\toapgs{}\def\toalast{}%
+  \@ifundefined{toapg@#1}{}{%
+    \expandafter\let\expandafter\toalist\csname toapg@#1\endcsname
+    \@for\toap:=\toalist\do{%
+      \ifx\toap\empty\else
+        \ifx\toap\toalast\else
+          \ifnum\value{toacnt}>0 \xdef\toapgs{\toapgs, }\fi
+          \xdef\toapgs{\toapgs\toap}\stepcounter{toacnt}%
+        \fi
+        \edef\toalast{\toap}%
+      \fi
+    }%
+  }%
+  \toapgs}
+% One authority [listing-row]: #1 name (empty for a statute etc.), #2 cite, #3 1 for a case, #4 key; 9.8 bp above;
+% the page column is 56 bp, or the width of a longer page list.
+\newlength\ca@w
+\newcommand{\toaitem}[4]{%
+  \begingroup\singlespacing
+  \settowidth{\ca@w}{\toapages{#4}}%
+  \setlength{\xe@col}{56bp}\ifdim\ca@w>\xe@col\setlength{\xe@col}{\ca@w}\fi
+  \def\toaname{#1}%
+  \xe@row{9.8bp}{0.35in}{\ifx\toaname\empty\else\ifnum#3=1 \emph{#1},\else#1,\fi\newline\fi #2}{\toapages{#4}}%
+  \endgroup}
+% A group heading: 15.4 bp above, 2.8 bp below; it stays with its first entry.
+\newcommand{\toagroup}[1]{%
+  \par\addvspace{15.4bp}%
+  \begingroup\singlespacing\noindent\textbf{#1}\par\endgroup\nobreak\addvspace{2.8bp}}
+
+% Two columns [grid(columns: (1fr, 1fr), column-gutter: #1)]: #2 and #3 side by side, each set single-spaced in
+% half the text width less the gutter, top-aligned on their first lines. The line that holds them keeps its natural
+% height (\xe@natural); the cells set their own line boxes. One box: the line cannot break between them.
+\newlength\ca@cell
+\newcommand{\cacols}[3]{%
+  \begingroup\setlength{\ca@cell}{\dimexpr(\linewidth-#1)/2\relax}\parindent=0pt\relax\xe@natural
+  \noindent\hbox to\linewidth{%
+    \begin{minipage}[t]{\ca@cell}\singlespacing\raggedright\parindent=0pt\relax #2\end{minipage}\hfil
+    \begin{minipage}[t]{\ca@cell}\singlespacing\raggedright\parindent=0pt\relax #3\end{minipage}}\par
+  \endgroup}
+\makeatother
+
+\begin{document}
+$body$
+\end{document}

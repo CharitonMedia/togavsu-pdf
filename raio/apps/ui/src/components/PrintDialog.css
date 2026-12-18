@@ -1,0 +1,16 @@
+.print-dialog__preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.print-dialog__preview-note {
+  flex: 1;
+  margin: 0;
+}
+
+.print-dialog__report {
+  align-items: flex-start;
+  margin-top: var(--space-1);
+}

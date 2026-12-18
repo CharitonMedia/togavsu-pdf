@@ -1,0 +1,3 @@
+PASS
+f730297a266c005a4ac1abf9f86a9beaace4539af4527c64032fcc3f9924ece6  usage/OUTPUT-opening-brief.latex.pdf
+9ff5d1a40b486bde81d380ecc915ce79b087847ab0c9c2195ce410fb7c7e5cd2  usage/OUTPUT-opening-brief.typst.pdf

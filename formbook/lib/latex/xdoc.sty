@@ -1,0 +1,80 @@
+% lib/latex/xdoc.sty: the page bookkeeping of the shared document model in LaTeX (fb-595.54.12; lib/latex/xdoc.lua
+% writes the document, the generated latex/template.tex loads this after xengine.sty). fb render inlines it in place of
+% \usepackage{xdoc}, so the .tex still compiles alone with stock pdflatex. The pages come from the .aux of the previous
+% run (fb render runs pdflatex until doc.aux settles), as typst's query() gives them:
+%   \xd@hmark{<n>}        in heading n's paragraph: its page goes to the .aux;
+%   \xd@hpage{<n>}        the page of heading n ("00" before it is known);
+%   \xd@amark{<k>}        right after an occurrence of authority k (in the body or a footnote);
+%   \xd@apages{<k>}       authority k's pages, in order, without repeats, joined by ", " ("--" when none).
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{xdoc}[2026/10/22 shared document model: page bookkeeping]
+\RequirePackage{graphicx}
+
+\newcommand\xd@hmark[1]{\protected@write\@auxout{}{\string\xd@hat{#1}{\thepage}}}
+\newcommand\xd@hat[2]{\expandafter\gdef\csname xd@h@#1\endcsname{#2}}
+\newcommand\xd@hpage[1]{\@ifundefined{xd@h@#1}{00}{\csname xd@h@#1\endcsname}}
+
+% \xd@pmark{<id>}: the page counter's value where it stands goes to the .aux; \xd@bodypages: the pages from the
+% body's first (`start`) through its closing's last (`end`), 0 before they are known (fb-595.92, layout.yaml
+% when: xd.pages and words.limit_pages).
+\newcommand\xd@pmark[1]{\protected@write\@auxout{}{\string\xd@pat{#1}{\the\c@page}}}
+\newcommand\xd@pat[2]{\expandafter\gdef\csname xd@p@#1\endcsname{#2}}
+\newcommand\xd@bodypages{\ifcsname xd@p@end\endcsname\the\numexpr\csname xd@p@end\endcsname-\csname xd@p@start\endcsname+1\relax\else 0\fi}
+
+\newcommand\xd@amark[1]{\protected@write\@auxout{}{\string\xd@aat{#1}{\thepage}}}
+% A page joins authority k's list unless it is the last one there (the marks come in page order).
+% xd@an@k counts the pages of the list.
+\newcommand\xd@aat[2]{%
+  \@ifundefined{xd@a@#1}{%
+    \expandafter\xdef\csname xd@a@#1\endcsname{#2}%
+    \expandafter\xdef\csname xd@an@#1\endcsname{1}%
+  }{%
+    \edef\xd@last{\csname xd@al@#1\endcsname}\edef\xd@this{#2}%
+    \ifx\xd@last\xd@this\else
+      \expandafter\xdef\csname xd@a@#1\endcsname{\csname xd@a@#1\endcsname, #2}%
+      \expandafter\xdef\csname xd@an@#1\endcsname{\the\numexpr\csname xd@an@#1\endcsname+1\relax}%
+    \fi
+  }%
+  \expandafter\xdef\csname xd@al@#1\endcsname{#2}}
+\newcommand\xd@apages[1]{\@ifundefined{xd@a@#1}{--}{\csname xd@a@#1\endcsname}}
+% \xd@apagesp{<k>}{<n>}: \xd@apages, or "passim" in italics for a list of n pages or more (authorities.passim).
+\newcommand\xd@apagesp[2]{\@ifundefined{xd@a@#1}{--}{%
+  \ifnum\csname xd@an@#1\endcsname<#2 \csname xd@a@#1\endcsname\else{\itshape passim}\fi}}
+
+% \xd@row{<above>}{<hang>}{<text>}{<page>}: lib/latex/xengine.sty's \xe@row (the text wraps before a column of \xe@col
+% kept for the page, a leader from three spaces after it to the page), with the room LibreOffice keeps before the page
+% column: the leader never ends closer to it than 0.325 em (lib/typst/xdoc.typ LEADER-MIN).
+\newcommand\xd@row[4]{%
+  \par\addvspace{#1}%
+  \begingroup\interlinepenalty=10000\relax
+  \noindent\hangindent=#2\relax\hangafter=1\relax
+  \rightskip=\dimexpr\xe@col\relax plus 1fil\relax\parfillskip=-\dimexpr\xe@col\relax\relax
+  #3\xe@leader\hskip0.325em\hbox to \xe@col{\hss#4}\par\endgroup}
+
+% \xd@ul{<text>}: underlined as typst and Word underline (Times New Roman's underline 0.109 em below the baseline,
+% 0.049 em thick); \underline draws below the box's depth, through the next line's box.
+\newcommand\xd@ul[1]{\setbox0=\hbox{#1}\rlap{\vrule height -0.0845em depth 0.1335em width \wd0}\box0}
+% \xd@ulp{<text>}{<words>}: underlined text that may break: <text> as \xd@ul when it fits the line, else <words>,
+% each word in \xd@ul and the spaces between them \xd@ulsp (lib/latex/xdoc.lua underlined).
+\newcommand\xd@ulp[2]{\setbox0=\hbox{#1}%
+  \ifdim\wd0>\dimexpr\hsize-\leftskip-\rightskip\relax #2\else\rlap{\vrule height -0.0845em depth 0.1335em width \wd0}\box0\fi}
+% \xd@ulsp: an underlined interword space: a rule leader as wide as the space, a place to break (and dropped there).
+\newcommand\xd@ulsp{\leaders\vrule height -0.0845em depth 0.1335em\hskip\fontdimen2\font\relax}
+
+% \xd@em: emphasis toggles italics, as typst's emph does: upright inside a slanted face, italic otherwise.
+\newcommand\xd@em{\ifdim\fontdimen1\font>\z@\upshape\else\itshape\fi}
+
+% \xd@glyph{<hex>}{<glyph>}{<regular>}{<bold>}{<italic>}{<bold italic>}: a character pdfLaTeX's face lacks (an okina,
+% a minus, an arrow), set as a glyph of the face centred in a box of the typst face's advance in the current shape
+% (the four advances in em), the PDF text the character itself (/ActualText U+<hex>).
+\newcommand\xd@glyph[6]{\begingroup
+  \if b\expandafter\@car\f@series\@nil
+    \ifdim\fontdimen1\font>\z@\dimen0=#6\fontdimen6\font\else\dimen0=#4\fontdimen6\font\fi
+  \else
+    \ifdim\fontdimen1\font>\z@\dimen0=#5\fontdimen6\font\else\dimen0=#3\fontdimen6\font\fi
+  \fi
+  \pdfliteral page{/Span<</ActualText<FEFF#1>>>BDC}\hbox to\dimen0{\hss#2\hss}\pdfliteral page{EMC}\endgroup}
+
+% Lists break where typst breaks them: LaTeX gives a break bonus (-\@lowpenalty) at a list's start and end and between
+% its items, typst none (fb-595.54.14; a list right after a heading is kept with it, lib/latex/xdoc.lua).
+\@beginparpenalty=0 \@endparpenalty=0 \@itempenalty=0

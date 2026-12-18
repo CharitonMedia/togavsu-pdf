@@ -1,0 +1,3 @@
+PASS
+53b4512fe7c1cb8cee3b0a0a320e629c48bfaf894279bc32fee0f901e0eb710f  usage/OUTPUT-amicus-brief.docx
+bb4869e99d75894ca6b24f1198769172d94698491fac44bf9cfb30f0d84df6e3  usage/OUTPUT-amicus-brief.docx.pdf

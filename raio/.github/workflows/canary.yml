@@ -1,0 +1,642 @@
+name: Canary
+
+# Runs the real-engine feature-acceptance canary (`pnpm canary`) between releases
+# — nightly, on demand, and on PRs labeled `run-canary` — on a Windows runner and
+# (as a second, explicit job) a macOS arm64 runner. A third macOS job runs the
+# bundled engine-host smoke of the packaged .app (schedule/dispatch only).
+# Intentionally NOT a required check. Full story: docs/RELEASE-CANARY.md
+# ("Running it in CI"). The Windows canary job mirrors release.yml's build-windows
+# job; the macOS jobs mirror the local `release:macos` bundle path
+# (build:shell:macos-arm64 + smoke:packaged-macos) — keep them in lockstep when
+# bumping actions or steps.
+
+on:
+  workflow_dispatch:
+    inputs:
+      webdriver_only:
+        description: "Run only the self-hosted WebDriver tier (skip the real-engine canary + macOS jobs)"
+        type: boolean
+        default: false
+  schedule:
+    # Nightly at a quiet hour (off the top of the hour to dodge the cron rush).
+    - cron: "17 6 * * *"
+  pull_request:
+    # `labeled` is included so adding the `run-canary` label to an already-open
+    # PR triggers a run without needing a new push.
+    types: [opened, synchronize, reopened, labeled]
+
+# The canary only reads the repo and uploads workflow artifacts.
+permissions:
+  contents: read
+
+# Supersede older runs on the same ref. The event name is part of the group so
+# a nightly run on main never cancels an in-flight manual dispatch (or vice
+# versa); PR pushes still cancel their own superseded runs.
+concurrency:
+  group: canary-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  canary:
+    name: Real-engine canary (Windows)
+    # On pull_request events, only run when the PR carries the `run-canary`
+    # label; dispatch and schedule runs are unconditional.
+    if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-canary')) && github.event.inputs.webdriver_only != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    env:
+      PAYLOAD_PLATFORM: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # corepack must run before setup-node: the pnpm cache resolver needs pnpm on PATH
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Unlike release.yml: the canary's only Rust build is build:external-bins,
+          # which runs in the root Cargo workspace (no Tauri shell bundle here).
+          workspaces: . -> target
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          # no gradle cache: gradle files only exist inside engine/upstream after vendoring
+
+      - name: Cache payload downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: installer/.payload-cache/windows-x64
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          restore-keys: |
+            payload-windows-x64-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Everything else `pnpm canary` needs is (re)built downstream: the prepare
+      # step's MCP build compiles the engine/rules package chain, and the canary's
+      # Playwright webServer builds the UI. Only help-content (resolved by the UI
+      # via its dist/) is built by nothing else.
+      - name: Build help content
+        run: pnpm --filter @raiopdf/help-content build
+
+      # Assembles payload/windows-x64 + bundled MCP runtime + external bins
+      # (target/release/raiopdf-engine-host.exe) — everything `pnpm canary` boots.
+      - name: Prepare shell bundle (payload + external bins)
+        shell: bash
+        run: pnpm prepare:shell-bundle:windows-x64
+
+      - name: Verify Windows payload
+        shell: bash
+        run: node installer/run-payload-assembler.mjs --platform windows-x64 --verify
+
+      - name: Install Playwright Chromium
+        shell: bash
+        run: pnpm --filter @raiopdf/ui exec playwright install chromium
+
+      # Drives the real UI and the real MCP connector against the real payload
+      # engine through every advertised feature. See docs/RELEASE-CANARY.md.
+      - name: Feature-acceptance canary
+        shell: bash
+        run: pnpm canary
+
+      - name: Upload Playwright traces and results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Per-platform name: upload-artifact v4+ forbids two jobs uploading the
+          # same immutable artifact name (the macOS canary uses -macos-arm64).
+          name: canary-playwright-results-windows-x64
+          path: apps/ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  canary-macos:
+    name: Real-engine canary (macOS arm64)
+    # Same PR-label gate as the Windows job: this job is expensive, so on
+    # pull_request events it only runs when the PR carries `run-canary`; dispatch
+    # and schedule runs are unconditional.
+    if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-canary')) && github.event.inputs.webdriver_only != 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    env:
+      PAYLOAD_PLATFORM: macos-arm64
+      # The bundle targets macOS 14 (apps/shell/src-tauri/tauri.macos.conf.json).
+      # The assembler exports this for its own native builds, but the separate
+      # build:external-bins Rust build does not inherit it — pin it job-wide so
+      # every macOS build step agrees on the floor. Do NOT copy ci.yml's stale 13.0.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assert Apple Silicon runner
+        run: test "$(uname -m)" = "arm64"
+
+      # The macOS assembler builds Tesseract/Ghostscript/qpdf from pinned source.
+      # Tesseract runs ./autogen.sh, which needs autoconf/automake/libtool — the
+      # macos-15 image ships cmake/pkg-config but not those. Install them and probe
+      # the rest so a missing tool fails here with a clear message, not mid-build.
+      - name: Install native build prerequisites
+        run: |
+          brew install autoconf automake libtool
+          for tool in cmake make clang pkg-config autoreconf; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "missing required build tool: $tool" >&2; exit 1; }
+          done
+
+      # corepack must run before setup-node: the pnpm cache resolver needs pnpm on PATH
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # apps/shell/src-tauri is a root Cargo workspace member and
+          # build:external-bins writes the engine-host into root target/release, so
+          # the mac jobs share the root workspace target (same as the Windows job).
+          workspaces: . -> target
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          # Stirling's classfiles are Java 25 (docs/ENGINE-VENDORING.md); Gradle
+          # launches on this JDK. Do NOT copy the Windows job's Java 21.
+          java-version: 25
+          # no gradle cache: gradle files only exist inside engine/upstream after vendoring
+
+      - name: Cache payload downloads and native prefixes
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Cache ONLY the reusable state — verified downloads and the compiled
+          # native prefixes. NEVER cache work/ (throwaway build trees): an
+          # `!.../work` exclusion would not hold, because the cache resolver tars the
+          # parent with implicit descendants disabled. No restore-keys: a stale
+          # native prefix passes the assembler's existence-only guards, so a
+          # partial-key restore after a pin/recipe change would ship old binaries.
+          # The assembler script is hashed in so a recipe change invalidates the key.
+          path: |
+            installer/.payload-cache/macos-arm64/downloads
+            installer/.payload-cache/macos-arm64/prefix
+          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'installer/assemble-macos-arm64.sh') }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # help-content is resolved by the UI via its generated dist/ and is built by
+      # nothing else — build it before the canary boots the UI (mirrors Windows).
+      - name: Build help content
+        run: pnpm --filter @raiopdf/help-content build
+
+      - name: Disk before payload prep
+        run: df -h /
+
+      # Assembles payload/macos-arm64 (native OCR tools from source, JRE, Stirling
+      # JAR, MCP runtime) + external bins (target/release/raiopdf-engine-host).
+      - name: Prepare shell bundle (payload + external bins)
+        run: pnpm prepare:shell-bundle:macos-arm64
+
+      - name: Disk and payload sizes after payload prep
+        run: |
+          df -h /
+          du -sh installer/.payload-cache/macos-arm64 apps/shell/src-tauri/payload/macos-arm64 target || true
+
+      - name: Verify macOS payload
+        run: node installer/run-payload-assembler.mjs --platform macos-arm64 --verify
+
+      # `pnpm canary` only needs the assembled payload + the engine-host binary, so
+      # drop the throwaway native build trees before it to keep the ~14 GB SSD
+      # clear. Neither path is cached (only downloads/ + prefix/ are), so this never
+      # affects a cache save.
+      - name: Prune native build trees before canary
+        run: |
+          rm -rf installer/.payload-cache/macos-arm64/work engine/upstream
+          df -h /
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @raiopdf/ui exec playwright install chromium
+
+      # Drives the real UI and the real MCP connector against the real payload
+      # engine through every advertised feature. See docs/RELEASE-CANARY.md.
+      - name: Feature-acceptance canary
+        run: pnpm canary
+
+      - name: Disk after canary
+        if: always()
+        run: df -h /
+
+      - name: Upload Playwright traces and results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-playwright-results-macos-arm64
+          path: apps/ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  engine-smoke-macos:
+    name: Bundled engine-host smoke (macOS arm64)
+    # Serialized behind the macOS canary (CX-9): reuses the payload-download +
+    # native-prefix cache that job just saved (same key, no duplicate cold native
+    # assembly), and keeps at most one heavy macOS job on the runner pool at a time.
+    needs: canary-macos
+    # Schedule/dispatch only. The workflow still receives PR events, so a job-level
+    # condition — not the trigger list — is what keeps this off pull requests. A
+    # `run-engine-smoke` label could be added later if per-PR demand appears.
+    if: github.event_name != 'pull_request' && github.event.inputs.webdriver_only != 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    env:
+      PAYLOAD_PLATFORM: macos-arm64
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assert Apple Silicon runner
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Install native build prerequisites
+        run: |
+          brew install autoconf automake libtool
+          for tool in cmake make clang pkg-config autoreconf; do
+            command -v "$tool" >/dev/null 2>&1 || { echo "missing required build tool: $tool" >&2; exit 1; }
+          done
+
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Restore payload downloads and native prefixes
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Same key + paths as canary-macos so this job restores that job's saved
+          # downloads/native prefixes. engine/upstream + engine/dist are not cached,
+          # so Gradle/Stirling still rebuild here (~6–7 min) — recorded, revisit
+          # with timing data.
+          path: |
+            installer/.payload-cache/macos-arm64/downloads
+            installer/.payload-cache/macos-arm64/prefix
+          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'installer/assemble-macos-arm64.sh') }}
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Start with prepare (NOT build:mcp-runtime): the assembler deletes and
+      # rebuilds the MCP runtime itself, so a preceding build would be discarded.
+      - name: Prepare shell bundle (payload + external bins)
+        run: pnpm prepare:shell-bundle:macos-arm64
+
+      # Tauri invokes only the UI build; help content is resolved from a generated
+      # (tracked) dist/, so a stale copy could ship — rebuild it before packaging.
+      - name: Build help content
+        run: pnpm --filter @raiopdf/help-content build
+
+      # Prune BEFORE the Tauri build: bundling makes a second copy of the payload
+      # (peak disk), and neither of these is read after assembly. The source staging
+      # payload is pruned AFTER the build, below.
+      - name: Prune native build trees before packaging
+        run: |
+          df -h /
+          rm -rf installer/.payload-cache/macos-arm64/work engine/upstream
+          df -h /
+
+      # Ad-hoc CI signature (APPLE_SIGNING_IDENTITY: "-") + hardened runtime from
+      # the app-only signing config. tauri.macos.conf.json auto-loads on macOS; the
+      # signing conf is the overlay that flips targets to app-only and turns updater
+      # artifacts off. Structurally valid CI signature, not a notarizable one.
+      - name: Build packaged macOS app (ad-hoc signed)
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
+        run: pnpm --filter @raiopdf/shell tauri build --config src-tauri/tauri.macos.signing.conf.json
+
+      # --- Integrity gates: between the build and the functional smoke. ---
+
+      - name: Verify bundled payload manifest
+        # Point the assembler's verify path at the payload INSIDE the .app via the
+        # supported RAIOPDF_PAYLOAD_DIR override (there is no alternate-root flag),
+        # so this checks the manifest that actually shipped, not the staging copy.
+        env:
+          RAIOPDF_PAYLOAD_DIR: target/release/bundle/macos/RaioPDF.app/Contents/Resources/payload
+        run: node installer/run-payload-assembler.mjs --platform macos-arm64 --verify
+
+      - name: Validate package boundary
+        run: node scripts/validate-package-boundary.mjs --platform macos-arm64 --root target/release/bundle/macos/RaioPDF.app/Contents
+
+      - name: Verify code signature
+        run: codesign --verify --deep --strict --verbose=2 target/release/bundle/macos/RaioPDF.app
+
+      - name: Assert bundled engine-host is arm64
+        run: |
+          host="target/release/bundle/macos/RaioPDF.app/Contents/MacOS/raiopdf-engine-host"
+          archs=$(lipo -archs "$host")
+          echo "engine-host archs: $archs"
+          case " $archs " in
+            *" arm64 "*) ;;
+            *) echo "bundled engine-host is not arm64: $archs" >&2; exit 1 ;;
+          esac
+
+      # Prune the source staging payload now that the integrity gates have run
+      # against the bundle's own copy — frees the staging duplicate before smoke.
+      - name: Prune source payload staging after bundling
+        run: rm -rf apps/shell/src-tauri/payload/macos-arm64
+
+      # Boots the bundle's own engine-host with RAIOPDF_ENGINE_* stripped and
+      # launchd's PATH, then hits the loopback health/OCR/PDF-A endpoints — the
+      # packaged payload-discovery + toolchain-resolution gap a green canary can't
+      # see. It does NOT launch the Tauri app/WKWebView/native dialogs.
+      - name: Bundled engine-host smoke
+        env:
+          RAIOPDF_APP_DATA_DIR: ${{ runner.temp }}/raiopdf-appdata
+        run: node scripts/smoke-packaged-app.mjs
+
+      - name: Upload engine-host smoke logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-smoke-logs-macos-arm64
+          path: ${{ runner.temp }}/raiopdf-appdata
+          if-no-files-found: ignore
+          retention-days: 7
+
+  release-feature-guard:
+    name: Guard — e2e-webdriver never in a release build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assert no release build path enables the feature
+        run: node scripts/assert-e2e-webdriver-not-in-release.mjs
+
+      - name: Guard unit test
+        run: node --test scripts/assert-e2e-webdriver-not-in-release.test.mjs
+
+  # --- Real-app WebDriver dialog canary (self-hosted Windows) ---
+  # Drives the actual packaged shell binary (built with the e2e-webdriver feature)
+  # through WebdriverIO + @wdio/tauri-service — the dialog-heavy paths the mocked
+  # Playwright/Vite suites can't reach.
+  #
+  # RUNS ON A SELF-HOSTED WINDOWS RUNNER (custom label `webview2`), NOT a
+  # GitHub-hosted runner: hosted Windows runners launch the app in an account
+  # where WebView2 refuses to open its remote-debugging port ("DevToolsActivePort
+  # file doesn't exist"), so a session can never be created. A self-hosted runner
+  # in an INTERACTIVE desktop session drives the real WebView2 fine (verified
+  # locally on the same class of machine). Runner setup + requirements:
+  # apps/shell/e2e/README.md.
+  #
+  # `workflow_dispatch` ONLY — deliberately not triggerable by pull_request.
+  # This is a PUBLIC repo and the runner is a personal Windows desktop: a fork PR
+  # that ran here would execute the fork's code (including its own edits to this
+  # workflow) on that machine. Restricting to manual dispatch means only a
+  # maintainer (write access) can start it, on a ref they choose — no PR, labeled
+  # or not, can ever run it. If a PR-triggered path is ever added back, also add
+  # `github.event.pull_request.head.repo.full_name == github.repository` and keep
+  # "require approval for outside collaborators" on in the repo Actions settings.
+  # The run also pops real app windows on the runner's desktop. INFORMATIONAL.
+  webdriver-windows:
+    name: Real-app WebDriver dialog canary (self-hosted Windows)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, windows, webview2]
+    timeout-minutes: 90
+    continue-on-error: true
+
+    env:
+      PAYLOAD_PLATFORM: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Node first, so corepack's shims land in the writable tool-cache Node — not
+      # a self-hosted runner's protected system Node (Program Files), where
+      # `corepack enable` fails with EPERM. No GitHub pnpm cache: a persistent
+      # self-hosted runner keeps its own pnpm store between runs.
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+
+      # Install Rust via rustup-init in PowerShell. The dtolnay action shells out
+      # to bash internally, which on this WSL-equipped runner resolves to WSL bash
+      # and mangles the script path; and the runner has no pre-installed Rust.
+      # Idempotent: skips the download when cargo is already present, always adds
+      # cargo to PATH for later steps.
+      - name: Install Rust (stable)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+          if (-not (Test-Path (Join-Path $cargoBin 'cargo.exe'))) {
+            $init = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
+            Invoke-WebRequest -Uri 'https://win.rustup.rs/x86_64' -OutFile $init
+            & $init -y --default-toolchain stable --profile minimal
+            if ($LASTEXITCODE -ne 0) { throw "rustup-init failed ($LASTEXITCODE)" }
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $cargoBin
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+
+      # Java 25: a cold runner rebuilds Stirling from source, and its classfiles
+      # are Java 25 (docs/ENGINE-VENDORING.md) — Gradle needs a matching toolchain.
+      # (The hosted Windows canary uses 21 because its payload cache is warm; this
+      # tier's runner starts cold.)
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Cache payload downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: installer/.payload-cache/windows-x64
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          restore-keys: |
+            payload-windows-x64-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build help content
+        run: pnpm --filter @raiopdf/help-content build
+
+      # tauri-driver is the external WebDriver bridge to the WebView2 app. It
+      # resolves msedgedriver.exe from PATH only (see the "Put matched
+      # msedgedriver on PATH" step below): @wdio/tauri-service never passes it a
+      # --native-driver flag, and the service's own auto-download only mutates its
+      # launcher process env, which the spawned tauri-driver child does not
+      # inherit — so without a driver on PATH tauri-driver dies "CannotFindBinaryPath".
+      - name: Cache tauri-driver
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # The binary plus the crates metadata cargo consults to skip a rebuild.
+          path: |
+            ~/.cargo/bin/tauri-driver.exe
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: tauri-driver-${{ runner.os }}-v2
+
+      # On a cache hit cargo sees the installed ^2 binary via the restored metadata
+      # and skips the compile; otherwise it builds and populates the cache.
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version "^2" --locked
+
+      # tauri-driver resolves msedgedriver.exe from PATH only, and @wdio/tauri-service
+      # does not reliably hand it the driver it downloads (the download lands on the
+      # service's own process env, which the spawned tauri-driver child never
+      # inherits). Download a msedgedriver matched to the machine's WebView2 runtime
+      # major and prepend it to PATH so both the service's version check and
+      # tauri-driver's child resolve it. Idempotent + cached under RUNNER_TEMP.
+      - name: Put matched msedgedriver on PATH
+        shell: powershell
+        run: |
+          $wv = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction Stop).pv
+          $major = $wv.Split('.')[0]
+          Write-Host "WebView2 runtime: $wv (major $major)"
+          $resp = Invoke-WebRequest "https://msedgedriver.microsoft.com/LATEST_RELEASE_$major" -UseBasicParsing
+          $ver = if ($resp.Content -is [byte[]]) { [System.Text.Encoding]::Unicode.GetString($resp.Content) } else { [string]$resp.Content }
+          $ver = ($ver -replace '[^\d.]', '')
+          Write-Host "Matched msedgedriver: $ver"
+          $dir = Join-Path $env:RUNNER_TEMP "msedgedriver-$ver"
+          $exe = Join-Path $dir 'msedgedriver.exe'
+          if (-not (Test-Path $exe)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $zip = Join-Path $dir 'edgedriver.zip'
+            Invoke-WebRequest "https://msedgedriver.microsoft.com/$ver/edgedriver_win64.zip" -OutFile $zip -UseBasicParsing
+            Expand-Archive $zip -DestinationPath $dir -Force
+          }
+          & $exe --version
+          "$dir" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      # NOTE: the payload assembler needs Python 3.11+ (`python`/`py` on PATH). We
+      # do NOT use actions/setup-python here — on this self-hosted runner its
+      # python.org installer hangs indefinitely. Install Python on the runner
+      # machine instead (e.g. `winget install Python.Python.3.12`).
+
+      # Assembles the payload + external bins, then builds the shell exe WITH the
+      # e2e-webdriver feature (raw exe, no bundle). The suite drives that exe and
+      # points the path-op toolchain at the assembled payload via env.
+      - name: Build shell with e2e-webdriver feature
+        shell: powershell
+        run: pnpm build:shell:e2e:windows-x64
+
+      - name: Run WebDriver dialog canary
+        shell: powershell
+        run: pnpm --filter @raiopdf/shell-e2e test:e2e:windows-x64
+
+      - name: Upload WebDriver logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webdriver-logs-windows-x64
+          path: |
+            apps/shell/e2e/logs/
+            apps/shell/e2e/.wdio-tmp/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  print-canary-macos:
+    name: Print-to-PDF canary (macOS arm64)
+    if: (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-canary')) && github.event.inputs.webdriver_only != 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+
+      # macOS ships no print-to-file backend, so a built-in `ippeveprinter` (an
+      # IPP Everywhere test printer, registered over the runner's mDNSResponder)
+      # captures the PDF the real `lp` pipeline emits — exercising the exact
+      # CUPS path the packaged app uses on macOS.
+      - name: Set up an ippeveprinter virtual PDF printer
+        run: |
+          brew install qpdf ghostscript
+          mkdir -p /tmp/rp-cups-out
+          chmod +x scripts/capture-virtual-print.sh
+          /usr/bin/ippeveprinter -f application/pdf -c "$PWD/scripts/capture-virtual-print.sh" -p 8631 rp_canary >/tmp/ippeve.log 2>&1 &
+          sleep 5
+          sudo lpadmin -p rp_canary_q -E -v ipp://localhost:8631/ipp/print -m everywhere
+          lpoptions -p rp_canary_q -o media=Letter
+          sleep 2
+          lpstat -e
+
+      - name: Print-to-PDF canary
+        env:
+          RAIOPDF_CUPS_CANARY: "1"
+          RAIOPDF_CUPS_PRINTER: rp_canary_q
+          RAIOPDF_CUPS_OUTDIR: /tmp/rp-cups-out
+          RAIOPDF_CUPS_CAPTURE_TICKET: "1"
+        run: cargo test -p engine-sidecar-core --test print_to_pdf -- --nocapture --test-threads=1
+
+      - name: ippeveprinter log on failure
+        if: failure()
+        run: cat /tmp/ippeve.log || true

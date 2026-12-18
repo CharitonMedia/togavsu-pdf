@@ -1,0 +1,89 @@
+/*
+ * The shell is exactly one window tall and never scrolls as a page: each
+ * panel (bookmarks, thumbnails, tools, the document view) scrolls inside its
+ * own container. `clip` (with `hidden` as the fallback) also blocks
+ * programmatic scrolling, so a scrollIntoView deep inside a panel can't shift
+ * the toolbar or status bar off screen.
+ */
+.app-shell {
+  height: 100vh;
+  overflow: hidden;
+  overflow: clip;
+  display: grid;
+  grid-template-rows: 3px 42px 42px auto minmax(0, 1fr) 30px;
+  background: var(--panel);
+  color: var(--body);
+  font-family: var(--font-ui);
+}
+
+.app-shell > .app-shell__accent-bar {
+  grid-row: 1;
+}
+
+.app-shell > .title-bar {
+  grid-row: 2;
+  position: relative;
+  z-index: 7;
+}
+
+.app-shell > .command-bar {
+  grid-row: 3;
+}
+
+.app-shell > .app-shell__document-banner {
+  grid-row: 4;
+}
+
+.app-shell > .app-shell__body {
+  grid-row: 5;
+}
+
+.app-shell > .status-bar {
+  grid-row: 6;
+}
+
+.app-shell--macos {
+  grid-template-rows: 48px 2px 42px auto minmax(0, 1fr) 30px;
+}
+
+.app-shell--macos > .title-bar {
+  grid-row: 1;
+}
+
+.app-shell--macos > .app-shell__accent-bar {
+  grid-row: 2;
+}
+
+.app-shell__accent-bar {
+  background: linear-gradient(
+    90deg,
+    var(--accent-bar-start),
+    var(--accent-bar-mid) 45%,
+    var(--accent-bar-end)
+  );
+}
+
+.app-shell__body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  /* An explicit zero-minimum row: the implicit `auto` row would let a
+     panel's content height stretch the body past the window. */
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+:where(.app-shell__body > *) {
+  min-height: 0;
+}
+
+.app-shell__document-banner {
+  min-height: 0;
+}
+
+.app-shell__file-input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

@@ -1,0 +1,324 @@
+.command-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 42px;
+  min-width: 0;
+  padding: 6px var(--space-3);
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.command-bar__group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+/*
+ * Command-bar actions are icon-only, so give WebKit a concrete outer and
+ * inner size instead of making it resolve the button's intrinsic width from
+ * a stretched aspect-ratio child. WKWebView can round that circular sizing
+ * dependency down at 1x, leaving the SVG underneath the button's right-hand
+ * clip. The shared IconButton stays fluid for expanding-label and compact
+ * usages elsewhere.
+ */
+.command-bar .icon-button {
+  width: 30px;
+  min-width: 30px;
+  flex: 0 0 30px;
+}
+
+.command-bar .icon-button__icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  align-self: center;
+  aspect-ratio: auto;
+}
+
+.command-bar__divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  margin: 0 var(--space-2);
+  flex-shrink: 0;
+}
+
+.command-bar__center {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.command-bar__page-nav,
+.command-bar__zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--body);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-bar__page-label b {
+  color: var(--ink);
+}
+
+.command-bar__page-input {
+  min-width: 1ch;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.command-bar__page-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
+.command-bar__zoom-label {
+  min-width: 34px;
+  text-align: center;
+}
+
+.command-bar__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 292px;
+  min-width: 44px;
+  max-width: 292px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 3px 5px 3px 9px;
+  color: var(--muted);
+  overflow: hidden;
+  transition: border-color var(--duration-fast) ease;
+}
+
+.command-bar__search:focus-within {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.command-bar__search-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.command-bar__search input {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  color: var(--body);
+  width: 100%;
+  min-width: 0;
+}
+
+.command-bar__search input::placeholder {
+  color: var(--muted);
+}
+
+.command-bar__search input:disabled {
+  color: var(--muted);
+}
+
+.command-bar__search-count {
+  flex: 0 0 auto;
+  min-width: 47px;
+  text-align: right;
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.command-bar__search-nav {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+
+.command-bar__search-button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--body);
+  box-shadow: var(--shadow-control);
+  cursor: default;
+  transition:
+    background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
+}
+
+.command-bar__search-button:hover:not(:disabled) {
+  background: var(--hover-ground);
+  border-color: var(--border);
+  box-shadow: var(--shadow-control-hover);
+}
+
+.command-bar__search-button:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--shadow-control-active);
+}
+
+.command-bar__search-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.command-bar__search-button:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+/* Item 6/7: Prepare for Filing's persistent command-bar entry point. Always
+   mounted, like Open/Save/Print beside it -- disabled rather than unmounted
+   until a document is open, which also sidesteps a mount/unmount reflow
+   racing the canvas/edit-layer's own document-open measurements. Styled as
+   the one clearly primary action in the bar (same primary/shadow tokens as
+   the dialog's own "Make Filing-Ready" button) so it reads as distinct from
+   every other icon-only control here without introducing a new color. */
+.command-bar__filing-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 0 auto;
+  height: 30px;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--primary);
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+  --rp-stroke-color: var(--on-primary);
+  --rp-echo-color: var(--on-primary);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow-primary);
+  cursor: default;
+  transition:
+    background-color var(--duration-fast) ease,
+    box-shadow var(--duration-fast) ease,
+    transform var(--duration-fast) ease;
+}
+
+.command-bar__filing-cta svg {
+  flex: 0 0 auto;
+}
+
+.command-bar__filing-cta:hover:not(:disabled) {
+  background: var(--primary-deep);
+  box-shadow: var(--shadow-primary-hover);
+}
+
+.command-bar__filing-cta:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: var(--shadow-primary-active);
+}
+
+.command-bar__filing-cta:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.command-bar__filing-cta:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.command-bar__filing-lockout {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.command-bar__lockout-note {
+  overflow: hidden;
+  max-width: 180px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  padding: 3px var(--space-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .command-bar {
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+  }
+
+  .command-bar__divider {
+    margin: 0 var(--space-1);
+  }
+
+  .command-bar__search {
+    flex-basis: 48px;
+    padding-left: 7px;
+  }
+
+  .command-bar__search-count,
+  .command-bar__search-nav {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .command-bar__search {
+    display: none;
+  }
+
+  .command-bar__filing-cta {
+    padding-inline: var(--space-2);
+  }
+}
+
+@media (max-width: 660px) {
+  .command-bar > .command-bar__group:first-child,
+  .command-bar > .command-bar__divider {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .command-bar__help-group {
+    display: none;
+  }
+}

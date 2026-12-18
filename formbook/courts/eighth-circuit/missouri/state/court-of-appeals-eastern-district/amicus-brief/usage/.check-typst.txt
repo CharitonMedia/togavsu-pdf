@@ -1,0 +1,2 @@
+PASS
+ba0d4225dace93fb52f56db3b0da3e408118d6693e46b6c8a58c2d9a7b122f68  usage/OUTPUT-amicus-brief.typst.pdf

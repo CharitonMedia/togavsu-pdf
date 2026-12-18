@@ -1,0 +1,2 @@
+PASS
+80e2e6de2c55b3ff1d9628a9bfe78c0b9cc7c2325b18699b7364d6949889e830  usage/OUTPUT-opening-brief.latex.pdf

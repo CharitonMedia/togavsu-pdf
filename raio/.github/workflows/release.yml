@@ -1,0 +1,574 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+# Release builds attach assets to GitHub Releases, so contents: write is required.
+# This workflow only runs from our own tag/dispatch refs, never from fork PRs.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows Installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    env:
+      PAYLOAD_PLATFORM: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Classify release tag
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+            echo "RAIOPDF_PREVIEW_RELEASE=true" >> "$GITHUB_ENV"
+            echo "Release tag $GITHUB_REF_NAME is a preview prerelease tag."
+          else
+            echo "RAIOPDF_PREVIEW_RELEASE=false" >> "$GITHUB_ENV"
+            echo "Release tag $GITHUB_REF_NAME is a stable release tag."
+          fi
+
+      # corepack must run before setup-node: the pnpm cache resolver needs pnpm on PATH
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache Rust build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/shell/src-tauri -> target
+
+      - name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          # no gradle cache: gradle files only exist inside engine/upstream after vendoring
+
+      - name: Cache payload downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: installer/.payload-cache/windows-x64
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          restore-keys: |
+            payload-windows-x64-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build workspaces
+        run: pnpm -r build
+
+      - name: Assemble Windows payload
+        shell: bash
+        run: node installer/run-payload-assembler.mjs --platform windows-x64
+
+      - name: Verify Windows payload
+        shell: bash
+        run: node installer/run-payload-assembler.mjs --platform windows-x64 --verify
+
+      - name: Reject foreign payload binaries and unexplained growth
+        run: pnpm validate:package-boundary -- --platform windows-x64 --root apps/shell/src-tauri/payload/windows-x64 --payload-size
+
+      - name: Smoke OCR progress wrapper
+        run: pnpm smoke:ocr-progress-wrapper
+
+      - name: Stamp shell package version from release tag
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Shared stamper (also used by the local `build:shell:signed` path) — it
+          # validates semver and writes apps/shell/package.json, failing loudly on a
+          # bad tag rather than stamping an invalid version.
+          node scripts/stamp-shell-version.mjs "$VERSION"
+
+      - name: Build Tauri shell
+        run: pnpm build:shell:windows-x64
+
+      - name: Assert installer filenames include stamped version
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUNDLE_DIRS=(
+            "apps/shell/src-tauri/target/release/bundle"
+            "target/release/bundle"
+          )
+          EXISTING_DIRS=()
+          for dir in "${BUNDLE_DIRS[@]}"; do
+            if [[ -d "$dir" ]]; then
+              EXISTING_DIRS+=("$dir")
+            fi
+          done
+
+          if [[ "${#EXISTING_DIRS[@]}" -lt 1 ]]; then
+            echo "No Tauri bundle directory was produced." >&2
+            printf 'Checked: %s\n' "${BUNDLE_DIRS[@]}" >&2
+            exit 1
+          fi
+
+          mapfile -t NSIS_INSTALLERS < <(
+            find "${EXISTING_DIRS[@]}" -type f -name "*_${VERSION}_*-setup.exe" | sort -u
+          )
+
+          if [[ "${#NSIS_INSTALLERS[@]}" -lt 1 ]]; then
+            echo "Expected an NSIS installer stamped with version $VERSION." >&2
+            echo "  NSIS matches: ${#NSIS_INSTALLERS[@]}" >&2
+            echo "Produced bundle files:" >&2
+            find "${EXISTING_DIRS[@]}" -type f | sort >&2
+            exit 1
+          fi
+
+          printf 'Versioned installer artifacts:\n'
+          printf '  %s\n' "${NSIS_INSTALLERS[@]}"
+
+          for installer in "${NSIS_INSTALLERS[@]}"; do
+            pnpm validate:package-boundary -- \
+              --platform windows-x64 \
+              --root "$(dirname "$installer")" \
+              --installer "$installer"
+          done
+
+      - name: Verify bundled payload manifest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          target="target/release"
+          mapfile -t manifests < <(find "$target" -type f -path '*/payload/RAIOPDF-PAYLOAD-MANIFEST.tsv' | sort)
+
+          if [[ "${#manifests[@]}" -lt 1 ]]; then
+            echo "No bundled payload manifest was found under $target." >&2
+            find "$target" -path '*/payload/*' -print | sort | sed -n '1,80p' >&2
+            exit 1
+          fi
+
+          echo "Verifying bundled payload manifests:"
+          for manifest in "${manifests[@]}"; do
+            payload_dir=$(dirname "$manifest")
+            echo "  $payload_dir"
+            RAIOPDF_PAYLOAD_DIR="$payload_dir" node installer/run-payload-assembler.mjs --platform windows-x64 --verify
+          done
+
+      - name: Smoke offline OCR engine
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PAYLOAD_DIR="$PWD/apps/shell/src-tauri/payload/windows-x64"
+          JAVA_BIN="$PAYLOAD_DIR/jre/bin/java.exe"
+          JAR_PATH="$PAYLOAD_DIR/engine/stirling.jar"
+
+          for path in \
+            "$JAVA_BIN" \
+            "$JAR_PATH" \
+            "$PAYLOAD_DIR/ocr/ocrmypdf.cmd" \
+            "$PAYLOAD_DIR/ocr/tesseract/tesseract.exe" \
+            "$PAYLOAD_DIR/ocr/tesseract/tessdata/eng.traineddata" \
+            "$PAYLOAD_DIR/ocr/gs/bin/gswin64c.exe"; do
+            if [[ ! -f "$path" ]]; then
+              echo "Missing smoke-test payload file: $path" >&2
+              exit 1
+            fi
+          done
+
+          TMP_DIR=$(mktemp -d)
+          SERVER_PID=""
+          cleanup() {
+            if [[ -n "$SERVER_PID" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
+              kill "$SERVER_PID" 2>/dev/null || true
+              wait "$SERVER_PID" 2>/dev/null || true
+            fi
+            rm -rf -- "$TMP_DIR"
+          }
+          trap cleanup EXIT
+
+          BASE_PATH="$TMP_DIR/stirling-base"
+          mkdir -p -- "$BASE_PATH/configs"
+
+          OCRMYPDF_WIN=$(cygpath -w "$PAYLOAD_DIR/ocr/ocrmypdf.cmd")
+          TESSDATA_WIN=$(cygpath -w "$PAYLOAD_DIR/ocr/tesseract/tessdata")
+          # Stirling replaces short settings.yml files during boot; custom_settings.yml
+          # is loaded after the generated template and preserves our smoke-only overrides.
+          python3 - "$BASE_PATH/configs/custom_settings.yml" "$OCRMYPDF_WIN" "$TESSDATA_WIN" <<'PY'
+          from pathlib import Path
+          import sys
+
+          def quote(value):
+              return "'" + value.replace("'", "''") + "'"
+
+          settings = f"""system:
+            customPaths:
+              operations:
+                ocrmypdf: {quote(sys.argv[2])}
+            tessdataDir: {quote(sys.argv[3])}
+          processExecutor:
+            sessionLimit:
+              ocrMyPdfSessionLimit: 1
+            timeoutMinutes:
+              ocrMyPdfTimeoutMinutes: 5
+          endpoints:
+            toRemove: []
+            groupsToRemove: []
+          springdoc:
+            api-docs:
+              enabled: false
+          """
+          Path(sys.argv[1]).write_text(settings, encoding="utf-8")
+          PY
+
+          # native Windows python/curl cannot resolve msys /tmp paths — use mixed form (D:/...)
+          TMP_MIXED=$(cygpath -m "$TMP_DIR")
+          INPUT_PDF="$TMP_MIXED/image-only.pdf"
+          OUTPUT_PDF="$TMP_MIXED/ocr-output.pdf"
+          python3 - "$INPUT_PDF" <<'PY'
+          import sys
+
+          out = sys.argv[1]
+          scale = 28
+          glyphs = {
+              "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+              "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+              "I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+              "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+              "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+              "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+              "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+              " ": ["000", "000", "000", "000", "000", "000", "000"],
+          }
+          text = "RAIO PDF"
+          width = sum(len(glyphs[ch][0]) + 1 for ch in text) * scale + scale
+          height = 9 * scale
+          pixels = bytearray([255]) * (width * height)
+          x = scale // 2
+          y = scale
+          for ch in text:
+              glyph = glyphs[ch]
+              for row, bits in enumerate(glyph):
+                  for col, bit in enumerate(bits):
+                      if bit == "1":
+                          for yy in range(y + row * scale, y + (row + 1) * scale):
+                              start = yy * width + x + col * scale
+                              pixels[start : start + scale] = b"\x00" * scale
+              x += (len(glyph[0]) + 1) * scale
+
+          content = b"q\n500 0 0 160 56 520 cm\n/Im1 Do\nQ\n"
+          objects = [
+              b"<< /Type /Catalog /Pages 2 0 R >>",
+              b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+              b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >>",
+              f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {len(pixels)} >>\nstream\n".encode() + bytes(pixels) + b"\nendstream",
+              f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream",
+          ]
+
+          pdf = bytearray(b"%PDF-1.4\n")
+          offsets = [0]
+          for index, body in enumerate(objects, start=1):
+              offsets.append(len(pdf))
+              pdf.extend(f"{index} 0 obj\n".encode("ascii"))
+              pdf.extend(body)
+              pdf.extend(b"\nendobj\n")
+          xref = len(pdf)
+          pdf.extend(f"xref\n0 {len(objects) + 1}\n".encode("ascii"))
+          pdf.extend(b"0000000000 65535 f \n")
+          for offset in offsets[1:]:
+              pdf.extend(f"{offset:010d} 00000 n \n".encode("ascii"))
+          pdf.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
+          with open(out, "wb") as handle:
+              handle.write(pdf)
+          PY
+
+          if grep -aE '/Font|/ToUnicode' "$INPUT_PDF" >/dev/null; then
+            echo "OCR fixture must be image-only, but it already contains a text layer marker." >&2
+            exit 1
+          fi
+
+          PORT=$(python3 - <<'PY'
+          import socket
+          with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+              sock.bind(("127.0.0.1", 0))
+              print(sock.getsockname()[1])
+          PY
+          )
+          LOG_FILE="$TMP_DIR/stirling.log"
+          BASE_WIN=$(cygpath -w "$BASE_PATH")
+
+          export PATH="$PAYLOAD_DIR/ocr:$PAYLOAD_DIR/ocr/python:$PAYLOAD_DIR/ocr/tesseract:$PAYLOAD_DIR/ocr/gs/bin:$PATH"
+          # Stirling reads tessdataDir for language validation; OCRmyPDF's child tesseract reads TESSDATA_PREFIX.
+          TESSDATA_PREFIX="$TESSDATA_WIN" STIRLING_BASE_PATH="$BASE_WIN" "$JAVA_BIN" -Xmx1g -jar "$JAR_PATH" \
+            --server.address=127.0.0.1 \
+            "--server.port=$PORT" \
+            --springdoc.api-docs.enabled=false \
+            >"$LOG_FILE" 2>&1 &
+          SERVER_PID=$!
+
+          BASE_URL="http://127.0.0.1:$PORT"
+          ready=false
+          for _ in $(seq 1 120); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "Stirling JVM exited before health became ready." >&2
+              sed -n '1,240p' "$LOG_FILE" >&2 || true
+              exit 1
+            fi
+            if curl -fsS --connect-timeout 1 --max-time 2 "$BASE_URL/api/v1/info/status" >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          if [[ "$ready" != "true" ]]; then
+            echo "Timed out waiting for Stirling health." >&2
+            sed -n '1,240p' "$LOG_FILE" >&2 || true
+            exit 1
+          fi
+
+          status=$(curl -sS -o "$OUTPUT_PDF" -w '%{http_code}' \
+            --connect-timeout 2 \
+            --max-time 180 \
+            -X POST \
+            "$BASE_URL/api/v1/misc/ocr-pdf" \
+            -F "fileInput=@$INPUT_PDF;type=application/pdf" \
+            -F "languages=eng" \
+            -F "ocrType=force-ocr" \
+            -F "ocrRenderType=sandwich")
+
+          if [[ "$status" != "200" ]]; then
+            echo "OCR smoke failed with HTTP $status" >&2
+            sed -n '1,240p' "$LOG_FILE" >&2 || true
+            if [[ -s "$OUTPUT_PDF" ]]; then
+              sed -n '1,120p' "$OUTPUT_PDF" >&2 || true
+            fi
+            exit 1
+          fi
+
+          input_size=$(wc -c <"$INPUT_PDF" | tr -d ' ')
+          output_size=$(wc -c <"$OUTPUT_PDF" | tr -d ' ')
+          if ! grep -aE '/Font|/ToUnicode' "$OUTPUT_PDF" >/dev/null && (( output_size <= input_size + 500 )); then
+            echo "OCR response lacks a visible text-layer marker and did not materially grow." >&2
+            echo "Input bytes: $input_size; output bytes: $output_size" >&2
+            sed -n '1,240p' "$LOG_FILE" >&2 || true
+            exit 1
+          fi
+
+          echo "Offline OCR smoke passed: HTTP 200, $input_size bytes -> $output_size bytes"
+
+      - name: Feature-acceptance canary
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Drives the real UI against the real payload engine through every
+          # advertised feature. See docs/RELEASE-CANARY.md. The payload
+          # (apps/shell/src-tauri/payload/windows-x64) and engine-host binary were produced
+          # by the "Build Tauri shell" step above.
+          pnpm --filter @raiopdf/ui exec playwright install chromium
+          pnpm canary
+
+      - name: Collect unsigned workflow artifacts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="dev-${GITHUB_SHA:0:7}"
+          fi
+
+          ASSET_DIR="$PWD/unsigned-workflow-artifacts"
+          mkdir -p -- "$ASSET_DIR"
+
+          mapfile -t PAYLOAD_LEGAL_DIRS < <(
+            find target/release -type d -path '*/payload/legal' | sort -u
+          )
+          if [[ "${#PAYLOAD_LEGAL_DIRS[@]}" -lt 1 ]]; then
+            echo "No bundled payload legal directory was found under target/release." >&2
+            exit 1
+          fi
+          PAYLOAD_LEGAL_DIR="${PAYLOAD_LEGAL_DIRS[0]}"
+
+          mapfile -t EXE_FILES < <(find target/release/bundle/nsis -type f -name '*.exe' | sort)
+
+          if [[ "${#EXE_FILES[@]}" -lt 1 ]]; then
+            echo "No NSIS installer was produced." >&2
+            exit 1
+          fi
+
+          cp -- "${EXE_FILES[0]}" "$ASSET_DIR/RaioPDF-$VERSION-windows-x64-unsigned.exe"
+          cp -- "$PAYLOAD_LEGAL_DIR/THIRD-PARTY-NOTICES.txt" "$ASSET_DIR/RaioPDF-$VERSION-third-party-notices.txt"
+          cp -- "$PAYLOAD_LEGAL_DIR/COMPONENT-MANIFEST.json" "$ASSET_DIR/RaioPDF-$VERSION-component-manifest.json"
+          cp -- "$PAYLOAD_LEGAL_DIR/RELEASE-SOURCE-CORRESPONDENCE.md" "$ASSET_DIR/RaioPDF-$VERSION-source-correspondence.md"
+          cp -- "$PAYLOAD_LEGAL_DIR/source-offers/GHOSTSCRIPT-SOURCE-OFFER.txt" "$ASSET_DIR/RaioPDF-$VERSION-ghostscript-source-offer.txt"
+
+          # shellcheck source=installer/PINS.windows-x64.env
+          source installer/PINS.windows-x64.env
+          curl -fL --retry 3 --retry-delay 2 \
+            -o "$ASSET_DIR/ghostscript-$GHOSTSCRIPT_VERSION-source.tar.xz" \
+            "$GHOSTSCRIPT_SOURCE_URL"
+          (
+            cd "$ASSET_DIR"
+            echo "$GHOSTSCRIPT_SOURCE_SHA256  ghostscript-$GHOSTSCRIPT_VERSION-source.tar.xz" | sha256sum -c -
+          )
+
+          (
+            cd "$ASSET_DIR"
+            find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' |
+              sort |
+              xargs sha256sum > SHA256SUMS.txt
+          )
+
+          echo "Collected unsigned workflow artifacts:"
+          ls -lh "$ASSET_DIR"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raiopdf-windows-x64-unsigned
+          path: unsigned-workflow-artifacts/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux package
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      tag: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+
+  # Fork releases: sign the Windows installer and the Linux .deb for the
+  # in-app updater (Tauri/minisign key), write latest.json, and publish the
+  # GitHub Release. Stable vX.Y.Z tags only. The updater key lives in the
+  # "release" environment, which only v* tags can use. There is no
+  # Authenticode certificate for the fork; the Windows installer is unsigned.
+  publish:
+    name: Publish signed release
+    needs: [build-windows, build-linux]
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Collect build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -Eeuo pipefail
+          mkdir -p dl
+          for name in raiopdf-windows-x64-unsigned raiopdf-linux-x64-deb raiopdf-linux-x64-appimage raiopdf-linux-x64-ghostscript-source; do
+            gh run download "$RUN_ID" -n "$name" -D "dl/$name"
+          done
+          find dl -type f -printf '%s\t%p\n'
+
+      - name: Stage release assets
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -Eeuo pipefail
+          VERSION="${TAG#v}"
+          out=release-assets
+          mkdir -p "$out"
+          win=dl/raiopdf-windows-x64-unsigned
+          cp "$win/RaioPDF-$VERSION-windows-x64-unsigned.exe" "$out/RaioPDF-$VERSION-windows-x64-setup.exe"
+          for f in "$win"/RaioPDF-"$VERSION"-*.txt "$win"/RaioPDF-"$VERSION"-*.json "$win"/RaioPDF-"$VERSION"-*.md "$win"/ghostscript-*-source.tar.xz; do
+            cp "$f" "$out/"
+          done
+          deb=$(find dl/raiopdf-linux-x64-deb -name "*_${VERSION}_amd64.deb" | head -1)
+          test -n "$deb" || { echo "no .deb stamped $VERSION" >&2; exit 1; }
+          cp "$deb" "$out/RaioPDF-$VERSION-linux-x64.deb"
+          appimage=$(find dl/raiopdf-linux-x64-appimage -name '*.AppImage' | head -1)
+          test -n "$appimage"
+          cp "$appimage" "$out/RaioPDF-$VERSION-linux-x64.AppImage"
+          for f in dl/raiopdf-linux-x64-ghostscript-source/*.tar.xz; do
+            name=$(basename "$f" .tar.xz)
+            cp "$f" "$out/$name-linux-x64-build.tar.xz"
+          done
+          ls -la "$out"
+
+      - name: Sign updater artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          set -Eeuo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "TAURI_SIGNING_PRIVATE_KEY is not set" >&2; exit 1; }
+          VERSION="${TAG#v}"
+          for f in "RaioPDF-$VERSION-windows-x64-setup.exe" "RaioPDF-$VERSION-linux-x64.deb" "RaioPDF-$VERSION-linux-x64.AppImage"; do
+            npx --yes @tauri-apps/cli@2.12.4 signer sign -p "" "release-assets/$f" >/dev/null
+            test -s "release-assets/$f.sig"
+          done
+          # The Linux system updater verifies with the same key the app embeds.
+          node -e '
+            const conf = JSON.parse(require("fs").readFileSync("apps/shell/src-tauri/tauri.conf.json", "utf8"));
+            const pub = require("fs").readFileSync("installer/linux-opt/updater.pub", "utf8").trim();
+            if (conf.plugins.updater.pubkey !== pub) { console.error("updater.pub does not match tauri.conf.json"); process.exit(1); }
+          '
+
+      - name: Write latest.json and checksums
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -Eeuo pipefail
+          node scripts/fork-release-manifest.mjs --tag "$TAG" --dir release-assets --repo "$REPO"
+          (cd release-assets && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt)
+          cat release-assets/latest.json
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -Eeuo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --draft=false --prerelease=false --latest
+          else
+            gh release create "$TAG" release-assets/* --title "RaioPDF $TAG" \
+              --notes "RaioPDF ${TAG#v} for Windows (x64) and Linux (x64). See CHANGELOG.md." --latest
+          fi
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" | node -e '
+            let d = ""; process.stdin.on("data", c => d += c).on("end", () => {
+              const v = JSON.parse(d).version;
+              if (v !== process.env.TAG.replace(/^v/, "")) { console.error(`latest.json serves ${v}`); process.exit(1); }
+              console.log(`latest.json serves ${v}`);
+            });'

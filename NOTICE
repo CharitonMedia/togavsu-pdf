@@ -1,0 +1,23 @@
+Togavsu PDF module
+Copyright (c) 2026 Chariton Media
+Licensed under the GNU General Public License, version 3 (see LICENSE).
+
+This module is built on two GPL-3.0 projects. Their copyright and license notices are kept
+unchanged in their folders.
+
+RaioPDF
+  Copyright (c) 2026 Macrify LLC. GPL-3.0-only.
+  https://github.com/Macrify-LLC/raiopdf
+  Imported from the fork https://github.com/CharitonMedia/raiopdf at commit
+  005c3d8dcacfc6a905a93d4754f84561c2a10871, into raio/.
+  RaioPDF bundles third-party components under their own licenses; see raio/licenses/ and
+  raio/installer/RAIOPDF-LICENSE-NOTICES.txt.
+
+formbook
+  By David Awad. GPL-3.0 (fonts under their own licenses, in formbook/fonts/*).
+  https://github.com/davidawad/formbook
+  Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
+
+What we changed
+  raio/      (none yet; each PR that changes raio/ adds a line here)
+  formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
