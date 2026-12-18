@@ -27,6 +27,9 @@ import { LoadingSun } from "./LoadingSun";
 import { LongProcessLoader, type LongProcessProgress, type LongProcessStep } from "./LongProcessLoader";
 import { PackageRootPathField } from "./PackageRootPathField";
 import { ExperimentalFeatureLock } from "./ExperimentalFeatureLock";
+// Togavsu: firm settings on packs are shown with their citation.
+import { firmCitationsIn } from "@raiopdf/rules";
+import { firmSettingLines } from "../lib/firmSettingsDisplay";
 import "./PrepareForFilingWorkspace.css";
 
 export type FilingProgressPhase =
@@ -1129,6 +1132,8 @@ function PackPicker({
               {availablePacks.map((availablePack) => (
                 <option key={availablePack.id} value={availablePack.id}>
                   {availablePack.jurisdiction} - {availablePack.portal}
+                  {/* Togavsu: name packs that carry firm settings. */}
+                  {firmSettingLines(availablePack).length > 0 ? " (firm settings)" : ""}
                 </option>
               ))}
             </select>
@@ -1146,6 +1151,33 @@ function PackPicker({
         <p className="filing-pack__court-system">{pack.courtSystem}</p>
         <p className="filing-pack__scope-note">{pack.scopeNote}</p>
       </div>
+      <FirmSettingsList pack={pack} />
+    </div>
+  );
+}
+
+// Togavsu: the values a firm admin changed on this pack, each with its citation.
+function FirmSettingsList({ pack }: { pack: JurisdictionPack }) {
+  const lines = firmSettingLines(pack);
+
+  if (lines.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="filing-pack__firm-settings" aria-label="Firm settings">
+      <p className="filing-pack__eyebrow">Firm settings</p>
+      <ul>
+        {lines.map((line) => (
+          <li key={line.pointer} data-pointer={line.pointer}>
+            <span className="filing-pack__firm-value">
+              {line.label}: {line.value}
+              {line.bundledValue !== null ? ` (court pack: ${line.bundledValue})` : " (added by the firm)"}
+            </span>
+            <span className="filing-pack__firm-citation">{line.citation}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1665,6 +1697,10 @@ function PreflightRow({ check }: { check: PreflightCheck }) {
       <div>
         <p className="filing-row__label">{check.label}</p>
         <p className="filing-row__detail">{check.detail}</p>
+        {/* Togavsu: a check that reads a firm value says so next to the authority. */}
+        {firmCitationsIn(check.authority).map((citation) => (
+          <p key={citation} className="filing-row__firm-setting">{citation}</p>
+        ))}
       </div>
       <span className="filing-row__chip">
         {formatStatus(check)}

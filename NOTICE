@@ -19,5 +19,18 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
-  raio/      (none yet; each PR that changes raio/ adds a line here)
+  raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
+    packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
+      federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
+      data/SOURCES-missouri-federal.md, registered in registry.ts and packLoader.node.ts
+      and in packs.manifest.json; firm settings over packs (src/firmSettings.ts:
+      JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack);
+      a host-set default pack id (registry.ts); the clerk stamp check now names each
+      pack's own reserved area (preflight.ts); tests extended for the new packs.
+    apps/ui: packs read from one store a host can fill with effective firm packs and
+      its default (lib/courtPacks.ts, App.tsx); Prepare for Filing lists firm settings
+      and cites them on checks; the Case Caption tool offers formbook court templates
+      when the host provides them (lib/courtTemplates.ts, CaptionWorkspace.tsx,
+      lib/captionActions.ts), with formbook's not-reviewed notice and credit.
+    skills/raiopdf/SKILL.md: lists the four new packs.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.

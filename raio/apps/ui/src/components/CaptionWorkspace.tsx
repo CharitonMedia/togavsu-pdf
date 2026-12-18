@@ -10,7 +10,20 @@ import {
   upsertCaseProfile,
   type CaseProfile,
 } from "../lib/caseProfiles";
-import { saveCaptionPdf } from "../lib/captionActions";
+import { saveCaptionPdf, saveCourtTemplatePdf } from "../lib/captionActions";
+// Togavsu: formbook court templates, offered only when the host renders them.
+import {
+  captionToTemplateFields,
+  doctypeLabel,
+  FORMBOOK_CREDIT,
+  FORMBOOK_NOT_REVIEWED_NOTICE,
+  FORMBOOK_URL,
+  hostOffersCourtTemplates,
+  listCourtTemplates,
+  renderCourtTemplate,
+  type CourtTemplateCourt,
+  type CourtTemplatePart,
+} from "../lib/courtTemplates";
 import { generateCaptionPdf } from "../lib/captionPreview";
 import {
   DeleteIcon,
@@ -88,6 +101,81 @@ export function CaptionWorkspace({
   const validationMessage = validateCaption(caption);
   const canOutput = !validationMessage && !working;
   const canPrepend = canOutput && document.source?.kind === "memory" && Boolean(document.bytes);
+  // Togavsu: Court template choice (formbook). Empty court means RaioPDF's own styles.
+  const [templates, setTemplates] = useState<readonly CourtTemplateCourt[]>([]);
+  const [templateCourt, setTemplateCourt] = useState("");
+  const [templateDoctype, setTemplateDoctype] = useState("");
+  const [templatePart, setTemplatePart] = useState<CourtTemplatePart>("caption");
+  const [templatePreview, setTemplatePreview] = useState<Uint8Array | null>(null);
+  const selectedTemplate = templates.find((entry) => entry.court === templateCourt) ?? null;
+  const usingTemplate = selectedTemplate !== null && templateDoctype !== "";
+
+  useEffect(() => {
+    if (!hostOffersCourtTemplates()) {
+      return;
+    }
+
+    let disposed = false;
+    void listCourtTemplates()
+      .then((list) => {
+        if (!disposed) {
+          setTemplates(list);
+        }
+      })
+      .catch(() => {
+        if (!disposed) {
+          setTemplates([]);
+        }
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setTemplatePreview(null);
+  }, [caption, templateCourt, templateDoctype, templatePart]);
+
+  function chooseTemplateCourt(court: string) {
+    const entry = templates.find((candidate) => candidate.court === court);
+    setTemplateCourt(court);
+    setTemplateDoctype(entry?.doctypes[0] ?? "");
+  }
+
+  async function renderSelectedTemplate(): Promise<{ bytes: Uint8Array; name: string }> {
+    if (!selectedTemplate || !templateDoctype) {
+      throw new Error("Choose a court template first.");
+    }
+
+    const result = await renderCourtTemplate({
+      court: selectedTemplate.court,
+      doctype: templateDoctype,
+      part: templatePart,
+      fields: captionToTemplateFields(caption, selectedTemplate.fields),
+    });
+    return { bytes: result.bytes, name: templateFileName(caption, templatePart) };
+  }
+
+  async function previewTemplate() {
+    if (validationMessage || working) {
+      setStatus(validationMessage);
+      return;
+    }
+
+    setWorking(true);
+    setStatus("Rendering court template...");
+
+    try {
+      const rendered = await renderSelectedTemplate();
+      setTemplatePreview(rendered.bytes);
+      setStatus("Court template rendered.");
+    } catch (error) {
+      setStatus(templateErrorMessage(error));
+    } finally {
+      setWorking(false);
+    }
+  }
 
   useEffect(() => {
     function handleKeyDown(event: globalThis.KeyboardEvent) {
@@ -280,6 +368,21 @@ export function CaptionWorkspace({
     setWorking(true);
     setStatus("Rendering caption...");
 
+    // Togavsu: a chosen court template renders on the host, then saves like any PDF.
+    if (usingTemplate) {
+      try {
+        const rendered = await renderSelectedTemplate();
+        setTemplatePreview(rendered.bytes);
+        const saved = await saveCourtTemplatePdf(rendered.bytes, rendered.name);
+        setStatus(saved ? `Saved ${saved.name}.` : "Save cancelled.");
+      } catch (error) {
+        setStatus(templateErrorMessage(error));
+      } finally {
+        setWorking(false);
+      }
+      return;
+    }
+
     try {
       const saved = await saveCaptionPdf(options, captionFileName(caption));
       setStatus(saved ? `Saved ${saved.name}.` : "Save cancelled.");
@@ -305,9 +408,13 @@ export function CaptionWorkspace({
     setStatus("Rendering caption...");
 
     try {
-      const bytes = await generateCaptionPdf(options);
+      // Togavsu: prepend the court template's page when one is chosen.
+      const rendered = usingTemplate
+        ? await renderSelectedTemplate()
+        : { bytes: await generateCaptionPdf(options), name: captionFileName(caption) };
+      const { bytes } = rendered;
       const inserted = await onPrependCaption(
-        { bytes, name: captionFileName(caption), path: null },
+        { bytes, name: rendered.name, path: null },
         0,
       );
       setStatus(inserted ? "Caption prepended to the open PDF." : "The caption could not be prepended.");
@@ -315,7 +422,9 @@ export function CaptionWorkspace({
         onCancel();
       }
     } catch (error) {
-      setStatus(captionOverflowMessage(error) ?? "The caption could not be prepended.");
+      setStatus(usingTemplate
+        ? templateErrorMessage(error)
+        : captionOverflowMessage(error) ?? "The caption could not be prepended.");
     } finally {
       setWorking(false);
     }
@@ -475,7 +584,58 @@ export function CaptionWorkspace({
             </button>
           </div>
 
-          <div className="caption-style">
+          {/* Togavsu: Court template choice, shown only when the host offers formbook templates. */}
+          {templates.length > 0 ? (
+            <div className="caption-template" aria-label="Court template">
+              <p className="caption-card__label">Court template</p>
+              <label className="caption-field">
+                <span>Court template</span>
+                <select value={templateCourt} onChange={(event) => chooseTemplateCourt(event.currentTarget.value)}>
+                  <option value="">None (RaioPDF caption styles)</option>
+                  {templates.map((entry) => (
+                    <option key={entry.court} value={entry.court}>{entry.name}</option>
+                  ))}
+                </select>
+              </label>
+              {selectedTemplate ? (
+                <>
+                  <label className="caption-field">
+                    <span>Document type</span>
+                    <select value={templateDoctype} onChange={(event) => setTemplateDoctype(event.currentTarget.value)}>
+                      {selectedTemplate.doctypes.map((doctype) => (
+                        <option key={doctype} value={doctype}>{doctypeLabel(doctype)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="caption-field">
+                    <span>Page</span>
+                    <select
+                      value={templatePart}
+                      onChange={(event) => setTemplatePart(event.currentTarget.value === "cover" ? "cover" : "caption")}
+                    >
+                      <option value="caption">Caption page</option>
+                      <option value="cover">Cover page</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="caption-workspace__secondary"
+                    onClick={() => void previewTemplate()}
+                    disabled={!canOutput}
+                  >
+                    Preview template
+                  </button>
+                </>
+              ) : null}
+              <p className="caption-template__notice" role="note">{FORMBOOK_NOT_REVIEWED_NOTICE}</p>
+              <p className="caption-template__credit">
+                {FORMBOOK_CREDIT}{" "}
+                <a href={FORMBOOK_URL} target="_blank" rel="noreferrer">github.com/davidawad/formbook</a>
+              </p>
+            </div>
+          ) : null}
+
+          <div className="caption-style" hidden={usingTemplate}>
             <p className="caption-card__label">Style</p>
             <div className="caption-style__grid" role="radiogroup" aria-label="Caption style">
               {CAPTION_STYLES.map((style, index) => {
@@ -516,18 +676,25 @@ export function CaptionWorkspace({
         <section className="caption-card caption-card--preview" aria-label="Caption preview">
           <div className="caption-card__title-row">
             <p className="caption-card__label">Preview</p>
-            <span>{CAPTION_STYLES.find((style) => style.id === styleId)?.label ?? "Caption"}</span>
+            <span>
+              {usingTemplate && selectedTemplate
+                ? `${selectedTemplate.name}: ${doctypeLabel(templateDoctype)}`
+                : CAPTION_STYLES.find((style) => style.id === styleId)?.label ?? "Caption"}
+            </span>
           </div>
           <div className="caption-preview">
+            {/* Togavsu: a court template previews after Preview template renders it on the host. */}
             <PdfMiniThumb
-              bytes={mainPreview}
-              label="Selected caption preview"
+              bytes={usingTemplate ? templatePreview : mainPreview}
+              label={usingTemplate ? "Court template preview" : "Selected caption preview"}
               targetWidth={260}
               targetHeight={336}
             />
           </div>
           {validationMessage ? (
             <p className="caption-card__hint" role="status">{validationMessage}</p>
+          ) : usingTemplate ? (
+            <p className="caption-card__hint">The court template is rendered by the server from formbook. Choose Preview template to see it.</p>
           ) : (
             <p className="caption-card__hint">The preview and saved page are rendered by the same local caption engine.</p>
           )}
@@ -661,6 +828,17 @@ function captionOverflowMessage(error: unknown): string | null {
 function captionFileName(caption: PdfCaptionData): string {
   const base = caption.caseNumber || caption.documentTitle || "Case Caption";
   return `${sanitizeFileNamePart(base).slice(0, 80)} Caption.pdf`;
+}
+
+// Togavsu: file name and error text for court template output.
+function templateFileName(caption: PdfCaptionData, part: CourtTemplatePart): string {
+  const base = caption.caseNumber || caption.documentTitle || "Court template";
+  return `${sanitizeFileNamePart(base).slice(0, 80)} ${part === "cover" ? "Cover" : "Caption"}.pdf`;
+}
+
+function templateErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message.trim() : "";
+  return message ? `The court template could not be rendered: ${message}` : "The court template could not be rendered.";
 }
 
 function compactStrings(values: readonly string[]): string[] {
