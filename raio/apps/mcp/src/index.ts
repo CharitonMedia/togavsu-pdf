@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { z } from "zod";
 import { EngineHandle, defaultEngineHandle } from "./engine.js";
 import { ENABLE_ACTION, enableFlagPath, isEnabled } from "./gate.js";
 import { errorResult, type StructuredToolResult } from "./format.js";
@@ -706,34 +707,179 @@ async function main(): Promise<void> {
   await server.connect(transport);
 }
 
-async function runOneShot(toolName: string | undefined): Promise<void> {
-  const input = JSON.parse(await readStdin()) as unknown;
+// Togavsu: every MCP tool also runs in one-shot mode, so a host with no MCP
+// client (the Togavsu PDF module's raio-serverd) can call any of them with a JSON
+// request on stdin. Inputs are checked against the tool's own MCP input schema,
+// and the handlers keep their own path checks (paths.ts). As before, the MCP
+// enable gate does not apply to one-shot runs: the host decides who may call.
+type OneShotTool = {
+  inputSchema: ToolShape;
+  run: (input: never, engineHandle: EngineHandle) => Promise<StructuredToolResult>;
+};
 
-  if (
-    toolName !== "build_production_set" &&
-    toolName !== "batch_cleanup" &&
-    toolName !== "build_filing_packet" &&
-    toolName !== "build_binder" &&
-    toolName !== "apply_edits"
-  ) {
+function oneShotTool<Input>(
+  inputSchema: ToolShape,
+  run: (input: Input, engineHandle: EngineHandle) => Promise<StructuredToolResult>,
+): OneShotTool {
+  return { inputSchema, run: run as OneShotTool["run"] };
+}
+
+export const ONE_SHOT_MCP_TOOLS: Readonly<Record<string, OneShotTool>> = {
+  raiopdf_health: oneShotTool(healthInputSchema, async (_input: unknown, engine) =>
+    await handleHealth(engine)),
+  raiopdf_diagnostics: oneShotTool(
+    diagnosticsInputSchema,
+    async ({ reference }: { reference?: string }) => await handleDiagnostics(reference),
+  ),
+  pdf_page_count: oneShotTool(pageCountInputSchema, async (input: PageCountInput, engine) =>
+    await handlePageCount(input, engine)),
+  ocr_pdf: oneShotTool(ocrInputSchema, async (input: OcrInput, engine) =>
+    await handleOcr(input, engine)),
+  merge_pdfs: oneShotTool(mergeInputSchema, async (input: MergeInput, engine) =>
+    await handleMerge(input, engine)),
+  rotate_pages: oneShotTool(rotateInputSchema, async (input: RotateInput, engine) =>
+    await handleRotate(input, engine)),
+  compress_pdf: oneShotTool(compressInputSchema, async (input: CompressInput, engine) =>
+    await handleCompress(input, engine)),
+  remove_encryption: oneShotTool(
+    removeEncryptionInputSchema,
+    async (input: RemoveEncryptionInput, engine) => await handleRemoveEncryption(input, engine),
+  ),
+  sanitize_pdf: oneShotTool(sanitizeInputSchema, async (input: SanitizeInput, engine) =>
+    await handleSanitize(input, engine)),
+  scrub_metadata: oneShotTool(scrubMetadataInputSchema, async (input: ScrubMetadataInput, engine) =>
+    await handleScrubMetadata(input, engine)),
+  build_exhibit_binder: oneShotTool(binderInputSchema, async (input: BinderInput, engine) =>
+    await handleBinder(input, engine)),
+  build_cover_page: oneShotTool(coverPageInputSchema, async (input: CoverPageInput, engine) =>
+    await handleBuildCoverPage(input, engine)),
+  detect_authorities: oneShotTool(
+    detectAuthoritiesInputSchema,
+    async (input: DetectAuthoritiesInput, engine) => await handleDetectAuthorities(input, engine),
+  ),
+  bates_stamp: oneShotTool(batesInputSchema, async (input: BatesInput, engine) =>
+    await handleBates(input, engine)),
+  bates_stamp_folder: oneShotTool(batesFolderInputSchema, async (input: BatesFolderInput, engine) =>
+    await handleBatesFolder(input, engine)),
+  build_production_set: oneShotTool(
+    productionSetInputSchema,
+    async (input: ProductionSetInput, engine) => await handleProductionSet(input, engine),
+  ),
+  batch_cleanup: oneShotTool(batchCleanupInputSchema, async (input: BatchCleanupInput, engine) =>
+    await handleBatchCleanup(input, engine)),
+  page_numbers: oneShotTool(pageNumbersInputSchema, async (input: PageNumbersInput, engine) =>
+    await handlePageNumbers(input, engine)),
+  split_pdf: oneShotTool(splitInputSchema, async (input: SplitInput, engine) =>
+    await handleSplit(input, engine)),
+  extract_pages: oneShotTool(extractInputSchema, async (input: ExtractInput, engine) =>
+    await handleExtract(input, engine)),
+  redact_terms: oneShotTool(redactInputSchema, async (input: RedactInput, engine) =>
+    await handleRedact(input, engine)),
+  locate_text: oneShotTool(locateTextInputSchema, async (input: LocateTextInput, engine) =>
+    await handleLocateText(input, engine)),
+  highlight_text: oneShotTool(highlightTextInputSchema, async (input: HighlightTextInput, engine) =>
+    await handleHighlightText(input, engine)),
+  underline_text: oneShotTool(underlineTextInputSchema, async (input: UnderlineTextInput, engine) =>
+    await handleUnderlineText(input, engine)),
+  strikethrough_text: oneShotTool(
+    strikethroughTextInputSchema,
+    async (input: StrikethroughTextInput, engine) => await handleStrikethroughText(input, engine),
+  ),
+  add_comment: oneShotTool(addCommentInputSchema, async (input: AddCommentInput, engine) =>
+    await handleAddComment(input, engine)),
+  prepare_for_filing: oneShotTool(filingInputSchema, async (input: FilingInput, engine) =>
+    await handlePrepareForFiling(input, engine)),
+  build_filing_packet: oneShotTool(
+    filingPacketInputSchema,
+    async (input: FilingPacketInput, engine) => await handleBuildFilingPacket(input, engine),
+  ),
+};
+
+/**
+ * The one-shot tools the desktop shell has always called with its own request
+ * shapes. They keep running without the MCP schema check so the shell's
+ * requests behave exactly as before.
+ */
+const SHELL_ONE_SHOT_TOOLS: Readonly<Record<string, OneShotTool["run"]>> = {
+  build_production_set: async (input: ProductionSetInput, engine: EngineHandle) =>
+    await handleProductionSet(input, engine),
+  batch_cleanup: async (input: BatchCleanupInput, engine: EngineHandle) =>
+    await handleBatchCleanup(input, engine),
+  build_filing_packet: async (input: FilingPacketInput, engine: EngineHandle) =>
+    await handleBuildFilingPacket(input, engine),
+  build_binder: async (input: BuildBinderOneShotInput) => await handleBuildBinderOneShot(input),
+  apply_edits: async (input: ApplyEditsOneShotInput) => await handleApplyEditsOneShot(input),
+} as Record<string, OneShotTool["run"]>;
+
+export function isOneShotTool(toolName: string | undefined): toolName is string {
+  return toolName !== undefined
+    && (Object.hasOwn(SHELL_ONE_SHOT_TOOLS, toolName) || Object.hasOwn(ONE_SHOT_MCP_TOOLS, toolName));
+}
+
+export type OneShotOutcome = {
+  /** True when the tool threw; the runtime then writes to stderr and exits 1. */
+  thrown: boolean;
+  result: StructuredToolResult;
+};
+
+export async function runOneShotTool(
+  toolName: string | undefined,
+  input: unknown,
+  engineHandle: EngineHandle = defaultEngineHandle,
+): Promise<OneShotOutcome> {
+  if (!isOneShotTool(toolName)) {
     throw new Error(`Unsupported one-shot tool: ${toolName ?? "(missing)"}`);
   }
 
   try {
-    const result = toolName === "batch_cleanup"
-      ? await handleBatchCleanup(input as BatchCleanupInput, defaultEngineHandle)
-      : toolName === "build_filing_packet"
-        ? await handleBuildFilingPacket(input as FilingPacketInput, defaultEngineHandle)
-        : toolName === "build_binder"
-          ? await handleBuildBinderOneShot(input as BuildBinderOneShotInput)
-          : toolName === "apply_edits"
-            ? await handleApplyEditsOneShot(input as ApplyEditsOneShotInput)
-          : await handleProductionSet(input as ProductionSetInput, defaultEngineHandle);
-    console.log(JSON.stringify(result.structuredContent));
+    const shellRun = Object.hasOwn(SHELL_ONE_SHOT_TOOLS, toolName)
+      ? SHELL_ONE_SHOT_TOOLS[toolName]
+      : undefined;
+    if (shellRun) {
+      return { thrown: false, result: await shellRun(input as never, engineHandle) };
+    }
+
+    const tool = ONE_SHOT_MCP_TOOLS[toolName] as OneShotTool;
+    const schema = tool.inputSchema instanceof z.ZodType
+      ? tool.inputSchema
+      : z.object(tool.inputSchema);
+    const parsed = schema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        thrown: false,
+        result: errorResult(
+          "INVALID_ARGUMENT",
+          `Invalid ${toolName} input: ${parsed.error.issues
+            .map((issue) => `${issue.path.join(".") || "(input)"}: ${issue.message}`)
+            .join("; ")}`,
+          "Send the fields the tool's input schema lists.",
+        ),
+      };
+    }
+    return { thrown: false, result: await tool.run(parsed.data as never, engineHandle) };
   } catch (error) {
-    const result = toolError(error);
-    console.error(JSON.stringify(result.structuredContent));
-    process.exitCode = 1;
+    return { thrown: true, result: toolError(error) };
+  }
+}
+
+async function runOneShot(toolName: string | undefined): Promise<void> {
+  const input = JSON.parse(await readStdin()) as unknown;
+
+  if (!isOneShotTool(toolName)) {
+    throw new Error(`Unsupported one-shot tool: ${toolName ?? "(missing)"}`);
+  }
+
+  try {
+    const outcome = await runOneShotTool(toolName, input, defaultEngineHandle);
+    if (outcome.thrown) {
+      console.error(JSON.stringify(outcome.result.structuredContent));
+      process.exitCode = 1;
+    } else {
+      console.log(JSON.stringify(outcome.result.structuredContent));
+    }
+  } finally {
+    // Togavsu: stop an engine host a tool started, so the process can exit.
+    await defaultEngineHandle.dispose();
   }
 }
 
