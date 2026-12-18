@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Checks the module image's runtime contents without the Go server: the user, the notices,
+# every bundled tool's version, and a real OCR run through the payload's OCRmyPDF launcher
+# and RaioPDF's OCR progress wrapper (OCRmyPDF checks the tesseract, Ghostscript and
+# pikepdf/qpdf versions it finds before it does any work, so a pass here is OCRmyPDF 17.8.0
+# accepting Debian's tools). Runs the image the way the supervisor runs a module: user
+# 65532, every capability dropped, no-new-privileges, and no network.
+#
+#   scripts/ci/image-tools-check.sh <image>
+set -euo pipefail
+
+image=${1:?usage: image-tools-check.sh <image>}
+
+docker run --rm -i --network none --user 65532:65532 --cap-drop ALL \
+  --security-opt no-new-privileges:true --entrypoint /bin/sh "$image" -s <<'INNER'
+set -eu
+P=${RAIO_SERVERD_PAYLOAD_DIR:?RAIO_SERVERD_PAYLOAD_DIR is not set in the image}
+fail() { echo "image check failed: $*" >&2; exit 1; }
+want() { printf '%s' "$1" | grep -Eq "$2" || fail "$3: got '$1'"; }
+
+echo "== user and folders"
+[ "$(id -u):$(id -g)" = "65532:65532" ] || fail "runs as $(id -u):$(id -g), want 65532:65532"
+[ -z "${GLIBC_TUNABLES:-}" ] || fail "GLIBC_TUNABLES is set image-wide ($GLIBC_TUNABLES); only raio-serverd sets it, for the JVM"
+touch /var/lib/togavsu-pdf/.claude-check && rm /var/lib/togavsu-pdf/.claude-check || fail "/var/lib/togavsu-pdf is not writable by 65532"
+[ -x /usr/bin/tini ] || fail "tini is missing"
+if touch "$P/.write-test" 2>/dev/null; then fail "the payload is writable by the module user"; fi
+
+echo "== notices"
+d=/usr/share/togavsu-pdf
+for f in NOTICE LICENSE SOURCE.md RAIOPDF-LICENSE-NOTICES.txt licenses/raiopdf/LICENSE \
+  licenses/raiopdf/THIRD-PARTY.md licenses/raiopdf/AGPL-3.0.txt licenses/formbook/LICENSE; do
+  [ -s "$d/$f" ] || fail "$d/$f is missing or empty"
+done
+grep -q "Macrify" "$d/NOTICE" && grep -q "github.com/davidawad/formbook" "$d/NOTICE" || fail "NOTICE does not credit RaioPDF and formbook"
+grep -Eq '^- Commit: [0-9a-f]{40}$' "$d/SOURCE.md" || fail "SOURCE.md does not name the commit"
+grep -q 'Ghostscript is licensed under the GNU Affero' "$d/SOURCE.md" || fail "SOURCE.md has no Ghostscript source offer"
+grep -q '| ghostscript |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
+grep -q '| ocrmypdf | 17.8.0 |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Python packages"
+
+echo "== versions"
+v=$("$P/jre/bin/java" -version 2>&1 | head -1); echo "java: $v"; want "$v" '"25\.0\.3"' "Temurin JRE"
+v=$("$P/mcp/node/bin/node" --version); echo "node: $v"; want "$v" '^v24\.18\.0$' "Node runtime"
+[ ! -e "$P/mcp/node/bin/npm" ] || fail "npm is in the runtime"
+v=$("$P/typst/typst" --version); echo "typst: $v"; want "$v" '^typst 0\.15\.1( |$)' "Typst"
+v=$("$P/ocr/ocrmypdf" --version); echo "ocrmypdf: $v"; want "$v" '^17\.8\.0$' "OCRmyPDF"
+echo "gs: $("$P/ocr/gs/bin/gs" --version)"
+echo "qpdf: $("$P/ocr/qpdf/bin/qpdf" --version | head -1)"
+echo "tesseract: $("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | head -1)"
+TESSDATA_PREFIX="$P/ocr/tesseract/share/tessdata" "$P/ocr/tesseract/bin/tesseract" --list-langs 2>&1 | grep -qx eng || fail "tesseract has no eng language data"
+[ -f "$P/engine/stirling.jar" ] || fail "stirling.jar is missing"
+grep -q '^platform=linux-x64$' "$P/engine/stirling.jar.source" || fail "stirling.jar is not the linux-x64 build"
+echo "stirling: $(tr '\n' ' ' < "$P/engine/stirling.jar.source")"
+
+echo "== MCP bundle"
+"$P/mcp/node/bin/node" --check "$P/mcp/app/index.mjs" || fail "the MCP bundle does not parse"
+"$P/mcp/node/bin/node" -e 'require(process.argv[1]); console.log("@napi-rs/canvas loads")' "$P/mcp/node_modules/@napi-rs/canvas" \
+  || fail "the MCP bundle's canvas native package does not load"
+for a in cmaps standard_fonts wasm; do [ -d "$P/mcp/pdfjs/$a" ] || fail "pdf.js $a assets are missing"; done
+
+echo "== OCR"
+w=$(mktemp -d)
+cat > "$w/page.typ" <<'TYP'
+#set page(paper: "us-letter", margin: 1in)
+#set text(font: "Liberation Serif", size: 20pt)
+Sample v. Placeholder, Case 2026-0001
+
+Testcounty Circuit Court. Exhibit page for the Togavsu image check.
+TYP
+"$P/typst/typst" compile --font-path "$P/formbook/fonts" "$w/page.typ" "$w/text.pdf"
+# An image-only copy of the page, as a scanner would make it.
+"$P/ocr/gs/bin/gs" -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=pdfimage24 -r200 -o "$w/scan.pdf" "$w/text.pdf"
+pytext() { "$P/ocr/python/bin/python3" -I -B -c 'import sys; from pdfminer.high_level import extract_text; print(extract_text(sys.argv[1]))' "$1"; }
+pytext "$w/scan.pdf" | grep -q Placeholder && fail "the scanned page already has text"
+# Default OCRmyPDF run (PDF/A output through Ghostscript).
+"$P/ocr/ocrmypdf" --language eng "$w/scan.pdf" "$w/ocr.pdf"
+pytext "$w/ocr.pdf" | grep -q Placeholder || fail "OCRmyPDF output has no recognized text"
+"$P/ocr/qpdf/bin/qpdf" --check "$w/ocr.pdf" >/dev/null || fail "qpdf rejects the OCR output"
+# RaioPDF's OCR progress wrapper, as the PathOps OCR lane runs it.
+"$P/ocr/raiopdf-ocr-progress" --mode force --language eng "$w/scan.pdf" "$w/wrapped.pdf" 2> "$w/progress.log" \
+  || { cat "$w/progress.log" >&2; fail "the OCR progress wrapper failed"; }
+pytext "$w/wrapped.pdf" | grep -q Placeholder || fail "the OCR progress wrapper's output has no recognized text"
+grep -q '{' "$w/progress.log" || fail "the OCR progress wrapper wrote no progress records"
+# PDF/A resources RaioPDF's PDF/A conversion copies next to the input.
+[ -s "$P/ocr/gs/lib/PDFA_def.ps" ] && [ -s "$P/ocr/gs/iccprofiles/srgb.icc" ] || fail "Ghostscript PDF/A resources are missing"
+rm -rf "$w"
+echo "image tools check passed"
+INNER

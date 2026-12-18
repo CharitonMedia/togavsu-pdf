@@ -1,0 +1,315 @@
+# Togavsu PDF module image (docs/PRD.md section 10).
+#
+# One image, three processes started by the Go server: `pdf serve` (Go), raio-serverd
+# (Rust, built on RaioPDF's engine-sidecar-core) and, on demand, the Stirling-PDF engine
+# (Java 25) and the Node one-shot lane (RaioPDF's MCP bundle).
+#
+# Targets:
+#   runtime       (default, last stage) the module image the core's module-release.yml builds
+#   runtime-base  everything except the Go server, raio-serverd and the module UI build;
+#                 scanned and tool-checked on its own while those slices land
+#   engine-check  runs RaioPDF's engine/verify-live.sh against the runtime JRE and stirling.jar
+#
+# Every download is pinned by version and SHA-256. Where a publisher posts a checksum the
+# value below was checked against it; each SHA-256 was computed from the real download on
+# Dec 18 2026. Base images are pinned by digest (multi-arch index, as `docker buildx
+# imagetools inspect` reported it on Dec 18 2026).
+#
+# Gradle and pnpm fetch their own dependencies: Stirling's from Maven Central at the
+# pinned Stirling commit (engine/vendor.sh refuses any other commit), RaioPDF's from npm
+# through pnpm-lock.yaml (integrity hashes, --frozen-lockfile). OCRmyPDF's wheels install
+# with pip --require-hashes.
+
+# debian:trixie-slim, Debian 13.
+ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# golang:1.27.5-trixie (PRD: golang:1.27).
+ARG GO_IMAGE=golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+# rust:1.100.1-slim-trixie, the stable Rust release on Dec 18 2026.
+ARG RUST_IMAGE=rust:1.100.1-slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c
+
+# Temurin JRE 25.0.3+9 (runs Stirling). Same pin as raio/installer/PINS.linux-x64.env;
+# matches the publisher's .sha256.txt.
+ARG TEMURIN_JRE_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jre_x64_linux_hotspot_25.0.3_9.tar.gz
+ARG TEMURIN_JRE_SHA256=487ad434d8b121ae3902d5ad9cb830cd8e1f75fefad6e2ba80f89d60e3db95d7
+# Temurin JDK 25.0.3+9 (builds Stirling; build stage only). Matches the publisher's .sha256.txt.
+ARG TEMURIN_JDK_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jdk_x64_linux_hotspot_25.0.3_9.tar.gz
+ARG TEMURIN_JDK_SHA256=69264a7a211bf5029830d07bc3370f879769d62ebc5b5488e90c9343a2da0e1f
+# Node.js 24.18.0 (UI and MCP builds; the runtime keeps only bin/node). Same pin as
+# PINS.linux-x64.env; matches nodejs.org SHASUMS256.txt.
+ARG NODE_URL=https://nodejs.org/download/release/v24.18.0/node-v24.18.0-linux-x64.tar.gz
+ARG NODE_SHA256=783130984963db7ba9cbd01089eaf2c2efb055c7c1693c943174b967b3050cb8
+# pnpm 10.33.2 standalone binary (RaioPDF's packageManager). The release posts no
+# checksum; computed from the download.
+ARG PNPM_URL=https://github.com/pnpm/pnpm/releases/download/v10.33.2/pnpm-linux-x64
+ARG PNPM_SHA256=39d7b6600239712bc9581ea219b17ffef46ba60998779cb717be2e068be029ef
+# Typst 0.15.1 static musl binary (formbook's pinned engine). The release posts no
+# checksum; computed from the download.
+ARG TYPST_URL=https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+ARG TYPST_SHA256=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+# raio/installer/ocrmypdf-linux-requirements.txt, as PINS.linux-x64.env pins it.
+ARG OCRMYPDF_REQUIREMENTS_SHA256=0127a2f775a092889caf4da1cf8cc0fd8cf4aadd426055a0d256ee956a3714ac
+
+# Where the runtime payload lives (the engine-sidecar-core payload layout plus typst/ and
+# formbook/, docs/contracts/serverd.md). The Go server hands it to raio-serverd as
+# RAIO_SERVERD_PAYLOAD_DIR.
+ARG PAYLOAD=/usr/lib/togavsu-pdf/payload
+
+# --------------------------------------------------------------------------------------
+# Downloads, each checked against its pinned SHA-256.
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS fetch
+ARG TEMURIN_JRE_URL TEMURIN_JRE_SHA256 TEMURIN_JDK_URL TEMURIN_JDK_SHA256 NODE_URL NODE_SHA256 \
+    PNPM_URL PNPM_SHA256 TYPST_URL TYPST_SHA256
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /dl
+RUN get() { curl -fsSL --retry 3 --retry-delay 2 -o "$1" "$2"; echo "$3  $1" | sha256sum -c -; } \
+ && get jre.tar.gz "$TEMURIN_JRE_URL" "$TEMURIN_JRE_SHA256" \
+ && get jdk.tar.gz "$TEMURIN_JDK_URL" "$TEMURIN_JDK_SHA256" \
+ && get node.tar.gz "$NODE_URL" "$NODE_SHA256" \
+ && get pnpm "$PNPM_URL" "$PNPM_SHA256" \
+ && get typst.tar.xz "$TYPST_URL" "$TYPST_SHA256" \
+ && mkdir -p /opt/jre /opt/jdk /opt/node /opt/typst \
+ && tar -xzf jre.tar.gz -C /opt/jre --strip-components=1 \
+ && tar -xzf jdk.tar.gz -C /opt/jdk --strip-components=1 \
+ && tar -xzf node.tar.gz -C /opt/node --strip-components=1 \
+ && tar -xJf typst.tar.xz -C /opt/typst --strip-components=1 \
+ && install -m 0755 pnpm /opt/node/bin/pnpm \
+ && /opt/jre/bin/java -version \
+ && /opt/node/bin/node --version \
+ && /opt/typst/typst --version \
+ && rm -rf /dl/*
+
+# --------------------------------------------------------------------------------------
+# Where this image's source comes from (SOURCE.md). Read from the build context's git
+# checkout; SOURCE_COMMIT and SOURCE_TAG override it for a build without one.
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS source-info
+ARG SOURCE_COMMIT=""
+ARG SOURCE_TAG=""
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,target=/ctx \
+    commit="$SOURCE_COMMIT"; tag="$SOURCE_TAG"; \
+    if [ -z "$commit" ]; then \
+      if [ ! -e /ctx/.git ]; then \
+        echo "No git checkout in the build context: pass --build-arg SOURCE_COMMIT=<sha> (and SOURCE_TAG) so SOURCE.md can name the source." >&2; exit 1; \
+      fi; \
+      commit=$(git -c safe.directory='*' -C /ctx rev-parse HEAD); \
+      tag=$(git -c safe.directory='*' -C /ctx describe --tags --exact-match HEAD 2>/dev/null || true); \
+    fi; \
+    printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' || { echo "SOURCE_COMMIT is not a full commit SHA: $commit" >&2; exit 1; }; \
+    mkdir -p /out && printf 'SOURCE_COMMIT=%s\nSOURCE_TAG=%s\n' "$commit" "${tag:-untagged}" > /out/build-info.env
+
+# --------------------------------------------------------------------------------------
+# Stirling-PDF engine JAR, built by RaioPDF's own scripts (MIT core only, linux-x64 natives).
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS stirling-build
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git unzip \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=fetch /opt/jdk /opt/jdk
+ENV JAVA_HOME=/opt/jdk PATH=/opt/jdk/bin:$PATH GRADLE_USER_HOME=/tmp/gradle
+WORKDIR /src/raio
+COPY raio/engine/ engine/
+# vendor.sh clones Stirling-PDF at engine/PINNED_TAG, refuses any commit but
+# engine/PINNED_COMMIT, scrubs the proprietary and SaaS trees and applies RaioPDF's pinned
+# patches; build.sh builds the core flavor and refuses a JAR with proprietary entries.
+RUN bash engine/vendor.sh \
+ && PLATFORM=linux-x64 STIRLING_FLAVOR=core bash engine/build.sh \
+ && jar="engine/dist/stirling-pdf-$(sed 's/^v//' engine/PINNED_TAG)-linux-x64.jar" \
+ && grep -Fx "sha256=$(sha256sum "$jar" | cut -d' ' -f1)" "$jar.source" \
+ && grep -Fx "commit=$(cat engine/PINNED_COMMIT)" "$jar.source" \
+ && mkdir -p /out && cp "$jar" /out/stirling.jar && cp "$jar.source" /out/stirling.jar.source \
+ && rm -rf engine/upstream /tmp/gradle
+
+# --------------------------------------------------------------------------------------
+# RaioPDF's JavaScript workspace (pnpm, frozen lockfile).
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS node-build
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=fetch /opt/node /opt/node
+ENV PATH=/opt/node/bin:$PATH CI=true HUSKY=0 PNPM_HOME=/tmp/pnpm
+WORKDIR /src/raio
+COPY raio/ ./
+RUN pnpm install --frozen-lockfile
+
+# The MCP bundle for the Node one-shot lane, laid out as RaioPDF's payload mcp/ folder
+# (app/index.mjs, pdfjs assets, the @napi-rs/canvas linux-x64-gnu native package).
+FROM node-build AS mcp-build
+RUN pnpm --filter @raiopdf/mcp build \
+ && RAIOPDF_PAYLOAD_DIR=/out/payload node installer/build-mcp-runtime.mjs --platform linux-x64 \
+ && test -f /out/payload/mcp/app/index.mjs
+
+# The module UI: RaioPDF's React app built for the web host (`vite build --mode togavsu`,
+# base /m/pdf/app/). Needs the web host adapter (slice 3).
+FROM node-build AS ui-build
+RUN if [ ! -d apps/ui/src/lib/host ]; then \
+      echo "ui-build: raio/apps/ui/src/lib/host/ is missing. The web host adapter and the togavsu build mode (PRD section 5, slice 3) are not on this branch yet, so the module UI can't be built." >&2; \
+      exit 1; \
+    fi
+RUN pnpm --filter @raiopdf/help-content build \
+ && pnpm --filter @raiopdf/ui sync:pdfjs-assets \
+ && pnpm --filter @raiopdf/ui exec vite build --mode togavsu \
+ && test -f apps/ui/dist/index.html \
+ && mkdir -p /out && cp -a apps/ui/dist /out/ui
+
+# --------------------------------------------------------------------------------------
+# raio-serverd (slice 2): the Rust server over engine-sidecar-core.
+# --------------------------------------------------------------------------------------
+FROM ${RUST_IMAGE} AS serverd-build
+SHELL ["/bin/sh", "-eu", "-c"]
+WORKDIR /src/raio
+COPY raio/ ./
+RUN if [ ! -f apps/serverd/Cargo.toml ]; then \
+      echo "serverd-build: raio/apps/serverd/Cargo.toml is missing. raio-serverd (PRD section 3, slice 2) is not on this branch yet, so the image can't be built." >&2; \
+      exit 1; \
+    fi
+RUN cargo build --release --locked --manifest-path apps/serverd/Cargo.toml \
+ && if [ ! -x target/release/raio-serverd ]; then \
+      echo "serverd-build: the build made no target/release/raio-serverd binary; the crate's [[bin]] must be named raio-serverd." >&2; exit 1; \
+    fi \
+ && mkdir -p /out && cp target/release/raio-serverd /out/raio-serverd && strip /out/raio-serverd
+
+# --------------------------------------------------------------------------------------
+# The Go server, `pdf` (slice 1).
+# --------------------------------------------------------------------------------------
+FROM ${GO_IMAGE} AS go-build
+SHELL ["/bin/sh", "-eu", "-c"]
+WORKDIR /src
+COPY . .
+RUN if [ ! -f go.mod ] || [ ! -d cmd/pdf ]; then \
+      echo "go-build: go.mod or cmd/pdf is missing. The Go server (PRD section 3, slice 1) is not on this branch yet, so the image can't be built." >&2; \
+      exit 1; \
+    fi
+RUN CGO_ENABLED=0 go build -trimpath -o /out/pdf ./cmd/pdf
+
+# --------------------------------------------------------------------------------------
+# OCRmyPDF 17.8.0 in a venv on Debian's Python 3.13, from RaioPDF's hash-pinned wheels.
+# The cp313 manylinux wheels in the requirements file match Debian 13's Python 3.13
+# as they are; no entry needed changing. pip itself is removed after the install.
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS ocr-venv
+ARG PAYLOAD OCRMYPDF_REQUIREMENTS_SHA256
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/*
+COPY raio/installer/ocrmypdf-linux-requirements.txt /tmp/requirements.txt
+RUN echo "$OCRMYPDF_REQUIREMENTS_SHA256  /tmp/requirements.txt" | sha256sum -c - \
+ && python3 -m venv "$PAYLOAD/ocr/python" \
+ && "$PAYLOAD/ocr/python/bin/python3" -m pip install --no-input --disable-pip-version-check --no-compile \
+      --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+ && "$PAYLOAD/ocr/python/bin/python3" -m pip uninstall -y pip \
+ && rm -f "$PAYLOAD"/ocr/python/bin/pip* \
+ && find "$PAYLOAD/ocr/python" -name __pycache__ -type d -prune -exec rm -rf {} + \
+ && "$PAYLOAD/ocr/python/bin/python3" -B -c 'import ocrmypdf; print("ocrmypdf", ocrmypdf.__version__)'
+
+# --------------------------------------------------------------------------------------
+# Runtime base: Debian 13 with every runtime tool and the RaioPDF payload.
+#
+# qpdf, Ghostscript and Tesseract come from Debian 13 (trixie): 12.2.0, 10.05.1 and
+# 5.5.0 when this was written. OCRmyPDF 17.8.0's own version checks accept all three:
+# scripts/ci/image-tools-check.sh runs OCRmyPDF (which checks the tesseract, gs and
+# qpdf/pikepdf versions it finds before any work) on a scanned page in this image, and
+# it passes (Dec 18 2026, docs/SCAN.md). So they are not built from RaioPDF's pinned
+# sources; if a later Debian update trips OCRmyPDF's gates that check fails the build's CI.
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS runtime-base
+ARG PAYLOAD
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ghostscript qpdf tesseract-ocr tesseract-ocr-eng python3 tini fontconfig fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb \
+ && groupadd -g 65532 togavsu \
+ && useradd -u 65532 -g 65532 -d /nonexistent -M -s /usr/sbin/nologin togavsu \
+ && install -d -o 65532 -g 65532 -m 0750 /var/lib/togavsu-pdf
+
+# The engine-sidecar-core payload layout (raio/installer/assemble-linux-x64.sh,
+# raio/crates/engine-sidecar-core/src/runtime.rs), with Debian's OCR tools linked in.
+COPY --from=fetch /opt/jre ${PAYLOAD}/jre
+COPY --from=stirling-build /out/stirling.jar /out/stirling.jar.source ${PAYLOAD}/engine/
+COPY --from=mcp-build /out/payload/mcp ${PAYLOAD}/mcp
+COPY --from=fetch /opt/node/bin/node ${PAYLOAD}/mcp/node/bin/node
+COPY --from=fetch /opt/node/LICENSE ${PAYLOAD}/mcp/node/LICENSE
+COPY --from=ocr-venv ${PAYLOAD}/ocr/python ${PAYLOAD}/ocr/python
+COPY raio/installer/ocr/raiopdf_ocr_progress.py raio/installer/ocr/raiopdf_ocr_progress_plugin.py ${PAYLOAD}/ocr/
+COPY scripts/image/ocrmypdf scripts/image/raiopdf-ocr-progress ${PAYLOAD}/ocr/
+COPY --from=fetch /opt/typst ${PAYLOAD}/typst
+COPY formbook/ ${PAYLOAD}/formbook/
+RUN gsdir=$(ls -d /usr/share/ghostscript/[0-9]*) \
+ && test -f "$gsdir/lib/PDFA_def.ps" && test -f "$gsdir/iccprofiles/srgb.icc" \
+ && mkdir -p "$PAYLOAD/ocr/gs/bin" "$PAYLOAD/ocr/gs/lib" "$PAYLOAD/ocr/gs/iccprofiles" \
+      "$PAYLOAD/ocr/qpdf/bin" "$PAYLOAD/ocr/tesseract/bin" "$PAYLOAD/ocr/tesseract/share" \
+ && ln -s /usr/bin/gs "$PAYLOAD/ocr/gs/bin/gs" \
+ && ln -s "$gsdir/lib/PDFA_def.ps" "$PAYLOAD/ocr/gs/lib/PDFA_def.ps" \
+ && ln -s "$gsdir/iccprofiles/srgb.icc" "$PAYLOAD/ocr/gs/iccprofiles/srgb.icc" \
+ && ln -s /usr/bin/qpdf "$PAYLOAD/ocr/qpdf/bin/qpdf" \
+ && ln -s /usr/bin/tesseract "$PAYLOAD/ocr/tesseract/bin/tesseract" \
+ && ln -s "$(dirname "$(ls /usr/share/tesseract-ocr/*/tessdata/eng.traineddata)")" "$PAYLOAD/ocr/tesseract/share/tessdata" \
+ && chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
+ && for f in jre/bin/java engine/stirling.jar mcp/app/index.mjs mcp/node/bin/node ocr/ocrmypdf \
+      ocr/raiopdf-ocr-progress ocr/python/bin/python3 ocr/tesseract/bin/tesseract \
+      ocr/tesseract/share/tessdata/eng.traineddata ocr/tesseract/share/tessdata/configs/hocr \
+      ocr/gs/bin/gs ocr/gs/lib/PDFA_def.ps ocr/gs/iccprofiles/srgb.icc ocr/qpdf/bin/qpdf \
+      typst/typst formbook/LICENSE; do \
+      test -e "$PAYLOAD/$f" || { echo "payload is missing $f" >&2; exit 1; }; \
+    done
+
+# Credit and license notices (PRD section 2) and SOURCE.md.
+COPY NOTICE LICENSE /usr/share/togavsu-pdf/
+COPY raio/licenses/ /usr/share/togavsu-pdf/licenses/raiopdf/
+COPY raio/LICENSE /usr/share/togavsu-pdf/licenses/raiopdf/LICENSE
+COPY raio/installer/RAIOPDF-LICENSE-NOTICES.txt /usr/share/togavsu-pdf/RAIOPDF-LICENSE-NOTICES.txt
+COPY formbook/LICENSE /usr/share/togavsu-pdf/licenses/formbook/LICENSE
+COPY scripts/image/write-source-md.sh /usr/lib/togavsu-pdf/write-source-md.sh
+COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
+RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
+ && cp "$PAYLOAD/typst/LICENSE" /usr/share/togavsu-pdf/licenses/typst-LICENSE \
+ && cp "$PAYLOAD/jre/NOTICE" /usr/share/togavsu-pdf/licenses/temurin-NOTICE \
+ && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" > /usr/share/togavsu-pdf/SOURCE.md \
+ && rm /usr/lib/togavsu-pdf/write-source-md.sh
+
+# GLIBC_TUNABLES is not set here: raio-serverd sets glibc.rtld.execstack=2 for the
+# engine JVM alone (engine-sidecar-core's linux_engine_glibc_tunables).
+ENV LANG=C.UTF-8 \
+    HOME=/tmp \
+    RAIO_SERVERD_PAYLOAD_DIR=${PAYLOAD}
+WORKDIR /var/lib/togavsu-pdf
+USER 65532:65532
+EXPOSE 8080
+
+# --------------------------------------------------------------------------------------
+# Engine check: RaioPDF's live engine verification against this image's JRE and JAR,
+# run as the module user. Not part of the module image.
+# --------------------------------------------------------------------------------------
+FROM runtime-base AS engine-check
+ARG PAYLOAD
+USER root
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+COPY raio/engine/verify-live.sh /opt/engine-check/verify-live.sh
+USER 65532:65532
+RUN JAVA_BIN="$PAYLOAD/jre/bin/java" JAR_PATH="$PAYLOAD/engine/stirling.jar" bash /opt/engine-check/verify-live.sh
+
+# --------------------------------------------------------------------------------------
+# The module image.
+# --------------------------------------------------------------------------------------
+FROM runtime-base AS runtime
+COPY --from=go-build /out/pdf /usr/local/bin/pdf
+COPY --from=serverd-build /out/raio-serverd /usr/local/bin/raio-serverd
+COPY --from=ui-build /out/ui /usr/share/togavsu-pdf/ui
+USER 65532:65532
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pdf", "serve"]
