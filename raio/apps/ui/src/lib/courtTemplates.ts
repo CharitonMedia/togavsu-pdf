@@ -181,6 +181,12 @@ export type TemplateFieldShape = {
   /** case_number: "..", case_numbers: [..], numbers: [..], or case_number_line: "No. .."; absent when the template has none. */
   caseNumber?: "case_number" | "case_numbers" | "numbers" | "case_number_line";
   extras?: readonly ("division" | "judge")[];
+  /**
+   * Caption form fields the template can't render without (its layout reads
+   * the header field they fill with no default). The Case Caption tool asks
+   * for them before it renders the template.
+   */
+  requires?: readonly ("caseNumber" | "signatureBlockLines")[];
   /** court_line or the title read as a list of lines rather than one line. */
   lists?: readonly ("court_line" | "title" | "brief_title")[];
   /**
@@ -213,7 +219,7 @@ export const COURT_TEMPLATE_SHAPES: Readonly<Record<string, TemplateFieldShape>>
   "eighth-circuit/missouri/federal/eastern-district/complaint": { caption: "parties-name", signature: "list-signer-lines", title: "title", caseNumber: "case_number", extras: ["division"], needs: ["signature.firm"] },
   "eighth-circuit/missouri/federal/eastern-district/motion-brief": { caption: "parties-name", signature: "list-signer-lines", title: "title", caseNumber: "case_number", extras: ["division"], needs: ["legends", "signature.firm"] },
   "eighth-circuit/missouri/federal/western-district/complaint": { caption: "parties", signature: "signer-blocks", title: "title", caseNumber: "case_number", needs: ["signature.date"] },
-  "eighth-circuit/missouri/federal/western-district/motion-brief": { caption: "parties-between", signature: "signer-lines", title: "title", caseNumber: "case_number", extras: ["division"] },
+  "eighth-circuit/missouri/federal/western-district/motion-brief": { caption: "parties-between", signature: "signer-lines", title: "title", caseNumber: "case_number", extras: ["division"], requires: ["caseNumber", "signatureBlockLines"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
@@ -229,12 +235,12 @@ export const COURT_TEMPLATE_SHAPES: Readonly<Record<string, TemplateFieldShape>>
   "eighth-circuit/missouri/state/court-of-appeals/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals/petition-for-writ": { caption: "list", signature: "blocks-list", court: "court_line", title: "title", lists: ["court_line"] },
+  "eighth-circuit/missouri/state/court-of-appeals/petition-for-writ": { caption: "list", signature: "blocks-list", court: "court_line", title: "title", lists: ["court_line"], requires: ["signatureBlockLines"] },
   "eighth-circuit/missouri/state/court-of-appeals/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "signature.firm"] },
   "eighth-circuit/missouri/state/supreme-court/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "submitted_by"] },
   "eighth-circuit/missouri/state/supreme-court/answering-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding", "signature.firm"] },
   "eighth-circuit/missouri/state/supreme-court/brief-on-the-merits": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel_left", "counsel_right", "court_name", "proceeding", "signature.firm"] },
-  "eighth-circuit/missouri/state/supreme-court/motion-brief": { caption: "list", signature: "blocks-list", court: "court_line", title: "title", caseNumber: "case_number" },
+  "eighth-circuit/missouri/state/supreme-court/motion-brief": { caption: "list", signature: "blocks-list", court: "court_line", title: "title", caseNumber: "case_number", requires: ["caseNumber", "signatureBlockLines"] },
   "eighth-circuit/missouri/state/supreme-court/petition-for-writ": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel"] },
   "eighth-circuit/missouri/state/supreme-court/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "signature.firm"] },
 };
@@ -349,6 +355,23 @@ function signatureField(shape: TemplateSignatureShape, lines: readonly string[])
     case "lines":
       return { lines: [...lines] };
   }
+}
+
+const REQUIRED_FIELD_MESSAGES = {
+  caseNumber: "This court template needs a case number.",
+  signatureBlockLines: "This court template needs a signature block.",
+} as const;
+
+/**
+ * What the caption form still needs before this court template can render
+ * (TemplateFieldShape requires), or null when it has what the template reads.
+ */
+export function templateFormMessage(caption: PdfCaptionData, template: { court: string; doctype: string }): string | null {
+  const required = templateFieldShape(template.court, template.doctype)?.requires ?? [];
+  const missing = required.find((field) => field === "caseNumber"
+    ? !caption.caseNumber?.trim()
+    : !(caption.signatureBlockLines ?? []).some((line) => line.trim().length > 0));
+  return missing ? REQUIRED_FIELD_MESSAGES[missing] : null;
 }
 
 /**

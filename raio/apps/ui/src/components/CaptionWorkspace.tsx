@@ -21,6 +21,7 @@ import {
   hostOffersCourtTemplates,
   listCourtTemplates,
   renderCourtTemplate,
+  templateFormMessage,
   type CourtTemplateCourt,
   type CourtTemplatePart,
 } from "../lib/courtTemplates";
@@ -98,9 +99,6 @@ export function CaptionWorkspace({
   const [working, setWorking] = useState(false);
   const caption = useMemo(() => captionFromDraft(draft), [draft]);
   const options = useMemo<PdfCoverPageOptions>(() => ({ caption, styleId }), [caption, styleId]);
-  const validationMessage = validateCaption(caption);
-  const canOutput = !validationMessage && !working;
-  const canPrepend = canOutput && document.source?.kind === "memory" && Boolean(document.bytes);
   // Togavsu: Court template choice (formbook). Empty court means RaioPDF's own styles.
   const [templates, setTemplates] = useState<readonly CourtTemplateCourt[]>([]);
   const [templateCourt, setTemplateCourt] = useState("");
@@ -112,6 +110,12 @@ export function CaptionWorkspace({
   const templateRevision = useRef(0);
   const selectedTemplate = templates.find((entry) => entry.court === templateCourt) ?? null;
   const usingTemplate = selectedTemplate !== null && templateDoctype !== "";
+  const profileMessage = validateCaption(caption);
+  // Togavsu: a court template may also need fields RaioPDF's own styles don't.
+  const validationMessage = profileMessage
+    ?? (usingTemplate && selectedTemplate ? templateFormMessage(caption, { court: selectedTemplate.court, doctype: templateDoctype }) : null);
+  const canOutput = !validationMessage && !working;
+  const canPrepend = canOutput && document.source?.kind === "memory" && Boolean(document.bytes);
 
   useEffect(() => {
     if (!hostOffersCourtTemplates()) {
@@ -341,8 +345,8 @@ export function CaptionWorkspace({
   function saveProfile() {
     const name = profileName.trim() || caption.caseNumber || caption.documentTitle || "Case caption";
 
-    if (validationMessage) {
-      setStatus(validationMessage);
+    if (profileMessage) {
+      setStatus(profileMessage);
       return;
     }
 
@@ -585,7 +589,7 @@ export function CaptionWorkspace({
             <input value={profileName} onChange={(event) => setProfileName(event.currentTarget.value)} placeholder="Smith v. Jones" />
           </label>
           <div className="caption-profile-actions">
-            <button type="button" className="caption-workspace__secondary" onClick={saveProfile} disabled={Boolean(validationMessage)}>
+            <button type="button" className="caption-workspace__secondary" onClick={saveProfile} disabled={Boolean(profileMessage)}>
               <SaveIcon size={15} />
               Save profile
             </button>

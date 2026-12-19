@@ -14,6 +14,7 @@ import {
   parseCourtTemplates,
   renderCourtTemplate,
   setCourtTemplateTransport,
+  templateFormMessage,
 } from "./courtTemplates";
 
 const MO_SUPREME = "eighth-circuit/missouri/state/supreme-court";
@@ -231,6 +232,37 @@ describe("court templates", () => {
         extras: [...(shape.extras ?? [])],
       });
     }
+  });
+
+  it("names the caption form fields each offered template can't render without, and asks for them", () => {
+    const formbookRoot = fileURLToPath(new URL("../../../../../formbook/", import.meta.url));
+    const bare = { ...form, caseNumber: undefined, division: undefined, judge: undefined, signatureBlockLines: undefined };
+    const found: Record<string, string[]> = {};
+    const declared: Record<string, string[]> = {};
+    for (const [path, shape] of Object.entries(COURT_TEMPLATE_SHAPES)) {
+      if (shape.needs?.length) continue;
+      const typst = join(formbookRoot, "courts", path, "typst");
+      const court = path.slice(0, path.lastIndexOf("/"));
+      const doctype = path.slice(path.lastIndexOf("/") + 1);
+      const fields = captionToTemplateFields(bare, { court, doctype });
+      const missing = new Set(typstRequirements(typst, fields));
+      if (existsSync(join(typst, "layout.yaml"))) {
+        for (const key of layoutRequirements(formbookRoot, readFileSync(join(typst, "layout.yaml"), "utf8"), fields)) missing.add(key);
+      }
+      const formFields = new Set<string>();
+      for (const key of missing) {
+        const top = key.split(".")[0]!;
+        formFields.add(top === shape.caseNumber ? "caseNumber" : top === "signature" ? "signatureBlockLines" : `unknown: ${key}`);
+      }
+      found[path] = [...formFields].sort();
+      declared[path] = [...(shape.requires ?? [])].sort();
+      // The tool asks for each one, and renders once the form has them.
+      for (const field of shape.requires ?? []) {
+        expect(templateFormMessage({ ...form, [field]: undefined }, { court, doctype })).toMatch(/^This court template needs a /u);
+      }
+      expect(templateFormMessage(form, { court, doctype })).toBeNull();
+    }
+    expect(found).toEqual(declared);
   });
 
   it("gives every header field the kind of value (text, list or map) its template's sample has", () => {

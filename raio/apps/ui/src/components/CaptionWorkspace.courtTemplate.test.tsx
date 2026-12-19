@@ -89,9 +89,35 @@ describe("CaptionWorkspace court templates", () => {
         caption: [{ names: ["AVERY SAMPLE"], designation: "Plaintiff." }],
       }),
     }]);
-    expect(mocks.saveCourtTemplatePdf).toHaveBeenCalledWith(TEMPLATE_BYTES, "Motion to Set a Hearing Caption.pdf");
+    expect(mocks.saveCourtTemplatePdf).toHaveBeenCalledWith(TEMPLATE_BYTES, "2026-0001 Caption.pdf");
     expect(mocks.saveCaptionPdf).not.toHaveBeenCalled();
-    expect(host?.textContent).toContain("Saved Motion to Set a Hearing Caption.pdf.");
+    expect(host?.textContent).toContain("Saved 2026-0001 Caption.pdf.");
+  });
+
+  it("asks for the case number and signature block a court template needs before it renders", async () => {
+    installTransport();
+    await renderWorkspace();
+    await fillValidCaption({ templateFields: false });
+
+    // RaioPDF's own caption styles render without them.
+    expect(buttonByText("Save as PDF").disabled).toBe(false);
+
+    await select(selectByLabel("Court template"), MO_SUPREME);
+    expect(host?.textContent).toContain("This court template needs a case number.");
+    expect(buttonByText("Save as PDF").disabled).toBe(true);
+    expect(buttonByText("Preview template").disabled).toBe(true);
+    // A case profile can still be saved.
+    expect(buttonByText("Save profile").disabled).toBe(false);
+
+    await change(inputByLabel("Case number"), "2026-0001");
+    expect(host?.textContent).toContain("This court template needs a signature block.");
+    expect(buttonByText("Save as PDF").disabled).toBe(true);
+
+    await changeText(textareaByLabel("Signature block lines"), "/s/ Jordan Testwell");
+    expect(host?.textContent).not.toContain("This court template needs");
+    await click(buttonByText("Save as PDF"));
+    expect(renderRequests).toHaveLength(1);
+    expect(renderRequests[0]!.fields).toMatchObject({ case_number: "2026-0001", signature: [["/s/ Jordan Testwell"]] });
   });
 
   it("prepends the rendered cover page to the open document", async () => {
@@ -106,7 +132,7 @@ describe("CaptionWorkspace court templates", () => {
 
     expect(renderRequests[0]?.part).toBe("cover");
     expect(onPrependCaption).toHaveBeenCalledWith(
-      { bytes: TEMPLATE_BYTES, name: "Motion to Set a Hearing Cover.pdf", path: null },
+      { bytes: TEMPLATE_BYTES, name: "2026-0001 Cover.pdf", path: null },
       0,
     );
   });
@@ -189,10 +215,28 @@ describe("CaptionWorkspace court templates", () => {
     });
   }
 
-  async function fillValidCaption() {
+  async function fillValidCaption({ templateFields = true } = {}) {
     await change(inputByLabel("Court name"), "IN THE SUPREME COURT OF MISSOURI");
     await change(inputByLabel("Document title"), "Motion to Set a Hearing");
     await change(inputByLabel("Name 1"), "AVERY SAMPLE");
+    if (templateFields) {
+      await change(inputByLabel("Case number"), "2026-0001");
+      await changeText(textareaByLabel("Signature block lines"), "/s/ Jordan Testwell\nExample Law LLC");
+    }
+  }
+
+  function textareaByLabel(text: string): HTMLTextAreaElement {
+    const label = [...host!.querySelectorAll("label")].find((candidate) => candidate.textContent?.includes(text));
+    const textarea = label?.querySelector("textarea");
+    if (!textarea) throw new Error(`Textarea not found: ${text}`);
+    return textarea;
+  }
+
+  async function changeText(textarea: HTMLTextAreaElement, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, value);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
   }
 
   function inputByLabel(text: string): HTMLInputElement {
