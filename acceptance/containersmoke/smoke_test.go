@@ -145,7 +145,7 @@ func TestContainerSmoke(t *testing.T) {
 	}
 
 	// OCR makes it searchable.
-	ocr := s.tool("ocr_pdf", map[string]any{"input": source, "output": "smoke-ocr.pdf", "languages": []string{"eng"}})
+	ocr := s.tool("ocr_pdf", map[string]any{"input": source, "output_name": "smoke-ocr.pdf", "languages": []string{"eng"}})
 	ocrFile := s.output(ocr)
 	if v, _ := ocr["verifiedPages"].(float64); v < 1 {
 		t.Fatalf("OCR verified no pages: %v", ocr)
@@ -155,7 +155,7 @@ func TestContainerSmoke(t *testing.T) {
 	}
 
 	// Bates numbering.
-	bates := s.output(s.tool("bates_stamp", map[string]any{"input": ocrFile, "output": "smoke-bates.pdf", "prefix": "SMOKE"}))
+	bates := s.output(s.tool("bates_stamp", map[string]any{"input": ocrFile, "output_name": "smoke-bates.pdf", "prefix": "SMOKE"}))
 	if n := s.locate(bates, "SMOKE000001"); n < 1 {
 		t.Fatal("Bates output has no SMOKE000001 stamp")
 	}
@@ -164,7 +164,7 @@ func TestContainerSmoke(t *testing.T) {
 	}
 
 	// Verified redaction: the term is gone from the text layer.
-	red := s.tool("redact_terms", map[string]any{"input": ocrFile, "output": "smoke-redacted.pdf", "terms": []string{"Placeholder"}})
+	red := s.tool("redact_terms", map[string]any{"input": ocrFile, "output_name": "smoke-redacted.pdf", "terms": []string{"Placeholder"}})
 	if surviving, _ := red["survivingTerms"].([]any); len(surviving) != 0 {
 		t.Fatalf("redaction left terms: %v", surviving)
 	}
@@ -332,10 +332,11 @@ func (s *smoke) call(method, path string, body any, codes ...int) map[string]any
 }
 
 // tool runs an MCP tool through the agent API and waits for it. Inputs name core file
-// ids; outputs go on the smoke matter.
+// ids; a tool that writes names its output with output_name (the agent API takes no
+// paths), and its output goes on the smoke matter.
 func (s *smoke) tool(name string, args map[string]any) map[string]any {
 	s.t.Helper()
-	if _, ok := args["output"]; ok {
+	if _, ok := args["output_name"]; ok {
 		args["matter_id"] = s.matter
 	}
 	out := s.call("POST", "/api/tools/"+name+"?wait=true", args, http.StatusOK)
@@ -374,11 +375,20 @@ func (s *smoke) publish(who, name string, data []byte) string {
 		"file_name": name, "size_bytes": len(data), "sha256": hex.EncodeToString(sum[:]),
 		"media_type": "application/pdf", "matter_id": s.matter})
 	id, _ := up.JSON["id"].(string)
-	r := u.Raw("PUT", "/api/v1/file-uploads/"+id, data, "Content-Type", "application/octet-stream",
-		"Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(data)-1, len(data)), "X-CSRF-Token", u.CSRF)
-	if r.Code/100 != 2 {
-		s.t.Fatalf("upload: %d %s", r.Code, r.Body)
+	// The core takes the bytes in chunks of the size it answers, then a complete.
+	chunk, _ := up.JSON["chunk_size_bytes"].(float64)
+	if chunk < 1 {
+		s.t.Fatalf("upload: no chunk size in %v", up.JSON)
 	}
+	for off := 0; off < len(data); off += int(chunk) {
+		end := min(off+int(chunk), len(data))
+		r := u.Raw("PUT", "/api/v1/file-uploads/"+id, data[off:end], "Content-Type", "application/octet-stream",
+			"Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, end-1, len(data)))
+		if r.Code/100 != 2 {
+			s.t.Fatalf("upload: %d %s", r.Code, r.Body)
+		}
+	}
+	u.Must(http.StatusOK, "POST", "/api/v1/file-uploads/"+id+"/complete", map[string]any{})
 	f := u.Must(http.StatusCreated, "POST", "/api/v1/files", map[string]any{"upload_id": id, "matter_id": s.matter, "name": name})
 	fid, _ := f.JSON["id"].(string)
 	return fid
