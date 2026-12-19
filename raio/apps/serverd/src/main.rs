@@ -45,6 +45,9 @@ fn serve() -> Result<(), String> {
     // and no child may inherit the server's token.
     std::env::set_var("RAIOPDF_ENGINE_PAYLOAD_DIR", &settings.payload_dir);
     std::env::remove_var("RAIO_SERVERD_TOKEN");
+    // The `/local/*` handlers don't search PATH; give them the system tools
+    // the server's own ops use.
+    raio_serverd::tools::export_for_shared_engine(&settings.payload_dir);
     let state = Arc::new(AppState::new(settings)?);
     let port = server::start(Arc::clone(&state)).map_err(|error| error.to_string())?;
     raio_serverd::log(&format!("listening on 127.0.0.1:{port}"));

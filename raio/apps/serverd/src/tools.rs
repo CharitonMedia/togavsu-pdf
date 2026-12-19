@@ -34,6 +34,41 @@ fn payload_tool(payload: &Path, tool: PayloadTool) -> Option<PathBuf> {
     find_payload_tool(payload, tool, RuntimePlatform::current())
 }
 
+/// Make the tools this server finds outside the payload (env overrides or
+/// PATH) visible to the shared engine's `/local/*` handlers too. Those use
+/// `PathOpsToolchain::discover`, which reads the payload and the
+/// `RAIOPDF_ENGINE_*` overrides but not PATH, so a tool installed only on PATH
+/// gets its override set here. A tool the payload carries, or an override
+/// already set, is left alone. Call before any thread starts.
+pub fn export_for_shared_engine(payload: &Path) {
+    let resolved = toolchain(payload);
+    let bundled = if payload.is_dir() {
+        PathOpsToolchain::from_payload_dir(payload)
+    } else {
+        PathOpsToolchain::default()
+    };
+    for (key, found, in_payload) in [
+        ("RAIOPDF_ENGINE_QPDF", resolved.qpdf, bundled.qpdf),
+        (
+            "RAIOPDF_ENGINE_GHOSTSCRIPT",
+            resolved.ghostscript,
+            bundled.ghostscript,
+        ),
+        (
+            "RAIOPDF_ENGINE_OCRMYPDF",
+            resolved.ocrmypdf,
+            bundled.ocrmypdf,
+        ),
+    ] {
+        if in_payload.is_some() || env_file(key).is_some() {
+            continue;
+        }
+        if let Some(path) = found {
+            env::set_var(key, path);
+        }
+    }
+}
+
 /// The path-op toolchain: payload first, then env overrides, then PATH.
 pub fn toolchain(payload: &Path) -> PathOpsToolchain {
     let mut toolchain = if payload.is_dir() {

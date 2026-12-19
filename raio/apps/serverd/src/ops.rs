@@ -550,16 +550,20 @@ pub fn prepare(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiE
             let args: InputArgs = parse(op, args)?;
             let input = jail.input_file(&args.grant, "grant")?;
             Ok(Box::new(move |env: &OpEnv| {
-                let page_count = core_ops::page_count(&env.toolchain(), &input)?;
-                Ok(json!({ "pageCount": page_count }))
+                // The tool run can't be interrupted; a call cancelled during it
+                // still ends cancelled.
+                let page_count = core_ops::page_count(&env.toolchain(), &input);
+                env.check_cancelled()?;
+                Ok(json!({ "pageCount": page_count? }))
             }))
         }
         "document_facts" => {
             let args: InputArgs = parse(op, args)?;
             let input = jail.input_file(&args.grant, "grant")?;
             Ok(Box::new(move |env: &OpEnv| {
-                let facts = core_ops::document_facts(&env.toolchain(), &input)?;
-                Ok(serde_json::to_value(facts).unwrap_or(Value::Null))
+                let facts = core_ops::document_facts(&env.toolchain(), &input);
+                env.check_cancelled()?;
+                Ok(serde_json::to_value(facts?).unwrap_or(Value::Null))
             }))
         }
         "inspect_protection" => {

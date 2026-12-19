@@ -787,3 +787,42 @@ fn engine_starts_on_first_request_and_proxies_with_its_own_token() {
         true
     );
 }
+
+/// A page count or document facts call cancelled while its tool runs ends
+/// cancelled once the tool is done, not with the tool's answer.
+#[test]
+fn inspection_calls_cancelled_during_their_tool_run_end_cancelled() {
+    let server = start("inspect-cancel", None);
+    let source = server.root.join("docs/source.pdf");
+    make_pdf(&source, 2);
+    for (op, cancelled) in [
+        ("page_count", true),
+        ("document_facts", true),
+        ("page_count", false),
+    ] {
+        let prepared = raio_serverd::ops::prepare(
+            op,
+            serde_json::json!({ "grant": path_str(&source) }),
+            &server.state,
+        )
+        .unwrap_or_else(|error| panic!("{op}: {}", error.message));
+        let (events, _receiver) = std::sync::mpsc::channel();
+        let env = raio_serverd::ops::OpEnv {
+            state: std::sync::Arc::clone(&server.state),
+            job_id: format!("{op}-{cancelled}"),
+            cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(cancelled)),
+            events,
+        };
+        let outcome = prepared(&env);
+        if cancelled {
+            let error = outcome.expect_err("cancelled");
+            assert_eq!(error.code, "PATH_OP_CANCELLED", "{op}");
+        } else if have(
+            "qpdf",
+            "inspection_calls_cancelled_during_their_tool_run_end_cancelled",
+        ) {
+            // Failure path: a call nobody cancelled answers as before.
+            assert_eq!(outcome.expect("page count")["pageCount"], 2);
+        }
+    }
+}
