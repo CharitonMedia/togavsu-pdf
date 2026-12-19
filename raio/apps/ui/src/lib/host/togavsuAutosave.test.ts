@@ -168,6 +168,31 @@ describe("togavsu autosave", () => {
     expect(parseDraft(bodyJson(requests[1]!))).toEqual({ n: 2 });
   });
 
+  it("never sends older work again after a newer snapshot was queued behind a request that failed", async () => {
+    let release: (response: Response) => void = () => undefined;
+    let calls = 0;
+    const { autosave, requests } = setup({
+      "PUT /m/pdf/api/documents/doc-1/draft": () => {
+        calls += 1;
+        if (calls === 1) {
+          // The first request is still on its way when the next edit's wait ends.
+          return new Promise<Response>((resolve) => {
+            release = resolve;
+          });
+        }
+        return jsonResponse({ id: "doc-1", has_draft: true });
+      },
+    });
+    autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    autosave.update("doc-1", { draft: { n: 2 }, bytes: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    release(errorResponse(503, "UNAVAILABLE"));
+    await vi.runAllTimersAsync();
+    await autosave.flushAll();
+    expect(requests.map((request) => parseDraft(bodyJson(request)))).toEqual([{ n: 1 }, { n: 2 }]);
+  });
+
   it("keeps work the module refused and sends it on the next flush", async () => {
     let refuse = true;
     const { autosave, requests } = setup({

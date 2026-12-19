@@ -128,6 +128,8 @@ interface DocAutosave {
   live: boolean;
   /** Keys whose autosaved work this document carries on. */
   takenFrom: string[];
+  /** Sends handed to the chain so far; a failed send is kept only if it was the last. */
+  queued: number;
 }
 
 export function createTogavsuAutosave(
@@ -194,6 +196,7 @@ export function createTogavsuAutosave(
       held: null,
       live: true,
       takenFrom: [],
+      queued: 0,
     };
   }
 
@@ -242,6 +245,8 @@ export function createTogavsuAutosave(
     if (!state) {
       return doc.chain;
     }
+    doc.queued += 1;
+    const order = doc.queued;
     const next = doc.chain
       .then(async () => {
         if (!doc.live) {
@@ -251,7 +256,9 @@ export function createTogavsuAutosave(
         doc.failures = 0;
       })
       .catch((error: unknown) => {
-        if (!doc.live) {
+        if (!doc.live || order !== doc.queued) {
+          // Discarded, or newer work is already queued behind this one and
+          // goes in its place (it keeps itself if it fails too).
           return;
         }
         if (doc.saving) {
