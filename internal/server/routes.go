@@ -42,7 +42,7 @@ func (s *Server) routes() []route {
 		{Method: "GET", Path: "/admin/diagnostics", Summary: "Scrubbed diagnostics", Page: true, Admin: true, h: s.adminDiagnosticsPage},
 
 		{Method: "GET", Path: "/api/matters", Op: "listMatters", Query: []string{"query"}, Summary: "Matters the viewer can see (query filters by number or name)", h: s.listMatters},
-		{Method: "GET", Path: "/api/matters/{matter_id}/files", Op: "listMatterFiles", Query: []string{"type"}, Summary: "PDFs on a matter (type=all lists every file)", h: s.listMatterFiles},
+		{Method: "GET", Path: "/api/matters/{matter_id}/files", Op: "listMatterFiles", Query: []string{"type"}, Summary: "Files on a matter (type=pdf keeps the PDFs)", h: s.listMatterFiles},
 
 		{Method: "POST", Path: "/api/documents", Op: "openDocument", Body: openInput{}, Summary: "Open a matter file version as a working copy (file_id, version_id optional)", h: s.openDocument},
 		{Method: "GET", Path: "/api/documents", Op: "listDocuments", Summary: "The viewer's open documents, last used first", h: s.listDocuments},
@@ -51,6 +51,12 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/documents/{id}/save", Op: "saveDocument", Raw: "application/pdf", Summary: "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)", h: s.saveDocument},
 		{Method: "POST", Path: "/api/documents/{id}/save-as", Op: "saveDocumentAs", Raw: "application/pdf", Query: []string{"matter_id", "name"}, Summary: "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)", h: s.saveDocumentAs},
 		{Method: "DELETE", Path: "/api/documents/{id}", Op: "closeDocument", Summary: "Close a document and remove its working copy", h: s.closeDocument},
+		{Method: "PUT", Path: "/api/documents/{id}/working", Op: "putWorkingCopy", Raw: "application/pdf", Summary: "Keep new PDF bytes in the working copy without saving a version (autosave)", h: s.putWorking},
+		{Method: "GET", Path: "/api/documents/{id}/draft", Op: "getDraft", Summary: "The document's autosaved unsaved edits (draft is null when there are none)", h: s.getDraft},
+		{Method: "PUT", Path: "/api/documents/{id}/draft", Op: "putDraft", Body: anyObject{}, Summary: "Autosave the app's unsaved edits for a document (any JSON)", h: s.putDraft},
+		{Method: "DELETE", Path: "/api/documents/{id}/draft", Op: "deleteDraft", Summary: "Remove a document's autosaved edits", h: s.deleteDraft},
+		{Method: "POST", Path: "/api/documents/{id}/print", Op: "printDocument", Summary: "A one-time link that opens the working copy in a new tab to print", h: s.printDocument},
+		{Method: "POST", Path: "/api/print", Op: "printBytes", Raw: "application/pdf", Query: []string{"name"}, Summary: "A one-time link that opens the body's PDF in a new tab to print", h: s.printBytes},
 
 		{Method: "POST", Path: "/api/uploads", Op: "startUpload", Body: startUploadInput{}, Summary: "Start a chunked upload of a local PDF (name, size)", h: s.startUpload},
 		{Method: "PUT", Path: "/api/uploads/{upload_id}", Op: "putUploadChunk", Raw: "application/octet-stream", Query: []string{"offset"}, Summary: "Send one chunk at the bytes received so far (X-Upload-Offset or offset)", h: s.putUploadChunk},
@@ -92,6 +98,9 @@ func (s *Server) routes() []route {
 	rs = append(rs,
 		route{Method: "", Path: "/api/engine/{rest...}", Summary: "The engine proxy", handler: s.guard(false, s.engineProxy)},
 		route{Method: "GET", Path: "/app/{path...}", Summary: "The RaioPDF app", handler: s.appAsset},
+		// A new browser tab opens this link and can't send the context header: the
+		// one-time token is the credential (autosave.go, Print).
+		route{Method: "GET", Path: "/api/print/{token}", Summary: "A print link's PDF, once", handler: s.servePrint},
 		route{Method: "GET", Path: "/api/openapi.json", Summary: "This document", handler: s.openapi},
 	)
 	for i := range rs {
