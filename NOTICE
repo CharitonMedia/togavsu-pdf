@@ -68,6 +68,11 @@ What we changed
              checked against its MCP input schema, with the tools' path checks kept and the
              enable gate still off for one-shot; the engine host is disposed after each run.
              New test/oneShotTools.test.ts.
+  raio/engine/  New dependency-overrides.gradle, which build.sh passes to Stirling-PDF's Gradle
+             build: it raises the 13 bundled Java libraries with fixable HIGH or CRITICAL CVEs,
+             and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2
+             and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
+             v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
   raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
              module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when

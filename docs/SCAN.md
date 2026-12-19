@@ -11,7 +11,7 @@ PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed bef
 | Where | HIGH | CRITICAL | With a fixed version |
 | --- | --- | --- | --- |
 | Debian packages | 106 | 1 | 0 |
-| Java libraries inside `stirling.jar` | 28 | 3 | **31** |
+| Java libraries inside `stirling.jar` | 28 | 3 | 31 on Dec 18; **0 since Dec 19** (below) |
 | Python packages (OCRmyPDF venv) | 0 | 0 | 0 |
 | Node packages (MCP bundle) | 0 | 0 | 0 |
 
@@ -19,45 +19,26 @@ PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed bef
 
 The first scan found 30 fixable findings in the OCRmyPDF venv: pillow 12.3.0 (5 CRITICAL, 24 HIGH, fixed in 13.0.0) and cryptography 49.0.0 (CVE-2026-69247, fixed in 50.0.0). The image now installs pillow 13.0.0 and cryptography 50.0.0 (`scripts/image/ocrmypdf-requirements.txt`, RaioPDF's list with those two updated), and the image tools check passes with them: OCRmyPDF 17.8.0 makes the scanned test page searchable and writes PDF/A.
 
-### Still open before a release: fixable Java libraries in stirling.jar
+### Fixed Dec 19 2026: Java libraries in stirling.jar
 
-These come from Stirling-PDF v2.14.0's own dependency versions, built unchanged by RaioPDF's `engine/vendor.sh` and `engine/build.sh`. Fixing them means changing the Stirling build: a newer Stirling-PDF tag, or a dependency override added to RaioPDF's engine patches (`raio/engine/patches/`, with its pinned file hashes and a `verify-live.sh` check, per RaioPDF's ADR 0003). Either is a change to `raio/engine`, so it is left for the integration slice and Patrick's call; this branch doesn't change it. The release is blocked on this list until it is empty.
+The Dec 18 scan found 31 fixable findings (28 HIGH, 3 CRITICAL) in 13 Java libraries inside `stirling.jar`. They came from Stirling-PDF v2.14.0's own dependency versions. The engine is still built from v2.14.0 with RaioPDF's scripts, unchanged, and `raio/engine/dependency-overrides.gradle` now raises each of these libraries to a fixed release in the Gradle build (`engine/build.sh` passes it with `--init-script`). Libraries Spring Boot manages move as a family through Spring Boot's version properties; the rest move by a dependency rule. The JAR's `.source` file records the overrides' SHA-256.
 
-| Library (in stirling.jar) | Installed | CVE | Severity | Fixed version |
-| --- | --- | --- | --- | --- |
-| com.fasterxml.jackson.core:jackson-core | 2.21.2 | CVE-2026-68494 | HIGH | 2.18.8, 2.21.4 |
-| com.fasterxml.jackson.core:jackson-core | 2.21.2 | CVE-2026-89407 | HIGH | 2.18.11, 2.21.7, 2.22.3 |
-| com.fasterxml.jackson.core:jackson-core | 2.21.2 | CVE-2026-89425 | HIGH | 2.21.7, 2.22.3, 2.18.11 |
-| com.fasterxml.jackson.core:jackson-databind | 2.21.2 | CVE-2026-54512 | HIGH | 2.18.8, 3.1.4, 2.21.4 |
-| com.fasterxml.jackson.core:jackson-databind | 2.21.2 | CVE-2026-54513 | HIGH | 2.18.8, 2.21.4, 3.1.4 |
-| com.fasterxml.jackson.core:jackson-databind | 2.21.2 | CVE-2026-68497 | HIGH | 2.18.10, 2.21.6, 2.22.2 |
-| com.fasterxml.jackson.core:jackson-databind | 2.21.2 | CVE-2026-91776 | HIGH | 2.18.11, 2.21.7, 2.22.3 |
-| com.fasterxml.jackson.core:jackson-databind | 2.21.2 | CVE-2026-91777 | HIGH | 2.21.7, 2.18.11, 2.22.3 |
-| com.github.junrar:junrar | 7.5.10 | CVE-2026-97370 | HIGH | 7.6.1 |
-| com.google.guava:guava | 33.6.0-jre | CVE-2026-102554 | HIGH | 33.7.2-android |
-| io.micrometer:micrometer-core | 1.16.5 | CVE-2026-40983 | HIGH | 1.16.6, 1.15.12 |
-| io.micrometer:micrometer-core | 1.16.5 | CVE-2026-40984 | HIGH | 1.16.6, 1.15.12 |
-| org.bouncycastle:bcprov-jdk18on | 1.84 | CVE-2026-13506 | HIGH | 1.85 |
-| org.bouncycastle:bcprov-jdk18on | 1.84 | CVE-2026-8763 | CRITICAL | 1.85 |
-| org.eclipse.jetty:jetty-security | 12.1.8 | CVE-2026-10050 | HIGH | 9.4.63, 10.0.31, 11.0.31, 12.0.36, 12.1.10 |
-| org.jsoup:jsoup | 1.15.4 | CVE-2026-75140 | HIGH | 1.23.2 |
-| org.springframework:spring-expression | 7.0.7 | CVE-2026-41850 | HIGH | 7.0.8, 6.2.19 |
-| org.springframework:spring-webmvc | 7.0.7 | CVE-2026-41842 | HIGH | 7.0.8, 6.2.19 |
-| org.springframework:spring-webmvc | 7.0.7 | CVE-2026-41845 | HIGH | 7.0.8, 6.2.19 |
-| org.springframework:spring-webmvc | 7.0.7 | CVE-2026-47884 | CRITICAL | 7.0.9 |
-| org.springframework:spring-webmvc | 7.0.7 | CVE-2026-47890 | CRITICAL | 7.0.9 |
-| org.verapdf:validation-model | 1.28.2 | CVE-2026-54078 | HIGH | 1.30.2, 1.31.71 |
-| org.verapdf:validation-model | 1.28.2 | CVE-2026-54079 | HIGH | 1.30.2, 1.31.71 |
-| tools.jackson.core:jackson-core | 3.1.2 | CVE-2026-68494 | HIGH | 3.1.4 |
-| tools.jackson.core:jackson-core | 3.1.2 | CVE-2026-89407 | HIGH | 3.1.7, 3.2.2 |
-| tools.jackson.core:jackson-core | 3.1.2 | CVE-2026-89425 | HIGH | 3.1.7, 3.2.3 |
-| tools.jackson.core:jackson-databind | 3.1.2 | CVE-2026-54512 | HIGH | 3.1.4 |
-| tools.jackson.core:jackson-databind | 3.1.2 | CVE-2026-54513 | HIGH | 3.1.4 |
-| tools.jackson.core:jackson-databind | 3.1.2 | CVE-2026-68497 | HIGH | 3.2.2, 3.1.6 |
-| tools.jackson.core:jackson-databind | 3.1.2 | CVE-2026-91776 | HIGH | 3.1.7, 3.2.3 |
-| tools.jackson.core:jackson-databind | 3.1.2 | CVE-2026-91777 | HIGH | 3.1.7, 3.2.3 |
+| Library (in stirling.jar) | Was | Now | CVEs |
+| --- | --- | --- | --- |
+| org.springframework:spring-webmvc, spring-expression (all Spring Framework modules) | 7.0.7 | 7.0.9 | CVE-2026-47884 (CRITICAL), CVE-2026-47890 (CRITICAL), CVE-2026-41842, CVE-2026-41845, CVE-2026-41850 |
+| org.eclipse.jetty:jetty-security (all Jetty 12.1 modules) | 12.1.8 | 12.1.10 | CVE-2026-10050 |
+| io.micrometer:micrometer-core (all Micrometer 1.16 modules) | 1.16.5 | 1.16.6 | CVE-2026-40983, CVE-2026-40984 |
+| com.fasterxml.jackson.core:jackson-core, jackson-databind (Jackson 2 BOM) | 2.21.2 | 2.21.7 | CVE-2026-68494, CVE-2026-89407, CVE-2026-89425, CVE-2026-54512, CVE-2026-54513, CVE-2026-68497, CVE-2026-91776, CVE-2026-91777 |
+| tools.jackson.core:jackson-core, jackson-databind (Jackson 3 BOM) | 3.1.2 | 3.1.7 | the same eight CVEs |
+| org.bouncycastle:bcprov-jdk18on (with bcpkix and bcutil) | 1.84 | 1.85 | CVE-2026-8763 (CRITICAL), CVE-2026-13506 |
+| com.google.guava:guava | 33.6.0-jre | 33.7.2-jre | CVE-2026-102554 |
+| com.github.junrar:junrar | 7.5.10 | 7.6.1 | CVE-2026-97370 |
+| org.jsoup:jsoup | 1.15.4 | 1.23.2 | CVE-2026-75140 |
+| org.verapdf:validation-model | 1.28.2 | 1.30.2 | CVE-2026-54078, CVE-2026-54079 |
 
-The engine listens on 127.0.0.1 only behind raio-serverd's token proxy, and the module container has no network (`network: []`), which limits who can reach these libraries; it does not make them fixed.
+Why not a newer Stirling-PDF tag: v2.14.1 to v2.14.3 change none of these libraries (only PDFBox and JPDFium). v3.3.0 and later remove the edit-text endpoint and the PDF-to-JSON text editor that RaioPDF's edit text tool and its live engine check use. v3.0.0 to v3.2.2 are a major release that rewrites several routes RaioPDF calls (auto-redact, stamp, OCR, PDF/A, metadata) and would still need Guava, junrar and jsoup raised. The PRD pins v2.14.0.
+
+Checked: the JAR builds from the unchanged v2.14.0 source with these versions; RaioPDF's `engine/verify-live.sh` passes (merge, split, rotate, remove, rearrange, edit-text with image passthrough); and basic-info, update-metadata, add-stamp, sanitize-pdf, auto-redact, the PDF-to-JSON text editor both ways and repair all answer 200 with no class-loading errors. CI's Trivy step now fails on any fixable HIGH or CRITICAL finding in a Java library.
 
 ### No fix yet: Debian packages
 
@@ -184,4 +165,4 @@ docker run --rm --name claude-pdf-trivy-scan -v /var/run/docker.sock:/var/run/do
   image --scanners vuln --severity HIGH,CRITICAL claude-pdf-base:scan
 ```
 
-Once every slice is on the branch, scan the default target (the module image) the same way. CI lists the fixable findings on every run (`scripts/ci/trivy-fixable.sh`).
+Once every slice is on the branch, scan the default target (the module image) the same way. CI lists the fixable findings on every run (`scripts/ci/trivy-fixable.sh`) and fails on any in a Java library.
