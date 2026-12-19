@@ -391,8 +391,9 @@ func (s *Server) recentDocs(ctx context.Context, v viewer, limit int) ([]docView
 	if err := closeRows(rows); err != nil {
 		return nil, err
 	}
-	// A document whose file or matter the viewer no longer reaches (a wall put up since
-	// it was opened) is left out, as docFor refuses it; listing marks nothing used.
+	// A document whose file or matter the viewer no longer reaches (made attorney-only or
+	// deleted since it was opened) is left out, as docFor refuses it; listing marks nothing
+	// used.
 	out := []docView{}
 	for _, d := range docs {
 		if err := s.coreAccess(ctx, v, d); err != nil {

@@ -21,7 +21,7 @@ import (
 const ID = "pdf"
 
 // Version is the module version from the manifest.
-const Version = "1.0.0"
+const Version = "1.0.1"
 
 // Prefix is where the core serves the module's pages and API.
 const Prefix = "/m/" + ID
