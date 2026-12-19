@@ -47,6 +47,12 @@ jobs:
       # AGENTS.md, Hygiene: scratch images, containers and volumes are named claude-pdf-*.
       - name: Scratch Docker names use the claude-pdf- prefix
         run: bash scripts/ci/check-scratch-names.sh
+      # Temporary: the SHA-256 of the Typst package the image must vendor (removed next commit).
+      - name: cmarker 0.1.10 checksum
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/cmarker.tar.gz" https://packages.typst.org/preview/cmarker-0.1.10.tar.gz
+          sha256sum "$RUNNER_TEMP/cmarker.tar.gz"
+          tar -tzvf "$RUNNER_TEMP/cmarker.tar.gz"
       - id: parts
         run: |
           set -euo pipefail
