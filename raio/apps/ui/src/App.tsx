@@ -4235,40 +4235,11 @@ export function App() {
       });
     };
 
-    // Togavsu: only the desktop gets OS "open this file" events. The module
-    // opens its startup document (`?doc=`) and then the documents autosave
-    // brought back, one at a time, each once the one before is on screen, so
-    // each gets its own tab and none replaces another.
+    // Togavsu: only the desktop gets OS "open this file" events; the module
+    // drains its startup documents once, in the effect below.
     if (!hostCapabilities().windows) {
-      drainChain = drainChain.then(async () => {
-        while (!disposed) {
-          const source = await takeStartupFile();
-          if (!source || disposed) {
-            break;
-          }
-          const before = openFileSourceRef.current;
-          const opened = await before(source);
-          // An open that went through changes the visible document, so a
-          // commit follows; the next document opens once it is in.
-          if (opened && openFileSourceRef.current === before) {
-            await new Promise<void>((resolve) => {
-              afterCommitRef.current.push(resolve);
-            });
-          }
-        }
-      }).catch((error: unknown) => {
-        setErrorWithDiagnostic(
-          "file.startup-open-failed",
-          error,
-          "This startup PDF could not be opened. The file may be corrupt or unsupported.",
-        );
-      });
       return () => {
         disposed = true;
-        // Nothing waits for a commit after unmount.
-        for (const resolve of afterCommitRef.current.splice(0)) {
-          resolve();
-        }
       };
     }
 
@@ -4290,6 +4261,51 @@ export function App() {
       unlisten?.();
     };
   }, [openFileSource, setErrorWithDiagnostic]);
+
+  // Togavsu: the module opens its startup document (`?doc=`) and then the
+  // documents autosave brought back, once per page load, one at a time: each
+  // opens once the one before is on screen, so each gets its own tab and none
+  // replaces another. It goes through the latest openFileSource (a ref), as
+  // the open path reads the visible document from its closure.
+  const setErrorWithDiagnosticRef = useRef(setErrorWithDiagnostic);
+  const startupDrainRef = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    setErrorWithDiagnosticRef.current = setErrorWithDiagnostic;
+  }, [setErrorWithDiagnostic]);
+  useEffect(() => {
+    if (hostCapabilities().windows) {
+      return undefined;
+    }
+    let disposed = false;
+    // One chain across mounts (StrictMode mounts twice in development): a
+    // document taken is always opened, and the next mount goes on after it.
+    startupDrainRef.current = startupDrainRef.current.then(async () => {
+      while (!disposed) {
+        const source = await takeStartupFile();
+        if (!source) {
+          break;
+        }
+        const before = openFileSourceRef.current;
+        const opened = await before(source);
+        // An open that went through changes the visible document, so a
+        // commit follows; the next document opens once it is in.
+        if (opened && openFileSourceRef.current === before) {
+          await new Promise<void>((resolve) => {
+            afterCommitRef.current.push(resolve);
+          });
+        }
+      }
+    }).catch((error: unknown) => {
+      setErrorWithDiagnosticRef.current(
+        "file.startup-open-failed",
+        error,
+        "This startup PDF could not be opened. The file may be corrupt or unsupported.",
+      );
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   const openFileInSeparateWindow = useCallback(() => {
     void openFileInNewWindow().catch((error: unknown) => {
