@@ -84,7 +84,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: installer/.payload-cache/windows-x64
-          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle') }}
           restore-keys: |
             payload-windows-x64-${{ runner.os }}-
 
@@ -208,7 +209,8 @@ jobs:
           path: |
             installer/.payload-cache/macos-arm64/downloads
             installer/.payload-cache/macos-arm64/prefix
-          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'installer/assemble-macos-arm64.sh') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle', 'installer/assemble-macos-arm64.sh') }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -329,7 +331,8 @@ jobs:
           path: |
             installer/.payload-cache/macos-arm64/downloads
             installer/.payload-cache/macos-arm64/prefix
-          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'installer/assemble-macos-arm64.sh') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-macos-arm64-${{ hashFiles('installer/PINS.macos-arm64.env', 'installer/ocrmypdf-macos-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle', 'installer/assemble-macos-arm64.sh') }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -510,7 +513,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: installer/.payload-cache/windows-x64
-          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle') }}
           restore-keys: |
             payload-windows-x64-${{ runner.os }}-
 

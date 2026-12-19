@@ -113,7 +113,8 @@ jobs:
           path: |
             installer/.payload-cache/linux-x64/downloads
             installer/.payload-cache/linux-x64/prefix
-          key: payload-linux-x64-ubuntu-22.04-${{ hashFiles('installer/PINS.linux-x64.env', 'installer/ocrmypdf-linux-requirements.txt', 'engine/PINNED_TAG', 'installer/assemble-linux-x64.sh') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-linux-x64-ubuntu-22.04-${{ hashFiles('installer/PINS.linux-x64.env', 'installer/ocrmypdf-linux-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle', 'installer/assemble-linux-x64.sh') }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

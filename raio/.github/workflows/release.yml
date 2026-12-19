@@ -72,7 +72,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: installer/.payload-cache/windows-x64
-          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG') }}
+          # Togavsu: include the Stirling dependency overrides in the cache key.
+          key: payload-windows-x64-${{ runner.os }}-${{ hashFiles('installer/PINS.windows-x64.env', 'installer/ocrmypdf-windows-requirements.txt', 'engine/PINNED_TAG', 'engine/dependency-overrides.gradle') }}
           restore-keys: |
             payload-windows-x64-${{ runner.os }}-
 
