@@ -91,4 +91,16 @@ What we changed
                installs logging.
              - apps/ui/smoke/app.smoke.ts: the default-jurisdiction check counts the packs in the
                rules manifest instead of RaioPDF's five.
+             - apps/ui module host brought in line with the module server's contract: court packs
+               arrive as shipped with their firm values and are merged in the app through
+               @raiopdf/rules (packages/rules/src/index.ts now also exports
+               validateJurisdictionPack); /config is read by its own names (default pack, OCR
+               languages, large-document threshold, size limits); upload offsets and print file
+               names go in the query; production set arguments go flat with continueFrom as a file
+               id; binders and split parts name the matter they are published on.
+             - apps/ui autosave in the module frame, which can't show a leave-page prompt
+               (lib/host/togavsuAutosave.ts, togavsuRestore.ts, components/TogavsuRestoreNotice):
+               unsaved edits and changed pages go to the module's working copy as they happen and
+               when the page is hidden, and come back with a "Restored unsaved changes" notice
+               when the document opens again. App.tsx wires it in the togavsu build only.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.

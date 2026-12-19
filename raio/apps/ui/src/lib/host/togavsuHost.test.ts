@@ -81,16 +81,17 @@ describe("togavsu host: remote commands", () => {
     expect(bodyJson(requests[0]!)).toEqual({ grant: "doc-1" });
   });
 
-  it("sends byte arguments as a raw PDF body with the x-raio headers", async () => {
+  it("sends host commands as JSON with no x-raio headers (the core's preflight refuses them)", async () => {
     const { host, requests } = setup({
-      "POST /m/pdf/api/host/path_op_apply_edits": () => jsonResponse({ ok: true }),
+      "POST /m/pdf/api/host/path_op_compress": () => jsonResponse({ ok: true }),
     });
-    await host.invoke("path_op_apply_edits", new Uint8Array([37, 80, 68, 70]), {
-      headers: { "x-raio-file-name": "a.pdf" },
-    });
-    expect(requests[0]!.headers.get("Content-Type")).toBe("application/pdf");
-    expect(requests[0]!.headers.get("x-raio-file-name")).toBe("a.pdf");
-    expect(Array.from(requests[0]!.body!)).toEqual([37, 80, 68, 70]);
+    await host.invoke("path_op_compress", { grant: "doc-1" }, { headers: { "x-raio-file-name": "a.pdf" } });
+    expect(requests[0]!.headers.get("Content-Type")).toBe("application/json");
+    expect(requests[0]!.headers.get("x-raio-file-name")).toBeNull();
+    // A raw-body command the module doesn't serve fails here without a request.
+    await expect(host.invoke("path_op_apply_edits", new Uint8Array([37, 80, 68, 70])))
+      .rejects.toMatchObject({ code: "UNAVAILABLE" });
+    expect(requests).toHaveLength(1);
   });
 
   it("follows a job's NDJSON stream, hands events to listeners and returns the result", async () => {
@@ -271,8 +272,10 @@ describe("togavsu host: files and pickers", () => {
     expect(bodyJson(requests[0]!)).toEqual({ name: "My File.pdf", size: 5 });
     await host.invoke("dropped_pdf_append", new Uint8Array([1, 2, 3]), { headers: { "x-raio-dropped-pdf-token": "u-7" } });
     await host.invoke("dropped_pdf_append", new Uint8Array([4, 5]), { headers: { "x-raio-dropped-pdf-token": "u-7" } });
-    const offsets = requests.filter((request) => request.method === "PUT").map((request) => request.headers.get("X-Upload-Offset"));
-    expect(offsets).toEqual(["0", "3"]);
+    // The offset is in the query: the core's preflight doesn't allow X-Upload-Offset.
+    const puts = requests.filter((request) => request.method === "PUT");
+    expect(puts.map((request) => new URL(request.url, "http://module.test/").searchParams.get("offset"))).toEqual(["0", "3"]);
+    expect(puts.map((request) => request.headers.get("X-Upload-Offset"))).toEqual([null, null]);
     await expect(host.invoke("dropped_pdf_finish", {}, { headers: { "x-raio-dropped-pdf-token": "u-7" } }))
       .resolves.toMatchObject({ fileGrant: "dropped" });
   });
@@ -312,7 +315,8 @@ describe("togavsu host: files and pickers", () => {
     expect(target).toBe("togavsu-matter:m-1");
     expect(host.describeOutputTarget(target!)).toBe("Matter 2026-0001 Sample v. Placeholder");
     const result = await host.invoke("build_production_set", { args: { sourceGrants: ["doc-1"], outputDir: target } });
-    expect(bodyJson(requests[0]!)).toEqual({ args: { sourceGrants: ["doc-1"], outputDir: { matter_id: "m-1" } } });
+    // The module reads the production set's fields at the top level.
+    expect(bodyJson(requests[0]!)).toEqual({ sourceGrants: ["doc-1"], outputDir: { matter_id: "m-1" }, continueFrom: null });
     expect(result).toEqual({ packageRoot: "Production.zip", nextNumber: 11, outputs: ["ABC000001.pdf"] });
   });
 
@@ -366,6 +370,9 @@ describe("togavsu host: files and pickers", () => {
     await host.printInNewTab!({ bytes: new Uint8Array([1]), name: "a.pdf" });
     expect(tab.location.href).toBe("http://module.test/m/pdf/api/print/bytes-token");
     expect(fake.requests[1]!.headers.get("Content-Type")).toBe("application/pdf");
+    // The name travels in the query, never in an x-raio header.
+    expect(fake.requests[1]!.url).toBe("/m/pdf/api/print?name=a.pdf");
+    expect(fake.requests[1]!.headers.get("x-raio-file-name")).toBeNull();
   });
 
   it("limits the engine fetch to the module's engine path", async () => {
@@ -383,5 +390,97 @@ describe("togavsu host: files and pickers", () => {
 describe("publishedOutputsAsNames", () => {
   it("leaves ordinary values alone", () => {
     expect(publishedOutputsAsNames({ a: 1, b: ["x"], c: null })).toEqual({ a: 1, b: ["x"], c: null });
+  });
+
+  it("names side files that have no document", () => {
+    expect(publishedOutputsAsNames({
+      indexLocation: { document_id: null, file_id: "f-idx", name: "index.csv" },
+      published: [{ document_id: "d-1", file_id: "f-1", name: "ABC000001.pdf" }],
+    })).toEqual({ indexLocation: "index.csv", published: ["ABC000001.pdf"] });
+  });
+});
+
+describe("togavsu host: builders against the module's contract", () => {
+  it("sends a production set's continuation as the picked package's file id", async () => {
+    const { host, requests } = setup({
+      "POST /m/pdf/api/host/read_production_continuation": () => jsonResponse({ prefix: "ABC", nextNumber: 12 }),
+      "POST /m/pdf/api/host/build_production_set": () => jsonResponse({ nextNumber: 14 }),
+    }, {
+      pickMatterFiles: vi.fn(async () => [{ matter: MATTER, file: { ...FILE, file_id: "f-zip", name: "PROD001.zip" } }]),
+    });
+    const target = await host.pickOutputTarget();
+    await host.invoke("read_production_continuation", { directoryGrant: target });
+    await host.invoke("build_production_set", { args: { sources: [{ grant: "doc-1" }], outputDir: target, continueFrom: target } });
+    expect(bodyJson(requests[0]!)).toEqual({ file_id: "f-zip" });
+    expect(bodyJson(requests[1]!)).toEqual({ sources: [{ grant: "doc-1" }], outputDir: { matter_id: "m-1" }, continueFrom: { file_id: "f-zip" } });
+  });
+
+  it("publishes a binder on the first source document's matter and keeps the Tauri result", async () => {
+    const output = { document_id: "d-bind", file_id: "f-bind", name: "Binder.pdf" };
+    const { host, requests, picker } = setup({
+      "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
+      "POST /m/pdf/api/host/path_op_build_binder": () => jsonResponse({ outputGrant: "d-bind", output, pageCount: 4 }),
+    });
+    const result = await host.invoke("path_op_build_binder", { grant: "doc-1", exhibits: [{ grant: "doc-2" }] });
+    expect(bodyJson(requests[1]!)).toEqual({ grant: "doc-1", exhibits: [{ grant: "doc-2" }], outputDir: { matter_id: "m-1" } });
+    expect(result).toEqual({ outputGrant: "d-bind", output, pageCount: 4 });
+    expect(picker.pickMatter).not.toHaveBeenCalled();
+  });
+
+  it("asks for a matter when split parts come from a document on no matter", async () => {
+    const { host, requests, picker } = setup({
+      "GET /m/pdf/api/documents/up-1": () => jsonResponse({ ...DOC, id: "up-1", matter_id: null, file_id: null }),
+      "POST /m/pdf/api/host/path_op_split_by_max_bytes": () => jsonResponse({ parts: [] }),
+    });
+    await host.invoke("path_op_split_by_max_bytes", { grant: "up-1", maxBytes: 1000 });
+    expect(picker.pickMatter).toHaveBeenCalledTimes(1);
+    expect(bodyJson(requests[1]!)).toEqual({ grant: "up-1", maxBytes: 1000, outputDir: { matter_id: "m-1" } });
+  });
+
+  it("refuses a file larger than the module takes before uploading it", async () => {
+    const { host, requests } = setup({});
+    host.setConfig({ ...host.config, maxInputBytes: 4 });
+    await expect(host.invoke("dropped_pdf_begin", {}, { headers: { "x-raio-dropped-pdf-size": "5" } }))
+      .rejects.toMatchObject({ code: "TOO_LARGE" });
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("togavsu host: autosave", () => {
+  it("brings back autosaved work when a document is opened, once", async () => {
+    const draft = JSON.stringify({ version: 1, value: { editing: { pendingEdits: [], importedAnnotIds: [], formValues: { name: "Avery Sample" } }, pendingRedactions: [] } });
+    const { host } = setup({
+      "POST /m/pdf/api/documents": () => jsonResponse({ ...DOC, dirty: true, has_draft: true }),
+      "GET /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ draft: JSON.parse(draft) as unknown, updated_at: "2026-12-19T00:00:00Z" }),
+    });
+    await host.invoke("open_pdf_dialog");
+    const restore = host.autosave.takeRestore("doc-1");
+    expect(restore).toEqual({
+      documentId: "doc-1",
+      dirty: true,
+      draft: { editing: { pendingEdits: [], importedAnnotIds: [], formValues: { name: "Avery Sample" } }, pendingRedactions: [] },
+    });
+    expect(host.autosave.takeRestore("doc-1")).toBeNull();
+  });
+
+  it("settles autosave before a Save and starts clean after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, requests } = setup({
+        "PUT /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: true }),
+        "POST /m/pdf/api/documents/doc-1/save": () => jsonResponse({ id: "doc-1", file_id: "f-1", version_id: "v-2" }),
+        "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
+      });
+      host.autosave.update("doc-1", { draft: { editing: { pendingEdits: [] } }, bytes: null });
+      await host.invoke("save_pdf_to_path", new Uint8Array([37, 80, 68, 70]), { headers: { "x-raio-file-grant": "doc-1" } });
+      await vi.runAllTimersAsync();
+      // The Save made the waiting draft moot: it was never sent.
+      expect(requests.map((request) => `${request.method} ${new URL(request.url, "http://module.test/").pathname}`)).toEqual([
+        "POST /m/pdf/api/documents/doc-1/save",
+        "GET /m/pdf/api/documents/doc-1",
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

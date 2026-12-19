@@ -50,8 +50,45 @@ export interface WorkspaceDocument {
   version_id: string | null;
   attorney_only: boolean;
   dirty?: boolean;
+  /** Togavsu autosave: the document has autosaved unsaved edits. */
+  has_draft?: boolean;
   sha256?: string;
 }
+
+/** `GET /documents/{id}/draft`: the autosaved edits, or null. */
+export interface DocumentDraft {
+  draft: unknown;
+  updated_at: string | null;
+}
+
+/** `GET /config`, with the server's names. */
+export interface ModuleConfigResponse {
+  default_pack?: unknown;
+  ocr_languages?: unknown;
+  large_doc_threshold_bytes?: unknown;
+  node_lane_max_bytes?: unknown;
+  max_input_bytes?: unknown;
+}
+
+/** One firm value as `GET /packs/{id}` lists it. */
+export interface PackFirmValue {
+  pointer: string;
+  value: unknown;
+  changed_by: string;
+  changed_by_name?: string | null;
+  changed_at: string;
+}
+
+/** `GET /packs/{id}`: the pack as shipped (or the firm pack) and its firm values. */
+export interface PackResponse {
+  id: string;
+  source: "bundled" | "firm";
+  pack: unknown;
+  firm_values: PackFirmValue[];
+}
+
+/** Keepalive bodies are capped at 64 KiB by browsers; stay under it. */
+export const KEEPALIVE_MAX_BYTES = 60 * 1024;
 
 export interface SavedDocument {
   id: string;
@@ -107,6 +144,17 @@ export interface TogavsuApi {
   deletePref(key: string): Promise<void>;
   /** One-time print URL for a document's working copy or for given bytes. */
   printUrl(source: { documentId: string } | { bytes: Uint8Array; name: string }): Promise<string>;
+  /** `GET /config`. */
+  loadConfig(): Promise<ModuleConfigResponse | null>;
+  /** `GET /packs/{id}`. */
+  getPack(id: string): Promise<PackResponse>;
+  /** Autosave: new bytes into the working copy, with no version written. */
+  putWorking(id: string, bytes: Uint8Array, options?: { keepalive?: boolean }): Promise<WorkspaceDocument>;
+  /** Autosave: the document's draft (unsaved edits), or null. */
+  getDraft(id: string): Promise<DocumentDraft>;
+  /** Autosave: store the draft, already serialized as JSON. */
+  putDraft(id: string, json: string, options?: { keepalive?: boolean }): Promise<void>;
+  deleteDraft(id: string, options?: { keepalive?: boolean }): Promise<void>;
 }
 
 /** Upload chunk size; the same 8 MiB the desktop drop staging used. */
@@ -167,10 +215,10 @@ export function createTogavsuApi(options: {
     };
   }
 
-  function pdfInit(method: string, bytes: Uint8Array, headers: Record<string, string> = {}): RequestInit {
+  function pdfInit(method: string, bytes: Uint8Array): RequestInit {
     return {
       method,
-      headers: { "Content-Type": "application/pdf", ...headers },
+      headers: { "Content-Type": "application/pdf" },
       body: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
     };
   }
@@ -275,9 +323,11 @@ export function createTogavsuApi(options: {
       return result.upload_id;
     },
     async uploadChunk(uploadId, offset, chunk) {
-      await request(`/uploads/${encodeURIComponent(uploadId)}`, {
+      // The offset goes in the query: the core's preflight answer doesn't allow
+      // the X-Upload-Offset header from the frame.
+      await request(`/uploads/${encodeURIComponent(uploadId)}?offset=${offset}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/octet-stream", "X-Upload-Offset": String(offset) },
+        headers: { "Content-Type": "application/octet-stream" },
         body: new Blob([new Uint8Array(chunk)]),
       });
     },
@@ -322,11 +372,37 @@ export function createTogavsuApi(options: {
     async printUrl(source) {
       const result = "documentId" in source
         ? await json<{ url: string }>(`/documents/${encodeURIComponent(source.documentId)}/print`, { method: "POST" })
-        : await json<{ url: string }>(
-          "/print",
-          pdfInit("POST", source.bytes, { "x-raio-file-name": encodeURIComponent(source.name) }),
-        );
+        : await json<{ url: string }>(`/print?name=${encodeURIComponent(source.name)}`, pdfInit("POST", source.bytes));
       return result.url;
+    },
+    loadConfig() {
+      return json<ModuleConfigResponse | null>("/config");
+    },
+    getPack(id) {
+      return json<PackResponse>(`/packs/${encodeURIComponent(id)}`);
+    },
+    putWorking(id, bytes, options) {
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working`, {
+        ...pdfInit("PUT", bytes),
+        keepalive: Boolean(options?.keepalive) && bytes.byteLength < KEEPALIVE_MAX_BYTES,
+      });
+    },
+    getDraft(id) {
+      return json<DocumentDraft>(`/documents/${encodeURIComponent(id)}/draft`);
+    },
+    async putDraft(id, body, options) {
+      await request(`/documents/${encodeURIComponent(id)}/draft`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: Boolean(options?.keepalive) && body.length < KEEPALIVE_MAX_BYTES,
+      });
+    },
+    async deleteDraft(id, options) {
+      await request(`/documents/${encodeURIComponent(id)}/draft`, {
+        method: "DELETE",
+        keepalive: Boolean(options?.keepalive),
+      });
     },
   };
   return api;

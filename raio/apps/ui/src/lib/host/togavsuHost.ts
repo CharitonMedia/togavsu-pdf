@@ -19,6 +19,8 @@ import {
   type TogavsuApi,
   type WorkspaceDocument,
 } from "./togavsuApi";
+import { createTogavsuAutosave, type TogavsuAutosave } from "./togavsuAutosave";
+import { EMPTY_MODULE_CONFIG, type ModuleConfig } from "./togavsuConfig";
 import { matterLabel, type TogavsuPickers } from "./togavsuPickers";
 import type { Host, HostCapabilities, HostEvent, HostInvoke, HostListen, PrintSource } from "./types";
 
@@ -98,6 +100,13 @@ const HEADER_DROPPED_PDF_TOKEN = "x-raio-dropped-pdf-token";
 
 const BUILDER_COMMANDS = new Set(["build_production_set", "batch_cleanup", "build_filing_packet"]);
 
+/** Path ops whose outputs the module publishes on a matter (contract, Builders). */
+const PUBLISHED_PATH_OPS = new Set(["path_op_build_binder", "path_op_split_by_max_bytes"]);
+
+/** Argument names that hold document ids (grants) in path-op payloads. */
+const GRANT_KEYS = /^grant$|Grant$/u;
+const GRANT_LIST_KEYS = /^grants$|Grants$/u;
+
 export interface TogavsuHostOptions {
   contextToken: string | null;
   pickers: TogavsuPickers;
@@ -110,10 +119,17 @@ export interface TogavsuHostOptions {
   openBlankTab?: (() => { location: { href: string }; close(): void } | null) | undefined;
   /** Resolves a module path against the frame's URL. */
   baseUri?: string | undefined;
+  /** Autosave controller (tests pass one with no page listeners). */
+  autosave?: TogavsuAutosave | undefined;
 }
 
 export interface TogavsuHost extends Host {
   readonly api: TogavsuApi;
+  /** Keeps unsaved work on the server (the frame can't prompt on leave). */
+  readonly autosave: TogavsuAutosave;
+  /** The module settings from `GET /config` (empty until startup reads them). */
+  readonly config: ModuleConfig;
+  setConfig(config: ModuleConfig): void;
   /** Display text for an output target value (a matter for outputs). */
   describeOutputTarget(value: string): string | null;
   /** Asks for the matter that receives outputs; returns the field value. */
@@ -133,6 +149,8 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     fetch: options.fetch,
   });
   const pickers = options.pickers;
+  const autosave = options.autosave ?? createTogavsuAutosave(api);
+  let config: ModuleConfig = EMPTY_MODULE_CONFIG;
   const listeners = new Map<string, Set<Handler>>();
   let eventId = 0;
   let startupDocumentId = options.startupDocumentId ?? null;
@@ -190,6 +208,23 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     };
   }
 
+  /** Opens a document for the app, after looking for autosaved work on it. */
+  async function openedWithAutosave(doc: WorkspaceDocument) {
+    await autosave.noteOpened(doc);
+    return openedFromDocument(doc);
+  }
+
+  /** The module refuses files above `max_input_bytes`; say so before sending one. */
+  function checkInputSize(size: number) {
+    const limit = config.maxInputBytes;
+    if (limit !== null && size > limit) {
+      throw new HostCommandError(
+        "TOO_LARGE",
+        `This file is larger than the ${formatMegabytes(limit)} the PDF module takes. Ask your admin to raise the limit.`,
+      );
+    }
+  }
+
   function pickedForAdd(doc: WorkspaceDocument) {
     return { grant: doc.id, name: doc.name, sizeBytes: doc.size, source: "pdf" as const };
   }
@@ -212,9 +247,18 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     if (!target) {
       return null;
     }
+    checkInputSize(bytes.byteLength);
     const staged = await api.uploadBytes(target.name, bytes);
     const saved = await api.saveDocumentAs(staged.id, { matterId: target.matter.id, name: target.name });
     return { fileGrant: saved.id, name: target.name };
+  }
+
+  /** A Save or Save As of a document: autosave settles first and starts clean after. */
+  async function savingDocument<T>(documentId: string, save: () => Promise<T>): Promise<T> {
+    await autosave.beforeSave(documentId);
+    const result = await save();
+    autosave.afterSave(documentId);
+    return result;
   }
 
   const local: Record<string, LocalCommand> = {
@@ -224,7 +268,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       if (!first) {
         return null;
       }
-      return openedFromDocument(await api.openDocument(first.file.file_id, first.file.version_id));
+      return openedWithAutosave(await api.openDocument(first.file.file_id, first.file.version_id));
     },
     async take_startup_pdf() {
       const id = startupDocumentId;
@@ -232,7 +276,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       if (!id) {
         return null;
       }
-      return openedFromDocument(await api.getDocument(id));
+      return openedWithAutosave(await api.getDocument(id));
     },
     async read_opened_pdf_bytes(args) {
       return api.readContent(stringArg(args, "token"));
@@ -303,7 +347,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
         throw new HostCommandError("GRANT_NOT_FOUND", "This document has no working copy to save.");
       }
       try {
-        const saved = await api.saveDocument(grant, bytes);
+        const saved = await savingDocument(grant, () => api.saveDocument(grant, bytes));
         const doc = await api.getDocument(saved.id).catch(() => null);
         return { fileGrant: saved.id, name: doc?.name ?? "" };
       } catch (error) {
@@ -323,6 +367,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       const bytes = bytesArg(args);
       const matterId = matterIdFromTarget(headerValue(invokeOptions, HEADER_DIRECTORY_GRANT));
       const name = headerValue(invokeOptions, HEADER_FILE_NAME) ?? "Document.pdf";
+      checkInputSize(bytes.byteLength);
       const staged = await api.uploadBytes(name, bytes);
       const saved = await api.saveDocumentAs(staged.id, { matterId, name });
       return { fileGrant: saved.id, name };
@@ -334,19 +379,23 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       if (!target) {
         return null;
       }
-      const saved = await api.saveDocumentAs(sourceGrant, { matterId: target.matter.id, name: target.name });
+      const saved = await savingDocument(
+        sourceGrant,
+        () => api.saveDocumentAs(sourceGrant, { matterId: target.matter.id, name: target.name }),
+      );
       return { fileGrant: saved.id, name: target.name };
     },
     async save_pdf_copy_into_dir(args) {
       const sourceGrant = stringArg(args, "sourceGrant");
       const matterId = matterIdFromTarget(stringArg(args, "directoryGrant"));
       const name = optionalString(args, "fileName") ?? "Document.pdf";
-      const saved = await api.saveDocumentAs(sourceGrant, { matterId, name });
+      const saved = await savingDocument(sourceGrant, () => api.saveDocumentAs(sourceGrant, { matterId, name }));
       return { fileGrant: saved.id, name };
     },
     async dropped_pdf_begin(_args, invokeOptions) {
       const name = headerValue(invokeOptions, HEADER_FILE_NAME) ?? "Dropped.pdf";
       const size = Number(headerValue(invokeOptions, HEADER_DROPPED_PDF_SIZE) ?? "0");
+      checkInputSize(Number.isFinite(size) ? size : 0);
       const uploadId = await api.uploadBegin(name, Number.isFinite(size) ? size : 0);
       uploadOffsets.set(uploadId, 0);
       return uploadId;
@@ -419,23 +468,49 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     },
   };
 
-  /** Builders take `{"matter_id"}` in place of an output folder path. */
+  /**
+   * Builders take `{"matter_id"}` in place of an output folder path. The
+   * production set's fields go at the top level, as the module reads them
+   * (the shell takes them nested under `args`).
+   */
   function translateBuilderArgs(command: string, args: Record<string, unknown>): Record<string, unknown> {
-    const translate = (record: Record<string, unknown>) => {
-      const next: Record<string, unknown> = { ...record };
-      if ("outputDir" in next) {
-        next.outputDir = { matter_id: matterIdFromTarget(next.outputDir) };
-      }
-      if (command === "build_production_set" && typeof next.continueFrom === "string") {
-        const fileId = continuationFiles.get(next.continueFrom);
-        next.continueFrom = fileId ? { file_id: fileId } : null;
-      }
-      return next;
-    };
-    if (args.args && typeof args.args === "object" && !Array.isArray(args.args)) {
-      return { ...args, args: translate(args.args as Record<string, unknown>) };
+    const flat = command === "build_production_set" && args.args && typeof args.args === "object" && !Array.isArray(args.args)
+      ? { ...(args.args as Record<string, unknown>) }
+      : { ...args };
+    if ("outputDir" in flat) {
+      flat.outputDir = { matter_id: matterIdFromTarget(flat.outputDir) };
     }
-    return translate(args);
+    if (command === "build_production_set") {
+      const fileId = typeof flat.continueFrom === "string" ? continuationFiles.get(flat.continueFrom) : undefined;
+      flat.continueFrom = fileId ? { file_id: fileId } : null;
+    }
+    return flat;
+  }
+
+  /**
+   * Binders and split parts are published on a matter (contract, Builders):
+   * the matter of the first source document, or the one the person picks
+   * when the sources have none.
+   */
+  async function withOutputMatter(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (args.outputDir && typeof args.outputDir === "object") {
+      return args;
+    }
+    for (const id of grantsIn(args)) {
+      const doc = await api.getDocument(id).catch(() => null);
+      if (doc?.matter_id) {
+        return { ...args, outputDir: { matter_id: doc.matter_id } };
+      }
+    }
+    const matter = await pickers.pickMatter({
+      title: "Pick the matter for the new PDFs",
+      description: "These pages aren't on a matter yet. The new PDFs are saved on the matter you pick.",
+    });
+    if (!matter) {
+      throw new HostCommandError("CANCELLED", "No matter was picked for the new PDFs.");
+    }
+    rememberMatter(matter);
+    return { ...args, outputDir: { matter_id: matter.id } };
   }
 
   async function remote(
@@ -444,29 +519,23 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     invokeOptions: InvokeOptions | undefined,
   ): Promise<unknown> {
     const path = `/host/${encodeURIComponent(command)}`;
-    let init: RequestInit;
+    // Host commands take JSON only. No custom header goes with them: the core's
+    // preflight answer for the frame doesn't allow the x-raio-* headers.
+    void invokeOptions;
     if (args instanceof Uint8Array || args instanceof ArrayBuffer || Array.isArray(args)) {
-      const bytes = args instanceof Uint8Array
-        ? args
-        : args instanceof ArrayBuffer
-          ? new Uint8Array(args)
-          : Uint8Array.from(args as number[]);
-      init = {
-        method: "POST",
-        headers: { ...plainHeaders(invokeOptions), "Content-Type": "application/pdf" },
-        body: new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
-      };
-    } else {
-      let body = (args ?? {}) as Record<string, unknown>;
-      if (BUILDER_COMMANDS.has(command)) {
-        body = translateBuilderArgs(command, body);
-      }
-      init = {
-        method: "POST",
-        headers: { ...plainHeaders(invokeOptions), "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      };
+      throw unavailable(command);
     }
+    let body = (args ?? {}) as Record<string, unknown>;
+    if (BUILDER_COMMANDS.has(command)) {
+      body = translateBuilderArgs(command, body);
+    } else if (PUBLISHED_PATH_OPS.has(command)) {
+      body = await withOutputMatter(body);
+    }
+    const init: RequestInit = {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    };
 
     let response: Response;
     try {
@@ -538,6 +607,13 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     kind: "togavsu",
     capabilities: TOGAVSU_CAPABILITIES,
     api,
+    autosave,
+    get config() {
+      return config;
+    },
+    setConfig(next: ModuleConfig) {
+      config = next;
+    },
     engineFetch: ((input: RequestInfo | URL, init?: RequestInit) =>
       api.engineFetch(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init)) as typeof fetch,
     invoke,
@@ -586,7 +662,8 @@ export function publishedOutputsAsNames(value: unknown): unknown {
   }
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
-    if (typeof record.document_id === "string" && typeof record.name === "string") {
+    // A published output: `document_id` is null for side files that aren't PDFs.
+    if ("document_id" in record && typeof record.file_id === "string" && typeof record.name === "string") {
       return record.name;
     }
     const next: Record<string, unknown> = {};
@@ -608,6 +685,35 @@ async function readBody(response: Response): Promise<unknown> {
     return text ? JSON.parse(text) : null;
   }
   return response.arrayBuffer();
+}
+
+/** Document ids named in a path-op payload, in order. */
+function grantsIn(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof entry === "string" && entry && GRANT_KEYS.test(key)) {
+        out.push(entry);
+      } else if (Array.isArray(entry) && GRANT_LIST_KEYS.test(key)) {
+        out.push(...entry.filter((item): item is string => typeof item === "string" && item.length > 0));
+      } else {
+        walk(entry);
+      }
+    }
+  };
+  walk(args);
+  return out;
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
 function plainHeaders(options: InvokeOptions | undefined): Record<string, string> {

@@ -17,6 +17,8 @@ export {
   verifyBundledPackIntegrity,
 } from "./packIntegrity.js";
 export { preflight, shouldConvertToPdfA } from "./preflight.js";
+// Togavsu: the module host validates a firm pack before merging its firm values.
+export { validateJurisdictionPack } from "./packLoader.js";
 // Togavsu: firm settings over packs (Togavsu PDF module).
 export {
   applyFirmOverrides,

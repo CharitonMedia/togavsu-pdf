@@ -3,7 +3,7 @@
 // effective packs and default pack load from the module API, and Case
 // Caption's court templates go through it, with the context header.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyFirmOverrides, getPack, listPacks } from "@raiopdf/rules";
+import { firmSettingsOf, getPack, listPacks } from "@raiopdf/rules";
 import { defaultCourtPack, getCourtPacksSnapshot, resetCourtPacks } from "../courtPacks";
 import {
   hostOffersCourtTemplates,
@@ -12,22 +12,31 @@ import {
   setCourtTemplateTransport,
 } from "../courtTemplates";
 import { createFakeFetch, errorResponse, jsonResponse, type Route } from "./fakeModuleApi";
-import { installModuleCourtData } from "./togavsuBoot";
+import { effectivePackFromResponse, firmOverrideFrom, installModuleCourtData } from "./togavsuBoot";
+import type { ModuleConfig } from "./togavsuConfig";
 import { CONTEXT_HEADER, createTogavsuApi } from "./togavsuApi";
 
 const TOKEN = "ctx-boot-token";
 const MO_SUPREME = "eighth-circuit/missouri/state/supreme-court";
 
-function effectiveMissouri(): unknown {
-  const result = applyFirmOverrides(getPack("missouri-efiling"), [
-    { pointer: "/maxFileBytes", value: 6_000_000, changedBy: "Jordan Testwell", changedAt: "2026-12-18" },
-  ]);
-  if (!result.ok) throw new Error("merge failed");
-  return JSON.parse(JSON.stringify(result.pack)) as unknown;
+/** `GET /packs/{id}` for the bundled Missouri pack: the pack as shipped and one firm value. */
+function missouriAnswer(): unknown {
+  return {
+    id: "missouri-efiling",
+    source: "bundled",
+    pack: JSON.parse(JSON.stringify(getPack("missouri-efiling"))) as unknown,
+    firm_values: [
+      { pointer: "/maxFileBytes", value: 6_000_000, changed_by: "user-jordan", changed_by_name: "Jordan Testwell", changed_at: "2026-12-18" },
+    ],
+  };
 }
 
 function firmPack(): unknown {
   return { ...(JSON.parse(JSON.stringify(getPack("missouri-efiling"))) as object), id: "testcounty-circuit", name: "Testcounty Circuit" };
+}
+
+function firmAnswer(pack: unknown = firmPack()): unknown {
+  return { id: "testcounty-circuit", source: "firm", pack, firm_values: [] };
 }
 
 function setup(routes: Record<string, Route>) {
@@ -38,8 +47,8 @@ function setup(routes: Record<string, Route>) {
 
 const PACK_ROUTES: Record<string, Route> = {
   "GET /m/pdf/api/packs": () => jsonResponse([{ id: "missouri-efiling" }, { id: "testcounty-circuit" }]),
-  "GET /m/pdf/api/packs/missouri-efiling": () => jsonResponse(effectiveMissouri()),
-  "GET /m/pdf/api/packs/testcounty-circuit": () => jsonResponse(firmPack()),
+  "GET /m/pdf/api/packs/missouri-efiling": () => jsonResponse(missouriAnswer()),
+  "GET /m/pdf/api/packs/testcounty-circuit": () => jsonResponse(firmAnswer()),
 };
 
 afterEach(() => {
@@ -52,17 +61,37 @@ describe("module startup: court packs", () => {
   it("installs the firm's effective packs and the module's default pack", async () => {
     const { api, requests } = setup({
       ...PACK_ROUTES,
-      "GET /m/pdf/api/config": () => jsonResponse({ default_pack: "testcounty-circuit" }),
+      "GET /m/pdf/api/config": () => jsonResponse({
+        default_pack: "testcounty-circuit",
+        ocr_languages: ["eng", "spa"],
+        large_doc_threshold_bytes: 41_943_040,
+        node_lane_max_bytes: 209_715_200,
+        max_input_bytes: 524_288_000,
+      }),
     });
 
-    await installModuleCourtData(api);
+    let config: ModuleConfig | null = null;
+    await installModuleCourtData(api, (next) => {
+      config = next;
+    });
 
+    expect(config).toEqual({
+      defaultPackId: "testcounty-circuit",
+      ocrLanguages: ["eng", "spa"],
+      largeDocThresholdBytes: 41_943_040,
+      nodeLaneMaxBytes: 209_715_200,
+      maxInputBytes: 524_288_000,
+    });
     const state = getCourtPacksSnapshot();
     expect(state.source).toBe("host");
     expect(state.packs.map((pack) => pack.id)).toEqual(["missouri-efiling", "testcounty-circuit"]);
     expect(state.defaultPackId).toBe("testcounty-circuit");
     expect(defaultCourtPack().name).toBe("Testcounty Circuit");
     expect(state.packs[0]!.maxFileBytes).toBe(6_000_000);
+    // The firm value is cited with the person's name, as the merge in @raiopdf/rules writes it.
+    expect(firmSettingsOf(state.packs[0]!).map((mark) => mark.citation)).toEqual([
+      "Firm setting (changed by Jordan Testwell on 2026-12-18)",
+    ]);
     expect(requests.map((request) => `${request.method} ${request.url}`).sort()).toEqual([
       "GET /m/pdf/api/config",
       "GET /m/pdf/api/packs",
@@ -95,7 +124,7 @@ describe("module startup: court packs", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { api } = setup({
       ...PACK_ROUTES,
-      "GET /m/pdf/api/packs/testcounty-circuit": () => jsonResponse({ ...(firmPack() as object), maxFileBytes: -1 }),
+      "GET /m/pdf/api/packs/testcounty-circuit": () => jsonResponse(firmAnswer({ ...(firmPack() as object), maxFileBytes: -1 })),
       "GET /m/pdf/api/config": () => jsonResponse({ default_pack: "testcounty-circuit" }),
     });
 
@@ -115,6 +144,33 @@ describe("module startup: court packs", () => {
     const state = getCourtPacksSnapshot();
     expect(state.source).toBe("host");
     expect(state.packs).toHaveLength(2);
+  });
+});
+
+describe("module startup: effective packs", () => {
+  it("names the person by changed_by when the directory has no name", () => {
+    expect(firmOverrideFrom({ pointer: "/maxFileBytes", value: 1, changed_by: "user-7", changed_by_name: "", changed_at: "2026-12-18" }))
+      .toEqual({ pointer: "/maxFileBytes", value: 1, changedBy: "user-7", changedAt: "2026-12-18" });
+  });
+
+  it("refuses a bundled pack that fails its integrity check", () => {
+    const tampered = { ...(missouriAnswer() as { pack: object }), firm_values: [] } as { pack: Record<string, unknown> };
+    tampered.pack = { ...tampered.pack, name: "Changed on the way" };
+    expect(() => effectivePackFromResponse(tampered as never)).toThrow(/integrity/u);
+  });
+
+  it("refuses a firm value the pack can't take", () => {
+    const answer = missouriAnswer() as { firm_values: unknown[] };
+    answer.firm_values = [{ pointer: "/noSuchField/deep", value: 1, changed_by: "u", changed_at: "2026-12-18" }];
+    expect(() => effectivePackFromResponse(answer as never)).toThrow(/firm's values/u);
+  });
+
+  it("merges a firm pack's own firm values", () => {
+    const answer = firmAnswer() as { firm_values: unknown[] };
+    answer.firm_values = [{ pointer: "/maxFileBytes", value: 5_000_000, changed_by: "u", changed_by_name: "Jordan Testwell", changed_at: "2026-12-18" }];
+    const pack = effectivePackFromResponse(answer as never) as { id: string; maxFileBytes: number };
+    expect(pack.id).toBe("testcounty-circuit");
+    expect(pack.maxFileBytes).toBe(5_000_000);
   });
 });
 

@@ -211,6 +211,14 @@ import {
 } from "./lib/dropMaterialize";
 // Togavsu: runtime features come from the host layer.
 import { getHost, hostCapabilities, hostInvoke, isTogavsuHost, type PrintSource } from "./lib/host";
+// Togavsu: autosave in the module frame, which can't prompt on leave.
+import {
+  autosaveDocumentId,
+  autosaveDraftFrom,
+  editingFromDraft,
+  togavsuHostOrNull,
+} from "./lib/host/togavsuRestore";
+import { TogavsuRestoreNotice } from "./components/TogavsuRestoreNotice";
 import {
   addFolderFilesForAdd,
   fileAddBatchMessage,
@@ -974,6 +982,8 @@ export function App() {
     null,
   );
   const [pendingRedactions, setPendingRedactions] = useState<PendingRedaction[]>([]);
+  // Togavsu: the "Restored unsaved changes" notice (module build only).
+  const [autosaveNotice, setAutosaveNotice] = useState<{ fileName: string | null } | null>(null);
   const [redactionPhase, setRedactionPhase] =
     useState<RedactionPanelState["phase"]>("idle");
   const [redactionMessage, setRedactionMessage] = useState<string | null>(null);
@@ -2538,6 +2548,24 @@ export function App() {
     setEditingSyncedSource(document.source);
 
     if (sourceChanged) {
+      // Togavsu: a document opened with work autosaved on the server gets that
+      // work back, and the person is told so.
+      const restoreId = autosaveDocumentId({ source: document.source, filePath: document.filePath });
+      const restored = restoreId ? togavsuHostOrNull()?.autosave.takeRestore(restoreId) ?? null : null;
+      if (restored && document.source !== null) {
+        if (restored.dirty) {
+          markDirty();
+        }
+        setAutosaveNotice({ fileName: document.fileName });
+        const draft = editingFromDraft<PendingRedaction>(restored.draft);
+        if (draft) {
+          restoreEditingDocumentState(draft.editing);
+          setPendingRedactions(draft.pendingRedactions);
+          importedAnnotationsSourceRef.current = document.source;
+          return;
+        }
+      }
+
       const snapshot = tabEditingSnapshotsRef.current.get(document.generation);
       if (snapshot && document.source !== null) {
         // Switch-back to a document whose pending editing state was stashed
@@ -2590,10 +2618,50 @@ export function App() {
     document.engineHandle,
     document.generation,
     document.source,
+    // Togavsu: autosave restore.
+    document.fileName,
+    document.filePath,
+    markDirty,
     loadImportedAnnotations,
     readRaioPdfAnnotations,
     resetEditingForDocument,
     restoreEditingDocumentState,
+  ]);
+
+  // Togavsu: autosave the visible document's unsaved work to the module
+  // (lib/host/togavsuAutosave.ts). It waits until the editing state belongs to
+  // this document (editingSyncedSource), so one tab's edits never land on
+  // another's draft.
+  const autosaveId = autosaveDocumentId({ source: document.source, filePath: document.filePath });
+  const captureEditingForAutosave = editing.captureDocumentState;
+  const editingHasUnsavedEdits = editing.hasUnsavedEdits;
+  // The bytes the module's working copy holds, per document: what the document
+  // opened with, then what it held when last clean (saved). Only bytes that
+  // differ are sent; pending edits alone mark a document dirty too.
+  const autosaveBaselineRef = useRef(new Map<string, Uint8Array>());
+  useEffect(() => {
+    const host = togavsuHostOrNull();
+    if (!host || !autosaveId || editingSyncedSource !== document.source || document.source === null) {
+      return;
+    }
+    const currentBytes = document.source.kind === "memory" ? document.source.bytes : null;
+    const baselines = autosaveBaselineRef.current;
+    if (currentBytes && (!document.dirty || !baselines.has(autosaveId))) {
+      baselines.set(autosaveId, currentBytes);
+    }
+    const hasEdits = editingHasUnsavedEdits || pendingRedactions.length > 0;
+    host.autosave.update(autosaveId, {
+      draft: hasEdits ? autosaveDraftFrom(captureEditingForAutosave(), pendingRedactions) : null,
+      bytes: document.dirty && currentBytes && currentBytes !== baselines.get(autosaveId) ? currentBytes : null,
+    });
+  }, [
+    autosaveId,
+    captureEditingForAutosave,
+    document.dirty,
+    document.source,
+    editingHasUnsavedEdits,
+    editingSyncedSource,
+    pendingRedactions,
   ]);
 
   const selectEditTool = useCallback(
@@ -5005,6 +5073,11 @@ export function App() {
     const closed = await closeDocumentTab(prompt.tabId);
     if (closed && tab) {
       tabEditingSnapshotsRef.current.delete(tab.document.generation);
+    }
+    // Togavsu: discarded work goes from the server too, so it doesn't come back.
+    const discardedId = closed && tab && action === "discard" ? autosaveDocumentId(tab.document) : null;
+    if (discardedId) {
+      void togavsuHostOrNull()?.autosave.discard(discardedId);
     }
     if (closed && prompt.closesVisibleDocument) {
       resetVisibleDocumentAppState(prompt.nextVisibleState);
@@ -8886,10 +8959,13 @@ export function App() {
    * count, so no snapshot transition can be missed.
    */
   const lastReportedUnsavedRef = useRef<boolean | null>(null);
-  // Togavsu: the module frame guards unsaved work with `beforeunload`.
+  // Togavsu: without desktop windows, `beforeunload` guards unsaved work in a
+  // plain browser tab. The module frame is sandboxed without allow-modals, so
+  // the prompt never shows there; autosave keeps the work on the module server
+  // instead (lib/host/togavsuAutosave.ts).
   const unsavedWorkRef = useRef(false);
   useEffect(() => {
-    if (hostCapabilities().windows) {
+    if (hostCapabilities().windows || isTogavsuHost()) {
       return;
     }
     const guard = (event: BeforeUnloadEvent) => {
@@ -9449,6 +9525,9 @@ export function App() {
   return (
     <>
       <PackIntegrityBanner message={PACK_INTEGRITY_BANNER} />
+      {autosaveNotice ? (
+        <TogavsuRestoreNotice fileName={autosaveNotice.fileName} onDismiss={() => setAutosaveNotice(null)} />
+      ) : null}
       <AppShell
         document={document}
         tabs={documentTabs.map((tab) => ({

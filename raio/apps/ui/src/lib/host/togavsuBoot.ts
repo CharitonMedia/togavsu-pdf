@@ -4,12 +4,20 @@
 // and default pack, offer formbook court templates, and start pdf.js for an
 // opaque origin.
 
+import {
+  applyFirmOverrides,
+  effectivePackFromBundledJson,
+  validateJurisdictionPack,
+  type FirmOverride,
+} from "@raiopdf/rules";
 import { loadHostCourtPacks, setCourtPackDefault } from "../courtPacks";
 import { createHttpCourtTemplateTransport, setCourtTemplateTransport } from "../courtTemplates";
+import { setLargeDocThresholdBytes } from "../largeDocThreshold";
 import { installPdfjsWorkerForModule } from "../pdfjs";
 import { setHost } from "./index";
 import { HostStorage, installHostStorage } from "./hostStorage";
-import type { TogavsuApi } from "./togavsuApi";
+import type { PackFirmValue, PackResponse, TogavsuApi } from "./togavsuApi";
+import { EMPTY_MODULE_CONFIG, parseModuleConfig, type ModuleConfig } from "./togavsuConfig";
 import { createTogavsuHost, type TogavsuHost } from "./togavsuHost";
 import { createPickerService } from "./togavsuPickers";
 
@@ -34,11 +42,48 @@ function warn(what: string, error: unknown): void {
   console.warn(`${what}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
+/** A firm value as `@raiopdf/rules` merges it (contract, Packs and templates). */
+export function firmOverrideFrom(value: PackFirmValue): FirmOverride {
+  const name = typeof value.changed_by_name === "string" && value.changed_by_name.trim() ? value.changed_by_name : value.changed_by;
+  return { pointer: value.pointer, value: value.value, changedBy: name, changedAt: value.changed_at };
+}
+
+/**
+ * The effective pack for `GET /packs/{id}`: the server answers the pack as
+ * shipped (or the firm pack) and the firm values, and the merge runs here in
+ * `@raiopdf/rules` so the server never re-implements it.
+ */
+export function effectivePackFromResponse(response: PackResponse): unknown {
+  if (!response || typeof response !== "object" || !Array.isArray(response.firm_values)) {
+    throw new Error("The host's pack answer has no firm values list.");
+  }
+  const overrides = response.firm_values.map(firmOverrideFrom);
+  const result = response.source === "firm"
+    ? applyFirmOverrides(validateJurisdictionPack(response.pack, `firm pack ${response.id}`), overrides)
+    : effectivePackFromBundledJson(response.pack, overrides);
+  if (!result.ok) {
+    throw new Error(`The ${response.id} court pack could not be merged with the firm's values: ${result.errors.map((entry) => entry.reason).join("; ")}`);
+  }
+  return result.pack;
+}
+
+/**
+ * The request function `loadHostCourtPacks` reads packs through: `packs` is the
+ * server's list as is, and `packs/{id}` answers the effective pack.
+ */
+export function effectivePacksRequest(api: TogavsuApi): (path: string) => Promise<unknown> {
+  return async (path) => {
+    const match = /^packs\/([^/]+)$/u.exec(path);
+    if (match) {
+      return effectivePackFromResponse(await api.getPack(decodeURIComponent(match[1]!)));
+    }
+    return api.json<unknown>(`/${path}`);
+  };
+}
+
 /** The module settings the UI reads at startup (`GET /config`). */
-async function loadDefaultPackId(api: TogavsuApi): Promise<string | undefined> {
-  const config = await api.json<{ default_pack?: unknown } | null>("/config");
-  const id = config?.default_pack;
-  return typeof id === "string" && id.length > 0 ? id : undefined;
+export async function loadModuleConfig(api: TogavsuApi): Promise<ModuleConfig> {
+  return parseModuleConfig(await api.loadConfig());
 }
 
 /**
@@ -48,20 +93,25 @@ async function loadDefaultPackId(api: TogavsuApi): Promise<string | undefined> {
  * packs can't be loaded, RaioPDF's bundled packs stay, still with the module's
  * default when a bundled pack has that id.
  */
-export async function installModuleCourtData(api: TogavsuApi): Promise<void> {
+export async function installModuleCourtData(
+  api: TogavsuApi,
+  onConfig: (config: ModuleConfig) => void = () => undefined,
+): Promise<void> {
   setCourtTemplateTransport(
     createHttpCourtTemplateTransport((path, init) => api.rawRequest(`/${path}`, init)),
   );
 
-  let defaultPackId: string | undefined;
+  let config: ModuleConfig = EMPTY_MODULE_CONFIG;
   try {
-    defaultPackId = await loadDefaultPackId(api);
+    config = await loadModuleConfig(api);
   } catch (error) {
     warn("RaioPDF could not read the PDF module's settings from Togavsu", error);
   }
+  onConfig(config);
+  const defaultPackId = config.defaultPackId;
 
   try {
-    await loadHostCourtPacks((path) => api.json<unknown>(`/${path}`), { defaultPackId });
+    await loadHostCourtPacks(effectivePacksRequest(api), { defaultPackId });
   } catch (error) {
     warn("RaioPDF could not load the firm's court packs from Togavsu; using the bundled packs", error);
     if (defaultPackId) {
@@ -90,7 +140,12 @@ export async function bootTogavsu(): Promise<TogavsuBoot> {
   setHost(host);
 
   // Court packs load beside the preferences, before the app renders.
-  const courtData = installModuleCourtData(host.api);
+  const courtData = installModuleCourtData(host.api, (config) => {
+    host.setConfig(config);
+    if (config.largeDocThresholdBytes !== null) {
+      setLargeDocThresholdBytes(config.largeDocThresholdBytes);
+    }
+  });
   let prefs: Record<string, string> = {};
   try {
     prefs = await host.api.loadPrefs();

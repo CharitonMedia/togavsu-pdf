@@ -15,6 +15,9 @@ type ModuleServer = {
     saves: Uint8Array[];
     prefs: Map<string, string>;
     prefWrites: string[];
+    draft: string | null;
+    draftWrites: number;
+    working: Uint8Array | null;
   };
   close: () => Promise<void>;
 };
@@ -133,6 +136,45 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
   expect(offending, consoleLines.join("\n")).toEqual([]);
   expect(consoleLines.filter((line) => line.startsWith("pageerror")), consoleLines.join("\n")).toEqual([]);
   test.info().annotations.push({ type: "console", description: consoleLines.join("\n") || "(none)" });
+});
+
+// The frame can't show a leave-page prompt (no allow-modals), so unsaved edits
+// are autosaved to the module and come back when the document is opened again.
+test("keeps unsaved edits when the frame goes away and restores them", async ({ page }) => {
+  await page.goto(`${server.origin}/`);
+  const frame = await moduleFrame(page);
+  const app = page.frameLocator("iframe#module");
+  const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
+  await expect(canvas).toBeVisible();
+  await expect.poll(() => canvasHasInk(frame)).toBe(true);
+  const pins = app.locator(".edit-layer__comment-pin");
+  const before = await pins.count();
+
+  const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
+  await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
+  await clickAt(page, canvas, 0.3, 0.6);
+  await app.getByLabel("Comment text").fill("Ask Avery Sample about page 2");
+  await app.getByRole("button", { name: "Save Note" }).click();
+  await expect(pins).toHaveCount(before + 1);
+
+  // Autosave sends the pending comment to the module without saving a version.
+  const saves = server.state.saves.length;
+  await expect.poll(() => server.state.draft ?? "").toContain("Ask Avery Sample about page 2");
+  expect(server.state.saves.length).toBe(saves);
+
+  // The frame goes away and comes back: the comment is restored, and the person is told.
+  await page.reload();
+  await moduleFrame(page);
+  await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
+  await expect(pins).toHaveCount(before + 1);
+  await expect(app.getByLabel("Unsaved changes")).toBeVisible();
+
+  // Saving writes it to the matter file and clears the draft.
+  await app.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => server.state.saves.length).toBe(saves + 1);
+  await expectPdfComment(server.state.saves.at(-1)!, "Ask Avery Sample about page 2");
+  await expect.poll(() => server.state.draft).toBeNull();
+  expect(server.state.missingToken).toEqual([]);
 });
 
 async function moduleFrame(page: Page): Promise<Frame> {

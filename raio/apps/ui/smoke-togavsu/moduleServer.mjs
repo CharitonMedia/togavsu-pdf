@@ -19,29 +19,30 @@ const MATTER = { id: "matter-0001", number: "2026-0001", name: "Sample v. Placeh
 export const DEFAULT_PACK_ID = "testcounty-circuit";
 
 /**
- * Effective packs as the module serves them: the bundled Missouri pack with one
- * firm value, and a firm pack copied from it for the fixture county.
+ * Packs as the module serves them (GET /packs/{id}): the bundled Missouri pack
+ * as shipped with one firm value, and a firm pack copied from it for the
+ * fixture county. The app merges the firm values itself.
  */
-async function effectivePacks() {
+async function modulePacks() {
   const bundled = JSON.parse(await readFile(
     fileURLToPath(new URL("../../../packages/rules/data/missouri-efiling.json", import.meta.url)),
     "utf8",
   ));
-  const citation = "Firm setting (changed by Jordan Testwell on 2026-12-18)";
   const missouri = {
-    ...bundled,
-    maxFileBytes: 6_000_000,
-    firmSettings: [{
+    id: bundled.id,
+    name: bundled.name,
+    source: "bundled",
+    pack: bundled,
+    firm_values: [{
       pointer: "/maxFileBytes",
       value: 6_000_000,
-      bundledValue: bundled.maxFileBytes,
-      changedBy: "Jordan Testwell",
-      changedAt: "2026-12-18",
-      citation,
-      checkIds: [],
+      changed_by: "user-jordan",
+      changed_by_name: "Jordan Testwell",
+      changed_at: "2026-12-18",
     }],
   };
-  const county = { ...bundled, id: DEFAULT_PACK_ID, name: "Testcounty Circuit", portal: "Testcounty Circuit Clerk" };
+  const countyPack = { ...bundled, id: DEFAULT_PACK_ID, name: "Testcounty Circuit", portal: "Testcounty Circuit Clerk" };
+  const county = { id: countyPack.id, name: countyPack.name, source: "firm", pack: countyPack, firm_values: [] };
   return new Map([[missouri.id, missouri], [county.id, county]]);
 }
 
@@ -61,7 +62,8 @@ const CONTENT_TYPES = {
 /**
  * @param {{ distDir: string, fixturePdf: Uint8Array, fixtureName?: string }} options
  */
-export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Complaint.pdf" }) {
+export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtureName = "Complaint.pdf" }) {
+  let fixturePdf = initialPdf;
   const state = {
     /** Requests to /m/pdf/api/ that arrived without the context token. */
     missingToken: [],
@@ -71,8 +73,12 @@ export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Co
     saves: [],
     prefs: new Map(),
     prefWrites: [],
+    /** Autosave: the document's draft (JSON text) and its working copy bytes. */
+    draft: null,
+    draftWrites: 0,
+    working: null,
   };
-  const packs = await effectivePacks();
+  const packs = await modulePacks();
 
   const doc = {
     id: "doc-1",
@@ -226,18 +232,29 @@ export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Co
     }
 
     if (method === "GET" && route === "/config") {
-      json(response, 200, { default_pack: DEFAULT_PACK_ID });
+      json(response, 200, {
+        default_pack: DEFAULT_PACK_ID,
+        ocr_languages: ["eng"],
+        large_doc_threshold_bytes: 52_428_800,
+        node_lane_max_bytes: 209_715_200,
+        max_input_bytes: 524_288_000,
+      });
       return;
     }
     if (method === "GET" && route === "/packs") {
-      json(response, 200, [...packs.values()].map((pack) => ({ id: pack.id, name: pack.name })));
+      json(response, 200, [...packs.values()].map((pack) => ({
+        id: pack.id,
+        name: pack.name,
+        source: pack.source,
+        firm_values: pack.firm_values.length,
+      })));
       return;
     }
     const packMatch = /^\/packs\/([^/]+)$/.exec(route);
     if (method === "GET" && packMatch) {
       const pack = packs.get(decodeURIComponent(packMatch[1]));
       if (pack) {
-        json(response, 200, pack);
+        json(response, 200, { id: pack.id, source: pack.source, pack: pack.pack, firm_values: pack.firm_values });
       } else {
         apiError(response, 404, "NOT_FOUND");
       }
@@ -264,23 +281,59 @@ export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Co
       return;
     }
 
+    const docView = () => ({
+      ...doc,
+      size: (state.working ?? fixturePdf).byteLength,
+      dirty: state.working !== null,
+      has_draft: state.draft !== null,
+    });
     if (method === "POST" && route === "/documents") {
-      json(response, 200, doc);
+      json(response, 200, docView());
       return;
     }
     if (method === "GET" && route === `/documents/${doc.id}`) {
-      json(response, 200, { ...doc, dirty: false });
+      json(response, 200, docView());
       return;
     }
     if (method === "GET" && route === `/documents/${doc.id}/content`) {
-      serveRange(request, response, fixturePdf);
+      serveRange(request, response, state.working ?? fixturePdf);
       return;
     }
     if (method === "POST" && route === `/documents/${doc.id}/save`) {
       const body = await readBody(request);
       state.saves.push(new Uint8Array(body));
+      // Save writes the working copy as a version and drops the draft.
+      if (body.byteLength > 0) {
+        fixturePdf = new Uint8Array(body);
+      } else if (state.working) {
+        fixturePdf = state.working;
+      }
+      state.working = null;
+      state.draft = null;
       json(response, 200, { id: doc.id, file_id: doc.file_id, version_id: `version-${state.saves.length + 1}` });
       return;
+    }
+    if (method === "PUT" && route === `/documents/${doc.id}/working`) {
+      state.working = new Uint8Array(await readBody(request));
+      json(response, 200, docView());
+      return;
+    }
+    if (route === `/documents/${doc.id}/draft`) {
+      if (method === "GET") {
+        json(response, 200, { draft: state.draft === null ? null : JSON.parse(state.draft), updated_at: state.draft === null ? null : "2026-12-19T00:00:00Z" });
+        return;
+      }
+      if (method === "PUT") {
+        state.draft = (await readBody(request)).toString("utf8");
+        state.draftWrites += 1;
+        json(response, 200, { id: doc.id, has_draft: true, updated_at: "2026-12-19T00:00:00Z" });
+        return;
+      }
+      if (method === "DELETE") {
+        state.draft = null;
+        json(response, 200, { id: doc.id, has_draft: false });
+        return;
+      }
     }
 
     const hostMatch = /^\/host\/([a-z_]+)$/.exec(route);
