@@ -663,23 +663,26 @@ func (s *Server) stageContinuation(ctx context.Context, v viewer, j *job, f core
 }
 
 // toolPack sets the court pack a filing tool uses. With none named it is the
-// default_pack setting. RaioPDF's one-shot lane reads bundled packs only, so a firm
-// pack, or a bundled pack the firm changed, is refused here rather than run with rules
-// the firm didn't choose; the app's Prepare for Filing merges firm values.
+// default_pack setting (batch_cleanup runs no filing checks without a pack).
 func (s *Server) toolPack(ctx context.Context, tool *agentTool, args map[string]any) error {
 	props, _ := tool.InputSchema["properties"].(map[string]any)
-	field := ""
 	switch {
 	case props[fieldPack] != nil:
-		field = fieldPack
+		return s.checkPack(ctx, args, fieldPack, true)
 	case props[fieldPackID] != nil:
-		field = fieldPackID
-	default:
-		return nil
+		return s.checkPack(ctx, args, fieldPackID, false)
 	}
+	return nil
+}
+
+// checkPack checks the court pack args[field] names, or with none named the default_pack
+// setting when orDefault (and otherwise no pack). RaioPDF's one-shot lane, which the
+// package builders and filing tools run in, reads bundled packs only, so a firm pack, or
+// a bundled pack the firm changed, is refused here rather than run with rules the firm
+// didn't choose; the app's Prepare for Filing merges firm values.
+func (s *Server) checkPack(ctx context.Context, args map[string]any, field string, orDefault bool) error {
 	id := strings.TrimSpace(asString(args[field]))
-	if id == "" && field == fieldPackID {
-		// batch_cleanup runs no filing checks without a pack.
+	if id == "" && !orDefault {
 		return nil
 	}
 	if id == "" {

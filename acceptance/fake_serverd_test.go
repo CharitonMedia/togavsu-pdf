@@ -16,12 +16,20 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu-pdf/internal/opargs"
 	"github.com/CharitonMedia/togavsu-pdf/internal/serverd"
 )
 
+// serverdOps is raio-serverd's op list with each op's arguments
+// (raio/apps/serverd/op-args.json, which raio-serverd's tests hold to its Rust argument
+// structs). The fake refuses an op raio-serverd doesn't have, and a call raio-serverd
+// wouldn't take, as raio-serverd does, before anything runs.
+var serverdOps = sync.OnceValues(opargs.Load)
+
 // fakeServerd stands in for raio-serverd and follows docs/contracts/serverd.md: the
 // per-boot token on every call, every path inside the work root (anything else is
-// INVALID_INPUT and nothing runs), NDJSON progress then one result or error line,
+// INVALID_INPUT and nothing runs), only the ops and arguments raio-serverd takes
+// (serverdOps), NDJSON progress then one result or error line,
 // cooperative cancel, the engine proxy and the templates list. Its PDF work is a copy
 // of the input, so the suite needs no Rust, Java or qpdf.
 type fakeServerd struct {
@@ -192,6 +200,21 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	op := filepath.Base(r.URL.Path)
+	if strings.HasPrefix(r.URL.Path, "/ops/") {
+		table, err := serverdOps()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "OP_FAILED", err.Error())
+			return
+		}
+		if _, ok := table.Ops[op]; !ok {
+			writeErr(w, http.StatusNotFound, "UNKNOWN_OP", "Unknown op: "+op)
+			return
+		}
+		if err := table.Check(op, body.Args); err != nil {
+			writeErr(w, http.StatusBadRequest, "INVALID_INPUT", "Invalid arguments for "+op+": "+err.Error())
+			return
+		}
+	}
 	f.mu.Lock()
 	f.bodies = append(f.bodies, string(raw))
 	cancel := make(chan struct{})

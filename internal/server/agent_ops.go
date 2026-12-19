@@ -17,12 +17,23 @@ import (
 // outputs are published on matter_id when the op names one (builders, binders, splits
 // and protect always need one), and otherwise come back as new unsaved document ids.
 
-// opArg is one argument an op takes.
+// opArg is one argument an op takes. Required, optional and defaulted arguments follow
+// what raio-serverd parses (raio/apps/serverd/op-args.json, which its tests hold to its
+// Rust argument structs, and this package's tests hold these schemas to): an argument
+// raio-serverd requires is Req, or has a Default the module sends when the caller leaves
+// it out.
 type opArg struct {
 	Name string
-	Type string // file, files, string, integer, boolean, object, array, strings, integers, grants
+	Type string // file, files, string, integer, number, boolean, object, array, strings, integers, grants
 	Req  bool
 	Desc string
+	// Default is sent when the call leaves the argument out (RaioPDF's own default).
+	Default any
+	// Filled says the module fills the argument when the call leaves it out, from
+	// something other than a fixed default (a court pack from the default_pack setting).
+	Filled bool
+	// Items are the fields of an object argument, or of each item of a grants list.
+	Items []opArg
 }
 
 // agentOp is one op as the agent API offers it.
@@ -41,6 +52,10 @@ type agentOp struct {
 var (
 	argGrant   = opArg{Name: "grant", Type: "file", Req: true, Desc: "The PDF."}
 	argOptions = opArg{Name: "options", Type: "object", Req: true, Desc: "RaioPDF's options for this op (the same option object the app sends)."}
+	// argPlacement is a stamp's place on the page.
+	argPlacement = func(name string) opArg {
+		return opArg{Name: name, Type: "object", Desc: "{edge: header or footer, align: left, center or right}."}
+	}
 )
 
 // agentOps lists the ops, in the order the help page gives them.
@@ -49,11 +64,12 @@ var agentOps = []agentOp{
 	{Name: "page_count", Summary: "Count pages", Short: true, Args: []opArg{argGrant}},
 	{Name: "document_facts", Summary: "Page count, size, encryption and other facts", Short: true, Args: []opArg{argGrant}},
 	{Name: "inspect_protection", Summary: "Whether a PDF is protected and what a password opens", Short: true, Args: []opArg{argGrant,
-		{Name: "password", Type: "string", Desc: "A password to try. It is never logged or stored."}}},
+		{Name: "password", Type: "string", Default: "", Desc: "A password to try (none by default). It is never logged or stored."}}},
 	{Name: "protect", Summary: "Make an AES-256 protected copy (published under output_name)", Matter: "required", Args: []opArg{
 		{Name: "inputGrant", Type: "file", Req: true, Desc: "The PDF to protect."},
 		{Name: "openPassword", Type: "string", Req: true, Desc: "The open password. It travels in this request only and is never logged or stored."},
-		{Name: "allowPrinting", Type: "boolean"}, {Name: "allowCopying", Type: "boolean"}}},
+		{Name: "allowPrinting", Type: "boolean", Default: true, Desc: "Allow printing (the default, as in the app)."},
+		{Name: "allowCopying", Type: "boolean", Default: true, Desc: "Allow copying text (the default, as in the app)."}}},
 	{Name: "decrypt", Summary: "Remove a password", Matter: "optional", Args: []opArg{argGrant,
 		{Name: "password", Type: "string", Req: true, Desc: "The open password. It is never logged or stored."}}},
 	{Name: "extract_pages", Summary: "Copy chosen pages into a new PDF", Matter: "optional", Args: []opArg{argGrant,
@@ -87,26 +103,65 @@ var agentOps = []agentOp{
 	{Name: "prepare_filing", Summary: "Run a Prepare for Filing plan", Matter: "optional", Args: []opArg{argGrant,
 		{Name: "plan", Type: "object", Req: true, Desc: "The app's filing plan, built from the effective court pack (GET /m/pdf/api/packs/{id})."}}},
 	{Name: "build_binder", Summary: "Build an exhibit binder", Matter: "required", Args: []opArg{argGrant,
-		{Name: "exhibits", Type: "grants", Req: true, Desc: "Exhibits in order: {kind: \"grant\", grant, label, description}."},
-		{Name: "options", Type: "object"}, {Name: "outputName", Type: "string"}}},
+		{Name: "exhibits", Type: "grants", Req: true, Desc: "Exhibits in order.", Items: []opArg{
+			{Name: "kind", Type: "string", Default: "grant", Desc: "grant (the only kind the agent API takes)."},
+			{Name: "grant", Type: "file", Req: true, Desc: "The exhibit PDF."},
+			{Name: "label", Type: "string", Req: true, Desc: "The exhibit's label, like Exhibit A."},
+			{Name: "description", Type: "string"}, {Name: "sourceFileName", Type: "string"}}},
+		{Name: "options", Type: "object", Default: map[string]any{"slipSheets": false}, Desc: "RaioPDF's binder options. The default is no slip sheets, as in the app."},
+		{Name: "outputName", Type: "string", Default: "binder.pdf", Desc: "The binder's file name."}}},
 	{Name: "apply_edits", Summary: "Apply annotations, form fill and flatten", Matter: "optional", Args: []opArg{argGrant,
-		{Name: "payload", Type: "object", Req: true, Desc: "{edits, applyOptions, flatten, outputName}, as the app sends them."}}},
+		{Name: "payload", Type: "object", Req: true, Desc: "The edits, as the app sends them.", Items: []opArg{
+			{Name: "edits", Type: "array", Req: true, Desc: "RaioPDF's edits."},
+			{Name: "applyOptions", Type: "object"}, {Name: "flatten", Type: "boolean"},
+			{Name: "outputName", Type: "string", Default: "edited.pdf", Desc: "The edited copy's file name."}}}}},
 	{Name: "build_production_set", Summary: "Build a production set: Bates PDFs, index, DAT, privilege log and ZIP", Matter: "required", Args: []opArg{
-		{Name: "sources", Type: "grants", Req: true, Desc: "Sources in order: {grant, designation, status, ...}."},
-		{Name: "prefix", Type: "string", Req: true, Desc: "The Bates prefix. Ask the person."}}},
+		{Name: "sources", Type: "grants", Req: true, Desc: "Sources in production order.", Items: []opArg{
+			{Name: "grant", Type: "file", Req: true, Desc: "The source PDF."},
+			{Name: "designation", Type: "string", Desc: "A confidentiality designation stamped on the source."},
+			{Name: "designationPages", Type: "string", Desc: "Pages the designation goes on, like 1-3,7 (every page by default)."},
+			{Name: "custodian", Type: "string", Desc: "The load file's custodian."},
+			{Name: "status", Type: "string", Desc: "produce (the default), produce-redacted or withhold."},
+			{Name: "privilegeAsserted", Type: "string", Desc: "The privilege asserted; required to withhold."},
+			{Name: "basis", Type: "string", Desc: "The privilege log's description."}}},
+		{Name: "prefix", Type: "string", Req: true, Desc: "The Bates prefix. Ask the person."},
+		{Name: "start", Type: "integer", Desc: "The first Bates number (1 by default)."},
+		{Name: "digits", Type: "integer", Desc: "Zero-padded width (6 by default)."},
+		{Name: "includeIndex", Type: "boolean", Default: true, Desc: "Write the production index PDF and CSV."},
+		{Name: "includeFilenameInIndex", Type: "boolean", Default: true, Desc: "List file names in the index."},
+		{Name: "combinedPdf", Type: "boolean", Default: false, Desc: "Also write one combined PDF."},
+		{Name: "includeLoadFiles", Type: "boolean", Default: false, Desc: "Write a DAT load file."},
+		{Name: "includeFilenameInPrivilegeLog", Type: "boolean", Default: true, Desc: "List file names in the privilege log."},
+		{Name: "volumeSizeMb", Type: "number", Desc: "Split volumes at this size."},
+		argPlacement("batesPlacement"), argPlacement("designationPlacement"),
+		{Name: "stampFontSizePt", Type: "number"},
+		{Name: "continuationOverrideReason", Type: "string", Desc: "Why the numbers differ from the prior production's."},
+		{Name: "duplicateHandling", Type: "string", Desc: "produce-all (the default) or produce-once."},
+		{Name: "withheldHandling", Type: "string", Desc: "slip-sheet (the default) or omit."}}},
 	{Name: "batch_cleanup", Summary: "Run cleanup steps on many PDFs", Matter: "required", Args: []opArg{
 		{Name: "inputGrants", Type: "files", Req: true, Desc: "The PDFs."},
-		{Name: "packId", Type: "string"}, {Name: "operations", Type: "object", Req: true}}},
+		{Name: "packId", Type: "string", Desc: "A court pack whose rules the cleanup follows."},
+		{Name: "operations", Type: "object", Req: true, Desc: "Every step, as the app sends them. POST /m/pdf/api/tools/batch_cleanup takes RaioPDF's defaults instead.", Items: []opArg{
+			{Name: "ocrMode", Type: "string", Req: true, Desc: "auto-image-only, skip-text, force-ocr or off."},
+			{Name: "compress", Type: "boolean", Req: true}, {Name: "sanitize", Type: "boolean", Req: true},
+			{Name: "scrubMetadata", Type: "boolean", Req: true}, {Name: "repair", Type: "boolean", Req: true},
+			{Name: "splitBySize", Type: "boolean", Req: true}, {Name: "splitSizeMb", Type: "number", Req: true},
+			{Name: "normalizePages", Type: "boolean", Req: true}}}}},
 	{Name: "build_filing_packet", Summary: "Build a filing packet", Matter: "required", Args: []opArg{
-		{Name: "sources", Type: "grants", Req: true, Desc: "Sources in upload order: {grant, displayName}."},
-		{Name: "pack", Type: "string", Desc: "The court pack id. Ask the person which court."},
-		{Name: "maxFileBytes", Type: "integer"}, {Name: "maxEnvelopeBytes", Type: "integer"}}},
+		{Name: "sources", Type: "grants", Req: true, Desc: "Sources in upload order.", Items: []opArg{
+			{Name: "grant", Type: "file", Req: true, Desc: "The source PDF."},
+			{Name: "displayName", Type: "string", Desc: "The name the packet's reports use."}}},
+		{Name: "pack", Type: "string", Filled: true, Desc: "The court pack id (the default_pack setting by default). Ask the person which court."},
+		{Name: "layoutMode", Type: "string", Default: "separate-files", Desc: "separate-files (the default) or combined-pdf."},
+		{Name: "prefixFilenames", Type: "boolean", Default: true, Desc: "Number the upload file names (the default)."},
+		{Name: "selectedStepIds", Type: "strings", Req: true, Desc: "The prep steps to run, as the app lists them for the pack. POST /m/pdf/api/tools/build_filing_packet takes the pack's own steps instead."},
+		{Name: "maxFileBytes", Type: "integer"}, {Name: "maxEnvelopeBytes", Type: "integer"}, {Name: "splitSizeMb", Type: "number"}}},
 	{Name: "read_production_continuation", Summary: "Read a previous production package to continue its Bates numbers", Args: []opArg{
 		{Name: "file_id", Type: "string", Req: true, Desc: "The core file id of the previous package's ZIP or manifest JSON."}}},
 	{Name: "render_template", Summary: "Render a formbook caption or cover page as an unsaved document", Short: true, Args: []opArg{
 		{Name: "court", Type: "string", Req: true, Desc: "A court from GET /m/pdf/api/templates."},
 		{Name: "doctype", Type: "string", Req: true}, {Name: "part", Type: "string", Req: true, Desc: "caption or cover."},
-		{Name: "fields", Type: "object", Desc: "The caption fields the template lists."}}},
+		{Name: "fields", Type: "object", Filled: true, Desc: "The caption fields the template lists (none by default)."}}},
 }
 
 func opByName(name string) *agentOp {
@@ -132,23 +187,75 @@ func argSchema(a opArg) map[string]any {
 	case "integers":
 		sch = map[string]any{"type": "array", "items": map[string]any{"type": "integer"}}
 	case "grants":
-		sch = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"grant": file}, "additionalProperties": true}}
+		item := objectSchema(a.Items)
+		if len(a.Items) == zero {
+			item = map[string]any{"type": "object", "properties": map[string]any{"grant": file}, "additionalProperties": true}
+		}
+		sch = map[string]any{"type": "array", "items": item}
 	case "object":
-		sch = map[string]any{"type": "object", "additionalProperties": true}
+		sch = objectSchema(a.Items)
 	case "array":
 		sch = map[string]any{"type": "array", "items": map[string]any{}}
 	default:
 		sch = map[string]any{"type": a.Type}
 	}
+	cp := map[string]any{}
+	for k, v := range sch {
+		cp[k] = v
+	}
 	if a.Desc != "" {
-		cp := map[string]any{}
-		for k, v := range sch {
-			cp[k] = v
-		}
 		cp["description"] = a.Desc
-		sch = cp
+	}
+	if a.Default != nil {
+		cp["default"] = a.Default
+	}
+	return cp
+}
+
+// objectSchema is an object with the fields given (any fields when none are).
+func objectSchema(fields []opArg) map[string]any {
+	sch := map[string]any{"type": "object", "additionalProperties": true}
+	if len(fields) == zero {
+		return sch
+	}
+	props := map[string]any{}
+	var req []string
+	for _, f := range fields {
+		props[f.Name] = argSchema(f)
+		if f.Req {
+			req = append(req, f.Name)
+		}
+	}
+	sch["properties"] = props
+	if len(req) > zero {
+		sch["required"] = req
 	}
 	return sch
+}
+
+// withDefaults fills every argument the call left out that has a default, at any depth
+// the op describes (an object's fields, each item of a grants list).
+func withDefaults(args map[string]any, spec []opArg) {
+	for _, a := range spec {
+		v, ok := args[a.Name]
+		if !ok && a.Default != nil {
+			args[a.Name] = cloneJSON(a.Default)
+			continue
+		}
+		if len(a.Items) == zero || !ok {
+			continue
+		}
+		switch t := v.(type) {
+		case map[string]any:
+			withDefaults(t, a.Items)
+		case []any:
+			for _, it := range t {
+				if m, isMap := it.(map[string]any); isMap {
+					withDefaults(m, a.Items)
+				}
+			}
+		}
+	}
 }
 
 // opView is an op as GET /api/ops lists it.
@@ -325,6 +432,7 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	ctx := context.WithValue(r.Context(), jobKindKey{}, "op")
 	r = r.WithContext(ctx)
+	var err error
 	switch op.Name {
 	case "render_template":
 		var in renderInput
@@ -349,6 +457,19 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
 	}
 	if op.Matter == "required" && matter == "" {
 		s.fail(w, r, invalid("Name the matter for the outputs (matter_id)."))
+		return
+	}
+	// raio-serverd requires some arguments the schema lets a caller leave out; they get
+	// RaioPDF's own defaults here, and a court pack the firm's default_pack.
+	withDefaults(args, op.Args)
+	switch op.Name {
+	case "build_filing_packet":
+		err = s.checkPack(ctx, args, fieldPack, true)
+	case "batch_cleanup":
+		err = s.checkPack(ctx, args, fieldPackID, false)
+	}
+	if err != nil {
+		s.fail(w, r, err)
 		return
 	}
 	resolved, err := s.refsToDocs(ctx, v, args)

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu-pdf/internal/opargs"
 )
 
 // -write-openapi writes docs/openapi.json from the routes:
@@ -146,13 +148,28 @@ func TestAgentToolsAreEveryMCPToolWithFileReferences(t *testing.T) {
 	}
 }
 
-// The op lane offers every raio-serverd op an agent can call (docs/contracts/serverd.md);
-// diagnostics_scrub_text stays the app's.
+// The op lane offers every op raio-serverd's ops.rs lists (OPS, read from the source so
+// the two can't drift); diagnostics_scrub_text stays the app's. op-args.json lists the
+// same ops.
 func TestAgentOpsAreTheServerdOps(t *testing.T) {
-	serverdOps := []string{"page_count", "document_facts", "inspect_protection", "protect", "decrypt", "extract_pages", "merge",
-		"insert_pages", "replace_page", "split_by_max_bytes", "repair", "linearize", "compress", "scrub_metadata", "bates_stamp",
-		"page_numbers", "watermark", "sanitize", "normalize", "ocr", "redact_areas", "prepare_filing", "build_binder", "apply_edits",
-		"status", "build_production_set", "batch_cleanup", "build_filing_packet", "read_production_continuation", "render_template"}
+	serverdOps, err := opargs.SourceOps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := opargs.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(serverdOps)
+	if strings.Join(table.Names(), ",") != strings.Join(serverdOps, ",") {
+		t.Fatalf("op-args.json lists %v, ops.rs %v", table.Names(), serverdOps)
+	}
+	var want []string
+	for _, name := range serverdOps {
+		if name != "diagnostics_scrub_text" {
+			want = append(want, name)
+		}
+	}
 	var have []string
 	for _, o := range agentOps {
 		have = append(have, o.Name)
@@ -168,14 +185,127 @@ func TestAgentOpsAreTheServerdOps(t *testing.T) {
 		}
 	}
 	sort.Strings(have)
-	sort.Strings(serverdOps)
-	if strings.Join(have, ",") != strings.Join(serverdOps, ",") {
-		t.Fatalf("ops %v, want %v", have, serverdOps)
+	if strings.Join(have, ",") != strings.Join(want, ",") {
+		t.Fatalf("ops %v, want %v", have, want)
 	}
 	for _, name := range []string{"build_production_set", "batch_cleanup", "build_filing_packet", "build_binder", "split_by_max_bytes", "protect"} {
 		if opByName(name).Matter != "required" {
 			t.Errorf("%s publishes on a matter, so matter_id is required", name)
 		}
+	}
+}
+
+// sampleArgs is the smallest call an agent's schema allows: every required argument,
+// at every depth the op describes, with a value of its type.
+func sampleArgs(spec []opArg) map[string]any {
+	out := map[string]any{}
+	for _, a := range spec {
+		if !a.Req {
+			continue
+		}
+		switch a.Type {
+		case "file", "string":
+			out[a.Name] = "x"
+		case "files", "strings":
+			out[a.Name] = []any{"x"}
+		case "integer":
+			out[a.Name] = float64(1)
+		case "number":
+			out[a.Name] = 1.5
+		case "boolean":
+			out[a.Name] = true
+		case "integers":
+			out[a.Name] = []any{float64(0)}
+		case "object":
+			out[a.Name] = sampleArgs(a.Items)
+		case "grants":
+			out[a.Name] = []any{sampleArgs(a.Items)}
+		default:
+			out[a.Name] = []any{}
+		}
+	}
+	return out
+}
+
+// Every op's schema holds to what raio-serverd parses (raio/apps/serverd/op-args.json,
+// which raio-serverd's tests hold to its Rust argument structs): the smallest call an
+// agent's schema allows, with the module's defaults and the output folder it adds,
+// carries every argument raio-serverd requires, and every argument the schema names is
+// one raio-serverd takes.
+func TestAgentOpSchemasMatchWhatServerdParses(t *testing.T) {
+	table, err := opargs.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range agentOps {
+		args := sampleArgs(o.Args)
+		withDefaults(args, o.Args)
+		spec := o.Args
+		for _, a := range o.Args {
+			if _, ok := args[a.Name]; !ok && a.Filled {
+				args[a.Name] = "filled by the module"
+			}
+		}
+		if o.Name == "read_production_continuation" {
+			// The module downloads the package and names its folder.
+			args, spec = map[string]any{"directoryGrant": "x"}, nil
+		}
+		if o.Matter != "" || o.Name == "render_template" {
+			args["output_dir"] = "x"
+		}
+		if err := table.Check(o.Name, args); err != nil {
+			t.Errorf("%s: the smallest call an agent can make isn't one raio-serverd takes: %v", o.Name, err)
+		}
+		checkNames(t, o.Name, table.Ops[o.Name], spec, "")
+	}
+}
+
+func checkNames(t *testing.T, op string, entry opargs.Op, spec []opArg, path string) {
+	t.Helper()
+	required, optional := entry.Keys(path)
+	for _, a := range spec {
+		name := a.Name
+		if path != "" {
+			name = path + "." + a.Name
+		}
+		if !required[a.Name] && !optional[a.Name] {
+			t.Errorf("%s: the schema names %s, which raio-serverd doesn't take", op, name)
+		}
+		if a.Req && (a.Default != nil || a.Filled) {
+			t.Errorf("%s: %s is required and has a default", op, name)
+		}
+		if required[a.Name] && !a.Req && a.Default == nil && !a.Filled {
+			t.Errorf("%s: raio-serverd requires %s, but the schema neither requires it nor gives it a default", op, name)
+		}
+		if len(a.Items) > zero {
+			checkNames(t, op, entry, a.Items, name)
+		}
+	}
+}
+
+// withDefaults fills what a call left out, at every depth, and never changes what it sent.
+func TestOpDefaults(t *testing.T) {
+	op := opByName("build_binder")
+	args := map[string]any{"exhibits": []any{map[string]any{"grant": "a", "label": "A"}, map[string]any{"kind": "grant", "grant": "b", "label": "B"}},
+		"outputName": "mine.pdf"}
+	withDefaults(args, op.Args)
+	ex := args["exhibits"].([]any)
+	if ex[0].(map[string]any)["kind"] != "grant" || args["outputName"] != "mine.pdf" {
+		t.Fatalf("defaults: %v", args)
+	}
+	if opt, _ := args["options"].(map[string]any); opt == nil || opt["slipSheets"] != false {
+		t.Fatalf("binder options: %v", args["options"])
+	}
+	args["options"].(map[string]any)["slipSheets"] = true
+	again := map[string]any{"exhibits": []any{}}
+	withDefaults(again, op.Args)
+	if again["options"].(map[string]any)["slipSheets"] != false {
+		t.Fatal("a call changed the default another call gets")
+	}
+	p := map[string]any{"inputGrant": "a", "openPassword": "secret"}
+	withDefaults(p, opByName("protect").Args)
+	if p["allowPrinting"] != true || p["allowCopying"] != true {
+		t.Fatalf("protect: %v", p)
 	}
 }
 

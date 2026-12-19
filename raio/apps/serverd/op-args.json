@@ -1,0 +1,83 @@
+{
+  "about": "Every op raio-serverd's POST /ops/{op} accepts (OPS in raio/apps/serverd/src/ops.rs), with the arguments it requires and the ones it takes when given, as raio-serverd parses them. required is the smallest call raio-serverd accepts: every key in it, at any depth, is required. optional lists the other arguments it takes. Values are examples; $file is a PDF in the work folder, $out an output folder and $dir an existing folder. opaque names arguments that are RaioPDF's own objects, passed through as they are and not described key by key here. deny_unknown says raio-serverd refuses a key it doesn't know. raio-serverd's tests check this file against the Rust argument structs, the module's tests check the agent API's op schemas against it, and the acceptance suite's stand-in for raio-serverd refuses any op or call this file doesn't allow.",
+  "ops": {
+    "page_count": {"required": {"grant": "$file"}},
+    "document_facts": {"required": {"grant": "$file"}},
+    "inspect_protection": {"required": {"grant": "$file", "password": ""}},
+    "protect": {
+      "required": {"inputGrant": "$file", "openPassword": "a password", "allowPrinting": true, "allowCopying": true, "output_dir": "$out"},
+      "optional": {"outputName": "protected.pdf"}
+    },
+    "decrypt": {"required": {"grant": "$file", "password": "a password", "output_dir": "$out"}},
+    "extract_pages": {"required": {"grant": "$file", "pageIndexes": [0], "output_dir": "$out"}},
+    "merge": {"required": {"inputGrants": ["$file"], "output_dir": "$out"}},
+    "insert_pages": {"required": {"grant": "$file", "insertGrant": "$file", "atIndex": 0, "output_dir": "$out"}},
+    "replace_page": {"required": {"grant": "$file", "replacementGrant": "$file", "pageIndex": 0, "output_dir": "$out"}},
+    "split_by_max_bytes": {"required": {"grant": "$file", "maxBytes": 1000000, "output_dir": "$out"}},
+    "repair": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "linearize": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "compress": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "scrub_metadata": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "bates_stamp": {
+      "required": {"grant": "$file", "output_dir": "$out", "options": {"prefix": "SAMPLE", "start": 1, "digits": 6, "placement": {"edge": "footer", "align": "right"}}},
+      "opaque": ["options"]
+    },
+    "page_numbers": {
+      "required": {"grant": "$file", "output_dir": "$out", "options": {"startAt": 1, "pageIndexes": "all", "format": "number", "placement": {"edge": "footer", "align": "center"}}},
+      "opaque": ["options"]
+    },
+    "watermark": {
+      "required": {"grant": "$file", "output_dir": "$out", "options": {"text": "DRAFT", "pageIndexes": "all", "orientation": "diagonal"}},
+      "opaque": ["options"]
+    },
+    "sanitize": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "normalize": {"required": {"grant": "$file", "output_dir": "$out"}},
+    "ocr": {
+      "required": {"grant": "$file", "output_dir": "$out"},
+      "optional": {"mode": "skip-text", "pageIndexes": [0], "languages": ["eng"], "deskew": false}
+    },
+    "redact_areas": {
+      "required": {"grant": "$file", "output_dir": "$out", "areas": [{"pageIndex": 0, "x": 10, "y": 10, "w": 50, "h": 20}]},
+      "opaque": ["areas"]
+    },
+    "prepare_filing": {
+      "required": {"grant": "$file", "output_dir": "$out", "plan": {}},
+      "opaque": ["plan"]
+    },
+    "build_binder": {
+      "required": {"grant": "$file", "exhibits": [{"kind": "grant", "grant": "$file", "label": "Exhibit A"}], "options": {"slipSheets": false}, "outputName": "binder.pdf", "output_dir": "$out"},
+      "optional": {"exhibits": [{"description": "A description", "sourceFileName": "exhibit.pdf"}]},
+      "opaque": ["options"]
+    },
+    "apply_edits": {
+      "required": {"grant": "$file", "output_dir": "$out", "payload": {"edits": [{"type": "text"}], "outputName": "edited.pdf"}},
+      "optional": {"payload": {"applyOptions": {}, "flatten": false}},
+      "opaque": ["payload.edits", "payload.applyOptions"]
+    },
+    "status": {"required": {}},
+    "render_template": {
+      "required": {"court": "test/court", "doctype": "opening-brief", "part": "caption", "fields": {}, "output_dir": "$out"},
+      "opaque": ["fields"]
+    },
+    "build_production_set": {
+      "required": {"sources": [{"grant": "$file"}], "output_dir": "$out", "prefix": "SAMPLE", "includeFilenameInIndex": true, "includeIndex": true, "combinedPdf": false, "includeLoadFiles": false, "includeFilenameInPrivilegeLog": true},
+      "optional": {
+        "sources": [{"designation": "CONFIDENTIAL", "designationPages": "1", "custodian": "Avery Sample", "status": "produce", "privilegeAsserted": "Attorney-client privilege", "basis": "A description"}],
+        "start": 1, "digits": 6, "volumeSizeMb": 650, "batesPlacement": {"edge": "footer", "align": "right"}, "designationPlacement": {"edge": "footer", "align": "left"},
+        "stampFontSizePt": 10, "continueFrom": "$dir", "continuationOverrideReason": "A reason", "duplicateHandling": "produce-all", "withheldHandling": "slip-sheet"
+      },
+      "opaque": ["batesPlacement", "designationPlacement"],
+      "deny_unknown": true
+    },
+    "batch_cleanup": {
+      "required": {"inputGrants": ["$file"], "output_dir": "$out", "operations": {"ocrMode": "auto-image-only", "compress": false, "sanitize": false, "scrubMetadata": false, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
+      "optional": {"packId": "testcounty-efiling"}
+    },
+    "build_filing_packet": {
+      "required": {"sources": [{"grant": "$file"}], "output_dir": "$out", "pack": "testcounty-efiling", "layoutMode": "separate-files", "prefixFilenames": true, "selectedStepIds": []},
+      "optional": {"sources": [{"displayName": "Brief"}], "maxFileBytes": 1000000, "maxEnvelopeBytes": 1000000, "splitSizeMb": 25}
+    },
+    "read_production_continuation": {"required": {"directoryGrant": "$dir"}},
+    "diagnostics_scrub_text": {"required": {"text": "a message"}}
+  }
+}

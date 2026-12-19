@@ -453,9 +453,12 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		"replace_page":         {"grant": file, "replacementGrant": other, "pageIndex": 0},
 		"build_binder":         {"grant": doc, "exhibits": []any{map[string]any{"kind": "grant", "grant": other, "label": "Exhibit A"}}},
 		"build_production_set": {"sources": []any{map[string]any{"grant": file}}, "prefix": "SAMPLE"},
-		"batch_cleanup":        {"inputGrants": []any{file}, "operations": map[string]any{}},
-		"build_filing_packet":  {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling"},
-		"render_template":      {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
+		// Every cleanup step, as the schema requires.
+		"batch_cleanup": {"inputGrants": []any{file}, "operations": map[string]any{"ocrMode": "off", "compress": true, "sanitize": false,
+			"scrubMetadata": true, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
+		"build_filing_packet": {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling", "selectedStepIds": []any{"scrub-metadata"}},
+		"apply_edits":         {"grant": doc, "payload": map[string]any{"edits": []any{map[string]any{"type": "text"}}}},
+		"render_template":     {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
 	}
 	var zipID string
 	for i, op := range ops {
