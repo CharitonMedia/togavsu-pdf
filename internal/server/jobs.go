@@ -283,6 +283,9 @@ INSERT INTO jobs (id, user_id, matter_id, kind, name, status, created_at) VALUES
 // startJob enqueues a job inside a backup hold (the enqueue writes a row), then answers
 // 202 with its id, or with ?wait=true waits for the end and answers the result.
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, v viewer, id, kind, name, event, matterID string, docs []string, run jobRun) {
+	if k, ok := r.Context().Value(jobKindKey{}).(string); ok && k != "" {
+		kind = k // the agent API's op lane runs host commands as "op" jobs
+	}
 	done, err := s.begin(r.Context())
 	if err != nil {
 		s.fail(w, r, err)

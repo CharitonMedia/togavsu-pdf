@@ -1,0 +1,1691 @@
+{
+  "components": {
+    "securitySchemes": {
+      "contextToken": {
+        "in": "header",
+        "name": "X-Togavsu-Context-Token",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "title": "PDF",
+    "version": "1.0.0"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/m/pdf/api/config": {
+      "get": {
+        "operationId": "getAppConfig",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The module settings the app reads (default pack, OCR languages, size limits)"
+      }
+    },
+    "/m/pdf/api/diagnostics": {
+      "get": {
+        "operationId": "getDiagnostics",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Scrubbed diagnostics: engine, tools, jobs, work folder (admin)"
+      }
+    },
+    "/m/pdf/api/documents": {
+      "get": {
+        "operationId": "listDocuments",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The viewer's open documents, last used first"
+      },
+      "post": {
+        "operationId": "openDocument",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "file_id": {
+                    "type": "string"
+                  },
+                  "version_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Open a matter file version as a working copy (file_id, version_id optional)"
+      }
+    },
+    "/m/pdf/api/documents/{id}": {
+      "delete": {
+        "operationId": "closeDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Close a document and remove its working copy"
+      },
+      "get": {
+        "operationId": "getDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "One open document"
+      }
+    },
+    "/m/pdf/api/documents/{id}/content": {
+      "get": {
+        "operationId": "readDocumentContent",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The working copy's bytes; send Range for a byte range"
+      }
+    },
+    "/m/pdf/api/documents/{id}/save": {
+      "post": {
+        "operationId": "saveDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)"
+      }
+    },
+    "/m/pdf/api/documents/{id}/save-as": {
+      "post": {
+        "operationId": "saveDocumentAs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)"
+      }
+    },
+    "/m/pdf/api/host/{command}": {
+      "post": {
+        "operationId": "runHostCommand",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "command",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "description": "Hold the request until the job ends and answer its result.",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Running as a job: {\"job_id\"}. Read GET /m/pdf/api/jobs/{id}, or stream GET /m/pdf/api/jobs/{id}/events."
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Run a RaioPDF command with document ids for files (long ones answer 202 with a job id)"
+      }
+    },
+    "/m/pdf/api/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "matter_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The viewer's recent jobs, newest first"
+      }
+    },
+    "/m/pdf/api/jobs/{id}": {
+      "get": {
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "A job's status, progress and result"
+      }
+    },
+    "/m/pdf/api/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Cancel a job"
+      }
+    },
+    "/m/pdf/api/jobs/{id}/events": {
+      "get": {
+        "operationId": "streamJobEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "A job's progress as NDJSON, then its result or error"
+      }
+    },
+    "/m/pdf/api/matters": {
+      "get": {
+        "operationId": "listMatters",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Matters the viewer can see (query filters by number or name)"
+      }
+    },
+    "/m/pdf/api/matters/{matter_id}/files": {
+      "get": {
+        "operationId": "listMatterFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "matter_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "PDFs on a matter (type=all lists every file)"
+      }
+    },
+    "/m/pdf/api/ops": {
+      "get": {
+        "operationId": "listOps",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The engine's operations for agents, each with its input schema"
+      }
+    },
+    "/m/pdf/api/ops/{op}": {
+      "post": {
+        "operationId": "runOp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "enum": [
+                "status",
+                "page_count",
+                "document_facts",
+                "inspect_protection",
+                "protect",
+                "decrypt",
+                "extract_pages",
+                "merge",
+                "insert_pages",
+                "replace_page",
+                "split_by_max_bytes",
+                "repair",
+                "linearize",
+                "compress",
+                "scrub_metadata",
+                "sanitize",
+                "normalize",
+                "bates_stamp",
+                "page_numbers",
+                "watermark",
+                "ocr",
+                "redact_areas",
+                "prepare_filing",
+                "build_binder",
+                "apply_edits",
+                "build_production_set",
+                "batch_cleanup",
+                "build_filing_packet",
+                "read_production_continuation",
+                "render_template"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "description": "Hold the request until the job ends and answer its result.",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "description": "The op's arguments (GET /m/pdf/api/ops): file arguments take document or file ids, and matter_id publishes outputs on a matter.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Running as a job: {\"job_id\"}. Read GET /m/pdf/api/jobs/{id}, or stream GET /m/pdf/api/jobs/{id}/events."
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Run an engine operation; short ones answer at once, the rest answer 202 with a job id"
+      }
+    },
+    "/m/pdf/api/packs": {
+      "get": {
+        "operationId": "listPacks",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Court packs, bundled and firm"
+      },
+      "post": {
+        "operationId": "createFirmPack",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Copy a pack into a firm pack (from, id, name) (admin)"
+      }
+    },
+    "/m/pdf/api/packs/{id}": {
+      "delete": {
+        "operationId": "deleteFirmPack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Remove a firm pack (admin)"
+      },
+      "get": {
+        "operationId": "getPack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "A pack as shipped, with the firm's values for it"
+      }
+    },
+    "/m/pdf/api/packs/{id}/values": {
+      "delete": {
+        "operationId": "resetPackValue",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "pointer",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Reset one firm value to the pack's own (admin)"
+      },
+      "put": {
+        "operationId": "setPackValues",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "items": {
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    },
+                    "value": {}
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Set firm values in a pack: [{pointer, value}] (admin)"
+      }
+    },
+    "/m/pdf/api/prefs": {
+      "get": {
+        "operationId": "getPrefs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The viewer's preferences, with firm defaults for keys they haven't set"
+      }
+    },
+    "/m/pdf/api/prefs/firm": {
+      "get": {
+        "operationId": "listFirmPrefs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Firm default preferences (admin)"
+      }
+    },
+    "/m/pdf/api/prefs/{key}": {
+      "delete": {
+        "operationId": "deletePref",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Clear one of the viewer's preferences"
+      },
+      "put": {
+        "operationId": "putPref",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/plain": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Set one of the viewer's preferences (body: the value as text)"
+      }
+    },
+    "/m/pdf/api/prefs/{key}/firm": {
+      "delete": {
+        "operationId": "deleteFirmPref",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Remove a firm default (admin)"
+      },
+      "put": {
+        "operationId": "publishFirmPref",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Publish the admin's own value as the firm default (stamps, case profiles, binder preset, filing preferences) (admin)"
+      }
+    },
+    "/m/pdf/api/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The module's settings (admin)"
+      },
+      "put": {
+        "operationId": "saveSettings",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Save module settings ({key: value}) (admin)"
+      }
+    },
+    "/m/pdf/api/templates": {
+      "get": {
+        "operationId": "listTemplates",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "formbook courts and document types"
+      }
+    },
+    "/m/pdf/api/templates/render": {
+      "post": {
+        "operationId": "renderTemplate",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "court": {
+                    "type": "string"
+                  },
+                  "doctype": {
+                    "type": "string"
+                  },
+                  "fields": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "part": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Render a caption or cover page as an unsaved document"
+      }
+    },
+    "/m/pdf/api/tools": {
+      "get": {
+        "operationId": "listTools",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "RaioPDF's tools for agents, each with its input schema (file fields take document or file ids)"
+      }
+    },
+    "/m/pdf/api/tools/{tool}": {
+      "get": {
+        "operationId": "getTool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "enum": [
+                "add_comment",
+                "batch_cleanup",
+                "bates_stamp",
+                "bates_stamp_folder",
+                "build_cover_page",
+                "build_exhibit_binder",
+                "build_filing_packet",
+                "build_production_set",
+                "compress_pdf",
+                "detect_authorities",
+                "extract_pages",
+                "highlight_text",
+                "locate_text",
+                "merge_pdfs",
+                "ocr_pdf",
+                "page_numbers",
+                "pdf_page_count",
+                "prepare_for_filing",
+                "raiopdf_diagnostics",
+                "raiopdf_health",
+                "redact_terms",
+                "remove_encryption",
+                "rotate_pages",
+                "sanitize_pdf",
+                "scrub_metadata",
+                "split_pdf",
+                "strikethrough_text",
+                "underline_text"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "One tool with its input and output schema"
+      },
+      "post": {
+        "operationId": "runTool",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "enum": [
+                "add_comment",
+                "batch_cleanup",
+                "bates_stamp",
+                "bates_stamp_folder",
+                "build_cover_page",
+                "build_exhibit_binder",
+                "build_filing_packet",
+                "build_production_set",
+                "compress_pdf",
+                "detect_authorities",
+                "extract_pages",
+                "highlight_text",
+                "locate_text",
+                "merge_pdfs",
+                "ocr_pdf",
+                "page_numbers",
+                "pdf_page_count",
+                "prepare_for_filing",
+                "raiopdf_diagnostics",
+                "raiopdf_health",
+                "redact_terms",
+                "remove_encryption",
+                "rotate_pages",
+                "sanitize_pdf",
+                "scrub_metadata",
+                "split_pdf",
+                "strikethrough_text",
+                "underline_text"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "description": "Hold the request until the job ends and answer its result.",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "description": "The tool's input fields (GET /m/pdf/api/tools/{tool}): file fields take document or file ids, and matter_id (with an optional output_name) says where outputs are published.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "job_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Running as a job: {\"job_id\"}. Read GET /m/pdf/api/jobs/{id}, or stream GET /m/pdf/api/jobs/{id}/events."
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Run a RaioPDF tool; outputs are published on matter_id and come back as core file ids"
+      }
+    },
+    "/m/pdf/api/uploads": {
+      "post": {
+        "operationId": "startUpload",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Start a chunked upload of a local PDF (name, size)"
+      }
+    },
+    "/m/pdf/api/uploads/{upload_id}": {
+      "delete": {
+        "operationId": "abortUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Abort an upload"
+      },
+      "put": {
+        "operationId": "putUploadChunk",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Send one chunk at the bytes received so far (X-Upload-Offset or offset)"
+      }
+    },
+    "/m/pdf/api/uploads/{upload_id}/finish": {
+      "post": {
+        "operationId": "finishUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Finish an upload: an unsaved document with no source file"
+      }
+    }
+  }
+}

@@ -32,6 +32,18 @@ var packageFS embed.FS
 //go:embed pages
 var pagesFS embed.FS
 
+// toolListing is RaioPDF's MCP tools/list answer (every tool with its input and output
+// schema), checked against the MCP server itself by
+// raio/apps/mcp/test/togavsuToolListing.test.ts.
+//
+//go:embed raio/apps/mcp/togavsu-tool-listing.json
+var toolListing []byte
+
+// ToolListing returns RaioPDF's MCP tool listing: {"tools": [{name, title, description,
+// inputSchema, outputSchema, annotations}]}, the schemas as the MCP server advertises
+// them (absolute paths). The agent API rewrites the path fields as file references.
+func ToolListing() []byte { return append([]byte(nil), toolListing...) }
+
 // Files returns the package directory's own files (manifest, pending.yaml, migrations)
 // by package path, read the way the kit reads a package directory.
 func Files() (map[string][]byte, error) {
