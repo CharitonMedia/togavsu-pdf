@@ -172,21 +172,53 @@ help:
         These templates come from formbook. formbook marks every court as checked by machine, not reviewed by a lawyer. Check the result against your court's rules before you file.
     - id: agents
       title: Agents
-      keywords: [api, openapi, agent, endpoint, json]
+      keywords: [api, openapi, agent, endpoint, json, tools, ops, mcp]
       covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/matter]
       body: |
-        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. Inputs name core files by id; outputs are core file ids on the matter you name.
+        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role, matter walls and attorney-only files.
 
-        Ask the person for legal choices (the court, a size limit, the Bates prefix, what to withhold) instead of guessing.
+        **Files in, files out.** Name a PDF by the id of one of your open documents or by a core file id. Name the matter for outputs with `matter_id`. Outputs are published on that matter as core files, and the answer gives their file ids. Paths are never taken or given back.
 
-        Long calls answer `202` with a job id. Read `GET /m/pdf/api/jobs/{id}`, stream progress as NDJSON from `GET /m/pdf/api/jobs/{id}/events`, cancel with `POST /m/pdf/api/jobs/{id}/cancel`, or add `?wait=true` to wait for the result.
+        **Tools.** `GET /m/pdf/api/tools` lists RaioPDF's 28 tools, each with its input schema. Run one with `POST /m/pdf/api/tools/{tool}` and the tool's fields. A tool that writes also takes `matter_id` and, if you like, `output_name`. The answer keeps RaioPDF's fields with each output as a file id, plus `published`: each output's `file_id`, `name` and `document_id`, a working copy you can pass to the next call. Production sets, batch cleanup and filing packets also publish one ZIP of the package (`package_zip`).
+
+        **Ops.** `GET /m/pdf/api/ops` lists the engine's operations: watermark, protect, normalize, repair, linearize, insert and replace pages, area redaction, apply edits (annotations, form fill and flatten), Prepare for Filing plans, binders, productions and more. Run one with `POST /m/pdf/api/ops/{op}` and the arguments it lists. File arguments take document or file ids. With `matter_id` the outputs are published on the matter. Without it they come back as unsaved document ids, which you can pass on or publish with Save As.
+
+        **Jobs.** Long calls answer `202` with a job id. Read `GET /m/pdf/api/jobs/{id}`, stream progress as NDJSON from `GET /m/pdf/api/jobs/{id}/events`, cancel with `POST /m/pdf/api/jobs/{id}/cancel`, or add `?wait=true` to wait for the result.
+
+        **Court packs.** A filing tool with no pack named uses the setting **Court pack chosen first**. A pack the firm changed, or a firm pack, is refused in the tool lane with `FIRM_PACK_VALUES` rather than run on rules the firm didn't choose. Use Prepare for Filing in the app for those.
+
+        **Passwords** for protect, decrypt and remove encryption go in the request body only. They are never logged or stored.
+
+        **Ask the person** for legal choices (the court, a size limit, the Bates prefix and starting number, designations, what to redact, what to withhold) instead of guessing. The attorney has the final word: report what was checked, what wasn't, and what the tools flagged.
+
+        Example: make a matter file searchable and publish the copy on its matter.
+
+        ```
+        POST /m/pdf/api/tools/ocr_pdf?wait=true
+        X-Togavsu-Context-Token: <token>
+        Content-Type: application/json
+
+        {"input": "<file id>", "matter_id": "<matter id>", "output_name": "Searchable copy.pdf"}
+        ```
+
+        The answer looks like `{"ok": true, "output": "<new file id>", "verifiedPages": 3, "garbledPages": 0, "published": [{"file_id": "<new file id>", "name": "Searchable copy.pdf", "document_id": "<document id>"}]}`.
+
+        Workflows:
+
+        - **E-filing prep:** ask which court and the portal's size limit. Run `prepare_for_filing` with `input` and `pack` and note every warning and its rule. Then `build_filing_packet` with `sources` and `matter_id` (and `splitSizeMb` and `maxFileBytes` for the limit). Upload the parts in order and check each one's size.
+        - **Verified redaction:** get the exact terms. Make sure the pages have searchable text (run `ocr_pdf` first on a scan). Run `redact_terms`; it writes nothing unless no term survives. Confirm with `locate_text` on the output.
+        - **Bates:** `bates_stamp` for one document, `bates_stamp_folder` for one continuous sequence over several. Ask for the prefix and the starting number.
+        - **Productions:** `build_production_set` with the sources in order, the prefix and each source's designation and status. The privilege log is a draft for the attorney to finish. To continue an earlier production, pass its package ZIP's file id as `continueFrom`. Outputs are attorney-only while that setting is on.
+        - **Binders:** `build_exhibit_binder` with `main` and `exhibits`, each `{path, label}` with path a document or file id. `build_cover_page` makes a caption page; the `render_template` op renders a formbook court template.
 
         Endpoints by operationId:
 
         - Pickers: `listMatters` (GET /api/matters), `listMatterFiles` (GET /api/matters/{matter_id}/files)
         - Documents: `openDocument` (POST /api/documents), `listDocuments` (GET /api/documents), `getDocument` (GET /api/documents/{id}), `readDocumentContent` (GET /api/documents/{id}/content, with Range), `saveDocument` (POST /api/documents/{id}/save), `saveDocumentAs` (POST /api/documents/{id}/save-as), `closeDocument` (DELETE /api/documents/{id})
         - Uploads: `startUpload` (POST /api/uploads), `putUploadChunk` (PUT /api/uploads/{upload_id}), `finishUpload` (POST /api/uploads/{upload_id}/finish), `abortUpload` (DELETE /api/uploads/{upload_id})
-        - Tools and operations: `runHostCommand` (POST /api/host/{command}); the engine itself is at `/api/engine/`
+        - Tools: `listTools` (GET /api/tools), `getTool` (GET /api/tools/{tool}), `runTool` (POST /api/tools/{tool})
+        - Ops: `listOps` (GET /api/ops), `runOp` (POST /api/ops/{op})
+        - App commands: `runHostCommand` (POST /api/host/{command}), what the PDF app itself calls; the engine itself is at `/api/engine/`
         - Jobs: `listJobs` (GET /api/jobs), `getJob` (GET /api/jobs/{id}), `streamJobEvents` (GET /api/jobs/{id}/events), `cancelJob` (POST /api/jobs/{id}/cancel)
         - Preferences: `getPrefs` (GET /api/prefs), `putPref` (PUT /api/prefs/{key}), `deletePref` (DELETE /api/prefs/{key}), `listFirmPrefs` (GET /api/prefs/firm), `publishFirmPref` (PUT /api/prefs/{key}/firm), `deleteFirmPref` (DELETE /api/prefs/{key}/firm)
         - Court packs: `listPacks` (GET /api/packs), `getPack` (GET /api/packs/{id}), `setPackValues` (PUT /api/packs/{id}/values), `resetPackValue` (DELETE /api/packs/{id}/values), `createFirmPack` (POST /api/packs), `deleteFirmPack` (DELETE /api/packs/{id})

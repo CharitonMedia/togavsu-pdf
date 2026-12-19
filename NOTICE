@@ -69,3 +69,6 @@ What we changed
              enable gate still off for one-shot; the engine host is disposed after each run.
              New test/oneShotTools.test.ts.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
+  raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
+             module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when
+             the file and the server's own listing differ. No RaioPDF code changed.
