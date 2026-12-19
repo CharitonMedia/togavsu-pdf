@@ -162,7 +162,7 @@ Per-user preferences (stamp designs, case profiles, filing preferences, binder p
 - **App page** `/m/pdf/app/`: RaioPDF's UI with the web host adapter.
 - **Admin pages:** settings, packs (view, change, reset, add firm pack), firm default stamp designs and case profiles, scrubbed diagnostics (RaioPDF's `diagnostics_scrub_text` policy).
 - **Help pages:** Overview; Opening and saving; Prepare for Filing and court packs (including how firm settings change a rule); Redaction (what verified redaction does and doesn't promise, from RaioPDF's help); Bates and productions; Exhibits and binders; Court templates (with formbook's not-reviewed notice); Agents; About and credits (section 2). RaioPDF's 42 in-app help articles stay inside the app, with references to desktop-only features edited out.
-- **Roles:** admin, attorney and staff use the module. Accountant and client get 404, like discovery. Matter walls and attorney-only files are enforced by the core on every file read, and the module re-checks the viewer on every workspace document.
+- **Roles:** admin, attorney and staff use the module. Accountant and client get 404, like discovery. Every signed-in admin, attorney and staff user reaches every matter. Attorney-only files are enforced by the core on every file read, and the module re-checks the viewer on every workspace document.
 - **Scopes:** `matters:read`, `files:read`, `files:write`, `settings:read`, `module_settings:write` (admin pack and firm-default saves), `users:directory` (names on firm-setting citations), `help:read` if the pinned core requires it for help pages. `network: []`: the module never reaches the internet.
 
 ## 10. Image
@@ -211,7 +211,7 @@ Heavy local checks during the build (image builds, scans, long acceptance runs) 
 Each has positive and failure-path tests in the acceptance suite, the container smoke test or the browser smoke test.
 
 - MOD-PDF-01 The package installs on the pinned core with every scope approved; accountant and client get 404 on every page and endpoint.
-- MOD-PDF-02 Opening a matter PDF makes a workspace document; another user's id, a walled matter, and an attorney-only file for staff are refused.
+- MOD-PDF-02 Opening a matter PDF makes a workspace document; another user's id and an attorney-only file for staff are refused.
 - MOD-PDF-03 Range reads return the right bytes for the large-document lane.
 - MOD-PDF-04 Save writes a new version; Save As publishes a new file on the chosen matter; the source version is unchanged.
 - MOD-PDF-05 Every one of the 28 MCP tools runs through `/api/tools/{tool}` with core file ids and returns RaioPDF's result fields with core file ids for outputs.

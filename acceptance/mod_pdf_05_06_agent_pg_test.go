@@ -282,7 +282,6 @@ func TestToolRefusals(t *testing.T) {
 	mine := k.seedPDF(coretest.Staff, k.Open, "mine.pdf", synthPDF(1, "mine"), false)
 	theirs := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "theirs.pdf", synthPDF(1, "theirs"), false))["id"].(string)
 	attorneyOnly := k.seedPDF(coretest.Attorney, k.Open, "attorney-only.pdf", synthPDF(1, "privileged"), true)
-	walled := k.seedPDF(coretest.Admin, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)
 	before := len(k.fake.allBodies())
 	for what, c := range map[string]struct {
 		args map[string]any
@@ -290,8 +289,6 @@ func TestToolRefusals(t *testing.T) {
 	}{
 		"another user's document":       {map[string]any{"input": theirs, "matter_id": k.Open}, http.StatusNotFound},
 		"an attorney-only file":         {map[string]any{"input": attorneyOnly, "matter_id": k.Open}, http.StatusNotFound},
-		"a walled matter's file":        {map[string]any{"input": walled, "matter_id": k.Open}, http.StatusNotFound},
-		"outputs on a walled matter":    {map[string]any{"input": mine, "matter_id": k.Walled}, http.StatusNotFound},
 		"no output matter":              {map[string]any{"input": mine}, http.StatusUnprocessableEntity},
 		"an output path":                {map[string]any{"input": mine, "matter_id": k.Open, "output": "/tmp/claude-pdf-out.pdf"}, http.StatusUnprocessableEntity},
 		"a work folder path":            {map[string]any{"input": k.work + "/docs/x/document.pdf", "matter_id": k.Open}, http.StatusUnprocessableEntity},
@@ -571,7 +568,6 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	}
 	// Refusals.
 	staff := k.ctx(coretest.Staff, "")
-	walled := k.seedPDF(coretest.Admin, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)
 	for what, c := range map[string]struct {
 		op   string
 		args map[string]any
@@ -579,7 +575,6 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	}{
 		"an unknown op":            {"no_such_op", map[string]any{}, http.StatusNotFound},
 		"another user's document":  {"compress", map[string]any{"grant": doc}, http.StatusNotFound},
-		"a walled matter's file":   {"compress", map[string]any{"grant": walled}, http.StatusNotFound},
 		"a builder with no matter": {"build_binder", map[string]any{"grant": file}, http.StatusUnprocessableEntity},
 		"an output location":       {"compress", map[string]any{"grant": file, "output_dir": "/tmp"}, http.StatusUnprocessableEntity},
 		"a work folder path":       {"compress", map[string]any{"grant": k.work + "/docs/x/document.pdf"}, http.StatusUnprocessableEntity},

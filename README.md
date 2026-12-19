@@ -13,7 +13,7 @@ This module is built on the work of others, and we are grateful for it.
 
 ## Agents
 
-Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in [`docs/openapi.json`](docs/openapi.json) (the module serves the same document at `/m/pdf/api/openapi.json`). An agent sends a Togavsu context token in `X-Togavsu-Context-Token` and gets exactly what the person behind the token gets: the same role, matter walls and attorney-only files.
+Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in [`docs/openapi.json`](docs/openapi.json) (the module serves the same document at `/m/pdf/api/openapi.json`). An agent sends a Togavsu context token in `X-Togavsu-Context-Token` and gets exactly what the person behind the token gets: the same role and attorney-only files.
 
 - `GET /m/pdf/api/tools` lists RaioPDF's 28 tools with their input schemas; `POST /m/pdf/api/tools/{tool}` runs one.
 - `GET /m/pdf/api/ops` lists the engine's operations; `POST /m/pdf/api/ops/{op}` runs one.
