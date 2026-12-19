@@ -102,6 +102,9 @@ export interface TogavsuAutosave {
   discard(key: string): Promise<void>;
   /** Looks for autosaved work when a document is opened, for `takeRestore`. */
   noteOpened(doc: WorkspaceDocument): Promise<void>;
+  // Togavsu: claim restored workspace documents until their tab closes.
+  claimRecovery(id: string, takeOver: boolean): Promise<void>;
+  releaseRecovery(id: string): void;
   /** The autosaved work found when the document was opened, once. */
   takeRestore(documentId: string): AutosaveRestore | null;
   /** Stops listening for page hide and stops waiting sends (tests). */
@@ -162,6 +165,14 @@ export function createTogavsuAutosave(
   const restores = new Map<string, AutosaveRestore>();
   /** Workspace documents open in tabs (setOpenDocuments). */
   let openIds = new Set<string>();
+  // Togavsu: one opaque coordination ID per frame. Claims don't expire.
+  const tabId = globalThis.crypto.randomUUID();
+  const claims = new Set<string>();
+  function releaseRecovery(id: string) {
+    if (claims.delete(id)) {
+      void api.releaseRecovery(id, tabId).catch(() => undefined);
+    }
+  }
   /** The copy that stands in for a workspace document (an op output reopened in memory). */
   const standIns = new Map<string, string>();
   /** Removals that failed and wait to be tried again. */
@@ -421,8 +432,12 @@ export function createTogavsuAutosave(
       void flushAll({ keepalive: true });
     }
   };
-  const onPageHide = () => {
+  const onPageHide = (event: PageTransitionEvent) => {
     void flushAll({ keepalive: true });
+    // Togavsu: a page in the back/forward cache still has its open tabs.
+    if (!event.persisted) {
+      for (const id of claims) releaseRecovery(id);
+    }
   };
   const target = options.target === undefined
     ? (typeof window !== "undefined" ? window : null)
@@ -553,7 +568,12 @@ export function createTogavsuAutosave(
       to.takenFrom.push(fromKey);
     },
     setOpenDocuments(keys) {
-      openIds = new Set(keys.map((key) => documentIdFor(key) ?? key));
+      const next = new Set(keys.map((key) => documentIdFor(key) ?? key));
+      // Togavsu: release only claims that belonged to a committed open tab.
+      for (const id of openIds) {
+        if (!next.has(id)) releaseRecovery(id);
+      }
+      openIds = next;
     },
     isCopyKey(key) {
       return key.startsWith(COPY_PREFIX);
@@ -614,6 +634,15 @@ export function createTogavsuAutosave(
       return outcome.result;
     },
     discard,
+    // Togavsu: after an explicit takeover, a later release from the old tab
+    // can't remove the new tab's claim.
+    async claimRecovery(id, takeOver) {
+      if (!claims.has(id) || takeOver) {
+        await api.claimRecovery(id, tabId, takeOver);
+        claims.add(id);
+      }
+    },
+    releaseRecovery,
     async noteOpened(doc) {
       const dirty = Boolean(doc.dirty);
       if (!dirty && !doc.has_draft) {

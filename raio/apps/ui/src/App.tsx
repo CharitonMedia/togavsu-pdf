@@ -2206,6 +2206,8 @@ export function App() {
         protectionFacts?: PdfProtectionFacts | null;
         protectedSourceGrant?: FileGrant | null;
         inheritProtection?: boolean;
+        // Togavsu: the workspace document a replacement page operation used.
+        recoveryFrom?: FileGrant;
       } = {},
     ): Promise<OpenFileResult> => {
       const inheritProtection = options.inheritProtection ?? !options.openInNewTab;
@@ -2236,6 +2238,16 @@ export function App() {
         return releaseStaleOutput();
       }
 
+      // Togavsu: record the link before switching away releases the source grant.
+      const host = options.recoveryFrom ? togavsuHostOrNull() : null;
+      const recoveredOutput = Boolean(host && options.recoveryFrom);
+      if (host && options.recoveryFrom) {
+        await host.rememberRecoveryOutput(output.outputGrant, options.recoveryFrom);
+        if (!isCurrentDocument(expected.openToken, expected.generation)) {
+          return releaseStaleOutput();
+        }
+      }
+
       // The in-memory reopen (openDocumentFile) always replaces the active tab.
       // For a NEW independent document (openInNewTab) that would clobber an open
       // doc, so skip it and use the streamed open below, which supports new-tab.
@@ -2253,7 +2265,7 @@ export function App() {
           {
             bytes: plan.bytes,
             name: output.name,
-            path: null,
+            path: recoveredOutput ? output.outputGrant : null,
           },
           {
             // KEEP the op's output file as the doc's temp backing (it already
@@ -2261,7 +2273,7 @@ export function App() {
             // native path. It stays clean (no `markDirty`) but temp-backed-
             // unsaved, so Close still prompts to save. Released on
             // close/replace/mutation/Save As.
-            tempBackingGrant: output.outputGrant,
+            ...(recoveredOutput ? { markDirty: true } : { tempBackingGrant: output.outputGrant }),
             ...(protectionSource ? { protectionSource } : {}),
             ...(protectionFacts ? { protectionFacts } : {}),
             ...(protectedSourceGrant ? { protectedSourceGrant } : {}),
@@ -2292,7 +2304,7 @@ export function App() {
         },
         {
           openInNewTab: options.openInNewTab ?? false,
-          ...(options.markDirty ? { markDirty: true } : {}),
+          ...(options.markDirty || recoveredOutput ? { markDirty: true } : {}),
           ...(protectionSource ? { protectionSource } : {}),
           ...(protectionFacts ? { protectionFacts } : {}),
           ...(protectedSourceGrant ? { protectedSourceGrant } : {}),
@@ -4150,10 +4162,16 @@ export function App() {
         }
       }
       const markDirty = options.markDirty ? { markDirty: true } : {};
+      // Togavsu: a failed open must not keep a recovery claim.
+      const releaseFailedRecovery = (opened: boolean) => {
+        const grant = source.kind === "memory" ? source.path : source.kind === "rangeGrant" ? source.grant : null;
+        if (!opened && grant) host?.autosave.releaseRecovery(grant);
+        return opened;
+      };
       if (source.kind === "memory") {
-        return openOpenedFile(source, { openInNewTab: true, ...markDirty }) ?? Promise.resolve(false);
+        return (openOpenedFile(source, { openInNewTab: true, ...markDirty }) ?? Promise.resolve(false)).then(releaseFailedRecovery);
       }
-      return openStreamedSource(source, { openInNewTab: true, ...markDirty }).then((result) => result.status === "opened");
+      return openStreamedSource(source, { openInNewTab: true, ...markDirty }).then((result) => releaseFailedRecovery(result.status === "opened"));
     },
     [documentTabs, handleTabSelected, openOpenedFile, openStreamedSource],
   );
@@ -5825,7 +5843,7 @@ export function App() {
         const reopened = await openPathOpOutput(output, {
           openToken: sourceOpenToken,
           generation: sourceGeneration,
-        });
+        }, { recoveryFrom: grant });
         return reopened.status === "opened";
       } catch (error) {
         if (isCurrentDocument(sourceOpenToken, sourceGeneration)) {
@@ -5860,7 +5878,7 @@ export function App() {
         const reopened = await openPathOpOutput(output, {
           openToken: sourceOpenToken,
           generation: sourceGeneration,
-        });
+        }, { recoveryFrom: grant });
         return reopened.status === "opened";
       } catch (error) {
         if (isCurrentDocument(sourceOpenToken, sourceGeneration)) {
@@ -5896,7 +5914,7 @@ export function App() {
         const reopened = await openPathOpOutput(output, {
           openToken: sourceOpenToken,
           generation: sourceGeneration,
-        });
+        }, { recoveryFrom: grant });
 
         if (reopened.status !== "opened" && isCurrentDocument(sourceOpenToken, sourceGeneration)) {
           setError(

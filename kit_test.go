@@ -50,7 +50,7 @@ func TestPackageInstallsOnPinnedCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pkg.Manifest.ID != ID || pkg.Manifest.Version != Version || len(ms) != 1 {
+	if pkg.Manifest.ID != ID || pkg.Manifest.Version != Version || len(ms) != 2 {
 		t.Fatalf("checked %s %s with %d migrations", pkg.Manifest.ID, pkg.Manifest.Version, len(ms))
 	}
 	if pkg.Manifest.Container.DataDir != "/var/lib/togavsu-pdf" || pkg.Manifest.Container.Quiesce != "/quiesce" {

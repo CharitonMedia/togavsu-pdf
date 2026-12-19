@@ -63,12 +63,18 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	ddl, err := os.ReadFile(filepath.Join("..", "..", "package", "migrations", "0001_schema.sql"))
+	migrations, err := filepath.Glob(filepath.Join("..", "..", "package", "migrations", "*.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
+	for _, migration := range migrations {
+		ddl, err := os.ReadFile(migration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(ddl)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s, err := New(Config{DB: db, WorkRoot: t.TempDir(), NoBackground: true})
 	if err != nil {
