@@ -295,16 +295,42 @@ func (s *smoke) contextToken(who string) string {
 	return tok
 }
 
-// raw calls the module through the core's /m/pdf/ route as the attorney, with the
-// context token in X-Togavsu-Context-Token, as an agent does.
-func (s *smoke) raw(method, path string, body []byte, headers ...string) coretest.Resp {
+// resp is a module answer.
+type resp struct {
+	Code int
+	Body string
+}
+
+// raw calls the module through the core's /m/pdf/ route the way an agent (or the app in
+// its opaque-origin frame) does: the attorney's context token in X-Togavsu-Context-Token
+// and no session cookie, so the core asks for no CSRF token.
+func (s *smoke) raw(method, path string, body []byte, headers ...string) resp {
 	s.t.Helper()
-	u := s.c.As(coretest.Attorney)
-	h := append([]string{"X-Togavsu-Context-Token", s.ctx}, headers...)
+	var rd io.Reader
 	if body != nil {
-		h = append(h, "Content-Type", "application/json")
+		rd = bytes.NewReader(body)
 	}
-	return u.Raw(method, "/m/"+moduleID+path, body, h...)
+	req, err := http.NewRequest(method, s.c.URL+"/m/"+moduleID+path, rd)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set(coretest.ContextHeader, s.ctx)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return resp{Code: res.StatusCode, Body: string(b)}
 }
 
 func (s *smoke) call(method, path string, body any, codes ...int) map[string]any {
