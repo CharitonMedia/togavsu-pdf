@@ -21,8 +21,11 @@ export POSTGRES_PASSWORD
 echo "::add-mask::$POSTGRES_PASSWORD"
 
 # -e POSTGRES_PASSWORD with no value passes it from this environment, so it isn't on the
-# docker command line.
-docker run -d --name "$name" -e POSTGRES_PASSWORD -p 5432:5432 "$image" >/dev/null
+# docker command line. The core's install keeps modules apart with prepared transactions,
+# a setting that takes a server start (it refuses an install until it's on), and the
+# acceptance suite opens many connections at once.
+docker run -d --name "$name" -e POSTGRES_PASSWORD -p 5432:5432 "$image" \
+  postgres -c max_prepared_transactions=100 -c max_connections=200 >/dev/null
 
 # The image's first-start setup runs a server on the Unix socket only, so a TCP check
 # answers only once the real server is up. Stop if the container exits.

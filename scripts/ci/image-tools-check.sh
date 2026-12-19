@@ -28,7 +28,7 @@ if touch "$P/.write-test" 2>/dev/null; then fail "the payload is writable by the
 echo "== notices"
 d=/usr/share/togavsu-pdf
 for f in NOTICE LICENSE SOURCE.md RAIOPDF-LICENSE-NOTICES.txt licenses/raiopdf/LICENSE \
-  licenses/raiopdf/THIRD-PARTY.md licenses/raiopdf/AGPL-3.0.txt licenses/formbook/LICENSE; do
+  licenses/raiopdf/THIRD-PARTY.md licenses/raiopdf/AGPL-3.0.txt licenses/formbook/LICENSE licenses/cmarker-LICENSE; do
   [ -s "$d/$f" ] || fail "$d/$f is missing or empty"
 done
 grep -q "Macrify" "$d/NOTICE" && grep -q "github.com/davidawad/formbook" "$d/NOTICE" || fail "NOTICE does not credit RaioPDF and formbook"
@@ -36,18 +36,21 @@ grep -Eq '^- Commit: [0-9a-f]{40}$' "$d/SOURCE.md" || fail "SOURCE.md does not n
 grep -q 'Ghostscript is licensed under the GNU Affero' "$d/SOURCE.md" || fail "SOURCE.md has no Ghostscript source offer"
 grep -q '| ghostscript |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
 grep -q '| ocrmypdf | 17.8.0 |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Python packages"
+grep -q 'The Typst package cmarker 0.1.10 (' "$d/SOURCE.md" || fail "SOURCE.md does not list the cmarker Typst package"
 
 echo "== versions"
 v=$("$P/jre/bin/java" -version 2>&1 | head -1); echo "java: $v"; want "$v" '"25\.0\.3"' "Temurin JRE"
 v=$("$P/mcp/node/bin/node" --version); echo "node: $v"; want "$v" '^v24\.18\.0$' "Node runtime"
 [ ! -e "$P/mcp/node/bin/npm" ] || fail "npm is in the runtime"
 v=$("$P/typst/typst" --version); echo "typst: $v"; want "$v" '^typst 0\.15\.1( |$)' "Typst"
+[ -f "$P/typst/packages/preview/cmarker/0.1.10/plugin.wasm" ] || fail "the cmarker Typst package formbook imports is missing"
 v=$("$P/ocr/ocrmypdf" --version 2>&1); echo "ocrmypdf: $v"; want "$v" '^17\.8\.0$' "OCRmyPDF"
 echo "gs: $("$P/ocr/gs/bin/gs" --version)"
 echo "qpdf: $("$P/ocr/qpdf/bin/qpdf" --version | head -1)"
 echo "tesseract: $("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | head -1)"
 TESSDATA_PREFIX="$P/ocr/tesseract/share/tessdata" "$P/ocr/tesseract/bin/tesseract" --list-langs 2>&1 | grep -qx eng || fail "tesseract has no eng language data"
 [ -f "$P/engine/stirling.jar" ] || fail "stirling.jar is missing"
+[ -s "$P/rules/data/packs.manifest.json" ] && [ -s "$P/rules/data/missouri-efiling.json" ] || fail "the bundled court packs are missing from $P/rules/data"
 grep -q '^platform=linux-x64$' "$P/engine/stirling.jar.source" || fail "stirling.jar is not the linux-x64 build"
 echo "stirling: $(tr '\n' ' ' < "$P/engine/stirling.jar.source")"
 

@@ -24,11 +24,9 @@ use engine_sidecar_core::path_ops as core_ops;
 use engine_sidecar_core::path_ops::{OpResult, PathOpError, PathOpsToolchain};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
-    io::Read,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -42,16 +40,19 @@ use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
 use crate::range_read::large_doc_threshold_bytes;
+// Togavsu: these helpers moved to engine-sidecar-core so apps/serverd shares them.
 use crate::FileGrants;
+pub use engine_sidecar_core::op_support::ERR_FILE_CHANGED;
+pub(crate) use engine_sidecar_core::op_support::{
+    ensure_unchanged, sha256_file, snapshot, InputSnapshot,
+};
+use engine_sidecar_core::op_support::{
+    format_node_one_shot_error, materialize_apply_edit_temp_files, node_lane_max_bytes,
+    node_lane_timeout, node_options_heap_arg, output_name, safe_pdf_output_name, NodeOneShotError,
+    NODE_LANE_HEAP_MB,
+};
 
-const NODE_LANE_MAX_BYTES_ENV: &str = "RAIOPDF_NODE_LANE_MAX_BYTES";
-const DEFAULT_NODE_LANE_MAX_BYTES: u64 = 400 * 1024 * 1024;
-const NODE_LANE_HEAP_MB: u64 = 8192;
 const NODE_LANE_SECURITY_FLAG: &str = crate::mcp::NODE_SECURITY_FLAG;
-
-/// The input file changed on disk while the op ran (typed like Phase 1's
-/// range-read snapshot error so the UI can share the "reopen it" message).
-pub const ERR_FILE_CHANGED: &str = "FILE_CHANGED";
 
 /// Directory name under app data where every per-op temp dir lives.
 pub const PATH_OPS_DIR: &str = "path-ops";
@@ -221,19 +222,8 @@ fn prune_expired_protected_targets(
     });
 }
 
-/// All `PrepPlanStepId`s from `packages/rules`, whether or not an op
-/// implements them. The status response maps each one to its registered op
-/// (or null), which is what makes the checklist rule closed-form [R7-1].
-const ALL_FILING_STEPS: &[&str] = &[
-    "remove-encryption",
-    "normalize-pages",
-    "sanitize-content",
-    "scrub-metadata",
-    "make-searchable",
-    "flatten-forms",
-    "convert-pdfa",
-    "split-by-size",
-];
+// Togavsu: ALL_FILING_STEPS moved to engine-sidecar-core (op_support).
+use engine_sidecar_core::op_support::ALL_FILING_STEPS;
 
 // ---------------------------------------------------------------------------
 // Response shapes
@@ -405,15 +395,8 @@ struct BuildBinderOneShotInput {
 #[serde(rename_all = "camelCase")]
 struct BuildBinderOneShotOutput {
     ok: bool,
-    error: Option<BuildBinderOneShotError>,
+    error: Option<NodeOneShotError>,
     output: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct BuildBinderOneShotError {
-    code: Option<String>,
-    message: String,
-    action: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -439,7 +422,7 @@ struct ApplyEditsOneShotInput {
 #[serde(rename_all = "camelCase")]
 struct ApplyEditsOneShotOutput {
     ok: bool,
-    error: Option<BuildBinderOneShotError>,
+    error: Option<NodeOneShotError>,
     output: Option<String>,
 }
 
@@ -755,36 +738,6 @@ impl Drop for OpWorkDir {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct InputSnapshot {
-    len: u64,
-    modified: Option<SystemTime>,
-}
-
-fn node_lane_max_bytes() -> u64 {
-    std::env::var(NODE_LANE_MAX_BYTES_ENV)
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(DEFAULT_NODE_LANE_MAX_BYTES)
-}
-
-fn node_lane_timeout(input_size_bytes: u64) -> Duration {
-    let chunks = input_size_bytes.div_ceil(50 * 1024 * 1024);
-    Duration::from_secs(60 + chunks * 15)
-}
-
-fn node_options_heap_arg() -> String {
-    // Only the lane-specific heap cap lives here; the security flag is owned
-    // by the one-shot spawn choke point (`mcp::one_shot_node_options`), which
-    // appends it to whatever this produces.
-    let heap = format!("--max-old-space-size={NODE_LANE_HEAP_MB}");
-    match std::env::var("NODE_OPTIONS") {
-        Ok(existing) if !existing.trim().is_empty() => format!("{existing} {heap}"),
-        _ => heap,
-    }
-}
-
 fn path_to_utf8(path: PathBuf, label: &str) -> OpResult<String> {
     path.into_os_string()
         .into_string()
@@ -792,47 +745,6 @@ fn path_to_utf8(path: PathBuf, label: &str) -> OpResult<String> {
             code: core_ops::ERR_INVALID_INPUT,
             message: format!("{label} path is not valid UTF-8"),
         })
-}
-
-fn format_node_one_shot_error(op: &str, error: Option<BuildBinderOneShotError>) -> PathOpError {
-    let Some(error) = error else {
-        return PathOpError {
-            code: core_ops::ERR_OP_FAILED,
-            message: format!("{op} failed"),
-        };
-    };
-    let message = match error.action {
-        Some(action) => format!("{} {}", error.message, action),
-        None => error.message,
-    };
-    let code = match error.code.as_deref() {
-        Some("INVALID_ARGUMENT") => core_ops::ERR_INVALID_INPUT,
-        Some("PATH_POLICY") => core_ops::ERR_INVALID_INPUT,
-        _ => core_ops::ERR_OP_FAILED,
-    };
-    PathOpError { code, message }
-}
-
-pub(crate) fn snapshot(path: &Path) -> OpResult<InputSnapshot> {
-    let metadata = fs::metadata(path).map_err(|error| PathOpError {
-        code: "IO_ERROR",
-        message: format!("cannot stat input {}: {error}", path.display()),
-    })?;
-    Ok(InputSnapshot {
-        len: metadata.len(),
-        modified: metadata.modified().ok(),
-    })
-}
-
-pub(crate) fn ensure_unchanged(path: &Path, before: InputSnapshot) -> OpResult<()> {
-    let after = snapshot(path)?;
-    if after != before {
-        return Err(PathOpError {
-            code: ERR_FILE_CHANGED,
-            message: "This file changed on disk while the operation ran — reopen it.".to_string(),
-        });
-    }
-    Ok(())
 }
 
 pub(crate) fn resolve_grant(
@@ -885,14 +797,6 @@ fn issue_grant(grants: &tauri::State<'_, FileGrants>, path: &Path) -> OpResult<S
             code: "IO_ERROR",
             message,
         })
-}
-
-fn output_name(input: &Path, suffix: &str) -> String {
-    let stem = input
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("document");
-    format!("{stem}-{suffix}.pdf")
 }
 
 fn file_size(path: &Path) -> OpResult<u64> {
@@ -1888,29 +1792,6 @@ fn target_matches_any_source(sources: &[PathBuf], target: &Path) -> bool {
         .any(|source| same_existing_file(source, target))
 }
 
-/// `pub(crate)` so `mcp::hash_file_for_grant` (the Production Set UI's
-/// advisory duplicate-detection command) reuses this streaming hasher rather
-/// than a second implementation -- see its doc comment.
-pub(crate) fn sha256_file(path: &Path) -> OpResult<[u8; 32]> {
-    let mut file = fs::File::open(path).map_err(|error| PathOpError {
-        code: core_ops::ERR_IO,
-        message: format!("could not read file for verification: {error}"),
-    })?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 1024 * 1024];
-    loop {
-        let read = file.read(&mut buffer).map_err(|error| PathOpError {
-            code: core_ops::ERR_IO,
-            message: format!("could not hash file for verification: {error}"),
-        })?;
-        if read == 0 {
-            break;
-        }
-        digest.update(&buffer[..read]);
-    }
-    Ok(digest.finalize().into())
-}
-
 fn ensure_forbidden_sources_unchanged(sources: &[ForbiddenSource]) -> OpResult<()> {
     for source in sources {
         if snapshot(&source.path)? != source.snapshot || sha256_file(&source.path)? != source.sha256
@@ -2390,53 +2271,27 @@ pub async fn path_op_replace_page(
         let output_path = output_path.clone();
         let toolchain = toolchain.clone();
         on_blocking_pool(move || {
-            let invalid = |message: &str| PathOpError { code: core_ops::ERR_INVALID_INPUT, message: message.to_string() };
-            let failed = |message: &str| PathOpError { code: core_ops::ERR_OP_FAILED, message: message.to_string() };
-            let source_facts = core_ops::document_facts(&toolchain, &input)?;
-            if source_facts.encrypted {
-                return Err(invalid("Selected-page editing is unavailable for encrypted PDFs."));
-            }
-            if source_facts.pdfa_claimed {
-                return Err(invalid("Selected-page editing is unavailable for PDF/A files because the page replacement cannot preserve the archival claim."));
-            }
-            let signatures = &source_facts.signature_detection;
-            if signatures.standard_acro_form_signature_count > 0 || signatures.has_byte_range_or_contents_markers || signatures.has_certification_dictionary {
-                return Err(invalid("Selected-page editing is unavailable for signed PDFs."));
-            }
-            let unsupported_structure = if source_facts.has_acro_form {
-                Some("forms")
-            } else if source_facts.has_tagged_structure {
-                Some("tagged document structure")
-            } else if source_facts.has_embedded_files {
-                Some("embedded attachments")
-            } else if source_facts.has_annotations {
-                Some("page annotations")
-            } else {
-                None
-            };
-            if let Some(label) = unsupported_structure {
-                return Err(invalid(&format!("Selected-page editing is unavailable for PDFs with {label}; this version cannot verify their preservation.")));
-            }
-            let source_page = source_facts.pages.get(page_index as usize).ok_or_else(|| invalid("selected page is outside the document"))?;
-            let replacement_facts = core_ops::document_facts(&toolchain, &replacement)?;
-            let replacement_page = replacement_facts.pages.first().ok_or_else(|| invalid("replacement PDF has no page"))?;
-            if replacement_facts.page_count != 1 || replacement_page.media_box != source_page.media_box || replacement_page.rotate != source_page.rotate {
-                return Err(invalid("The edited page no longer matches the source page geometry."));
-            }
+            // Togavsu: the selected-page checks moved to engine-sidecar-core
+            // (op_support) so apps/serverd runs the same ones.
+            let source_facts = engine_sidecar_core::op_support::replace_page_preflight(
+                &toolchain,
+                &input,
+                &replacement,
+                page_index,
+            )?;
             core_ops::replace_page(&toolchain, &input, &replacement, page_index, &output_path)?;
             ensure_unchanged(&input, input_before)?;
             ensure_unchanged(&replacement, replacement_before)?;
-            let output_facts = core_ops::document_facts(&toolchain, &output_path)?;
-            if output_facts.page_count != source_facts.page_count {
-                return Err(failed("The completed PDF has an unexpected page count."));
-            }
-            let output_page = output_facts.pages.get(page_index as usize).ok_or_else(|| failed("The completed PDF is missing the edited page."))?;
-            if output_page.media_box != source_page.media_box || output_page.rotate != source_page.rotate {
-                return Err(failed("The completed PDF changed the edited page geometry."));
-            }
+            let page_count = engine_sidecar_core::op_support::replace_page_verify_output(
+                &toolchain,
+                &source_facts,
+                page_index,
+                &output_path,
+            )?;
             let output_size = file_size(&output_path)?;
-            Ok((output_facts.page_count, output_size))
-        }).await?
+            Ok((page_count, output_size))
+        })
+        .await?
     };
 
     let output_grant = issue_grant(&grants, &output_path)?;
@@ -2495,16 +2350,8 @@ pub async fn path_op_build_binder(
     }
 
     let work_dir = OpWorkDir::create(&app)?;
-    let base_output_name = Path::new(&output_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("binder.pdf");
-    let safe_output_name = if base_output_name.to_ascii_lowercase().ends_with(".pdf") {
-        base_output_name.to_string()
-    } else {
-        format!("{base_output_name}.pdf")
-    };
+    // Togavsu: naming rule shared with apps/serverd (op_support).
+    let safe_output_name = safe_pdf_output_name(&output_name, "binder.pdf");
     let output_path = work_dir.path().join(safe_output_name);
     let before = snapshot(&input)?;
     ensure_grant_snapshot_unchanged(&grants, &grant, &before)?;
@@ -2695,16 +2542,8 @@ pub async fn path_op_apply_edits(
     }
 
     let work_dir = OpWorkDir::create(&app)?;
-    let base_output_name = Path::new(&payload.output_name)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("edited.pdf");
-    let safe_output_name = if base_output_name.to_ascii_lowercase().ends_with(".pdf") {
-        base_output_name.to_string()
-    } else {
-        format!("{base_output_name}.pdf")
-    };
+    // Togavsu: naming rule shared with apps/serverd (op_support).
+    let safe_output_name = safe_pdf_output_name(&payload.output_name, "edited.pdf");
     let output_path = work_dir.path().join(safe_output_name);
     let before = snapshot(&input)?;
     let max_input_bytes = node_lane_max_bytes();
@@ -2801,55 +2640,6 @@ pub async fn path_op_apply_edits(
             ],
         },
     })
-}
-
-fn materialize_apply_edit_temp_files(work_dir: &Path, edits: &mut [Value]) -> OpResult<u64> {
-    let mut temp_size = 0_u64;
-
-    for (index, edit) in edits.iter_mut().enumerate() {
-        let object = edit.as_object_mut().ok_or_else(|| PathOpError {
-            code: core_ops::ERR_INVALID_INPUT,
-            message: "apply_edits edit entries must be objects".to_string(),
-        })?;
-        let edit_type = object
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| PathOpError {
-                code: core_ops::ERR_INVALID_INPUT,
-                message: "apply_edits edit entries must include a type".to_string(),
-            })?
-            .to_string();
-
-        if edit_type != "image" && edit_type != "signature" {
-            continue;
-        }
-
-        let bytes_value = object.remove("bytes").ok_or_else(|| PathOpError {
-            code: core_ops::ERR_INVALID_INPUT,
-            message: format!("{edit_type} edits must include bytes"),
-        })?;
-        let bytes: Vec<u8> = serde_json::from_value(bytes_value).map_err(|error| PathOpError {
-            code: core_ops::ERR_INVALID_INPUT,
-            message: format!("{edit_type} edit bytes must be a byte array: {error}"),
-        })?;
-        let extension = object
-            .get("format")
-            .and_then(Value::as_str)
-            .filter(|format| *format == "jpeg" || *format == "png")
-            .unwrap_or("bin");
-        let temp_path = work_dir.join(format!("edit-{:03}.{extension}", index + 1));
-        fs::write(&temp_path, &bytes).map_err(|error| PathOpError {
-            code: core_ops::ERR_IO,
-            message: format!("failed to write {edit_type} temp file: {error}"),
-        })?;
-        temp_size += bytes.len() as u64;
-        object.insert(
-            "bytes".to_string(),
-            serde_json::json!({ "tempPath": path_to_utf8(temp_path, "Edit temp")? }),
-        );
-    }
-
-    Ok(temp_size)
 }
 
 // ---------------------------------------------------------------------------
