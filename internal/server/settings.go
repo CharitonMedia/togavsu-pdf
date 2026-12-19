@@ -126,6 +126,26 @@ func (s *Server) pushLimits(ctx context.Context, st map[string]string) {
 	s.cfgMu.Unlock()
 }
 
+// ensureLimits gives the running raio-serverd the firm's engine limits if it doesn't
+// have them yet: one the supervisor started (it starts with the shipped defaults) is
+// configured before the first engine call reaches it. Once a process has them, this
+// reads no settings.
+func (s *Server) ensureLimits(ctx context.Context) {
+	if s.c.Serverd == nil || s.c.Serverd.Endpoint == nil {
+		return
+	}
+	base, token, err := s.c.Serverd.Endpoint(ctx)
+	if err != nil {
+		return
+	}
+	s.cfgMu.Lock()
+	current := s.lastLimits != nil && s.limitsInstance == base+" "+token
+	s.cfgMu.Unlock()
+	if !current {
+		s.pushLimits(ctx, s.settings(ctx))
+	}
+}
+
 // settingView is one setting on the admin settings page and in getSettings.
 type settingView struct {
 	Key     string `json:"key"`

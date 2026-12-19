@@ -88,6 +88,9 @@ type Server struct {
 	// docPlaced, when set (tests only), runs in newDoc after the working copy is in
 	// its folder and before its row is inserted.
 	docPlaced func(id string)
+	// docsExpiring, when set (tests only), runs in the retention sweep between choosing
+	// the expired documents and removing them.
+	docsExpiring func(ids []string)
 
 	stop chan struct{}
 	wg   sync.WaitGroup

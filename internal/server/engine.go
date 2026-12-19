@@ -18,5 +18,8 @@ func (s *Server) engineProxy(w http.ResponseWriter, r *http.Request, v viewer) {
 	q := r.URL.Query()
 	q.Del("context")
 	r.URL.RawQuery = q.Encode()
+	// The engine starts on its first call, so the firm's heap and idle limits must be
+	// in place before one reaches it.
+	s.ensureLimits(r.Context())
 	s.c.Serverd.Proxy(w, r, r.PathValue("rest"))
 }

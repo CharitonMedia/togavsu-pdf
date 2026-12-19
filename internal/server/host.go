@@ -136,6 +136,7 @@ func (s *Server) runHostCommand(w http.ResponseWriter, r *http.Request, v viewer
 // engineStart answers what the Tauri engine_start answers, pointed at the engine proxy;
 // the browser never sees raio-serverd's token.
 func (s *Server) engineStart(w http.ResponseWriter, r *http.Request) {
+	s.ensureLimits(r.Context())
 	tool := map[string]any{"available": false, "missing": []string{"ocrmypdf", "tesseract"}}
 	if h, err := s.c.Serverd.Health(r.Context()); err == nil {
 		var missing []string

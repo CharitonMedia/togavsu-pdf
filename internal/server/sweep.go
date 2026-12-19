@@ -50,8 +50,11 @@ func (s *Server) Sweep(ctx context.Context) error {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if s.docsExpiring != nil {
+		s.docsExpiring(ids)
+	}
 	for _, id := range ids {
-		if err := s.removeDoc(ctx, id); err != nil {
+		if err := s.removeExpiredDoc(ctx, id, cutoff); err != nil {
 			return err
 		}
 	}

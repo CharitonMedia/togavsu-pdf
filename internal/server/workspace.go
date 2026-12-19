@@ -120,8 +120,15 @@ func (s *Server) touch(ctx context.Context, id string) error {
 		return err
 	}
 	defer done()
-	_, err = s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET last_used_at = $2 WHERE id = $1`, id, s.now())
-	return err
+	res, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET last_used_at = $2 WHERE id = $1`, id, s.now())
+	if err != nil {
+		return err
+	}
+	// The retention sweep removed it after it expired: it is gone for this request too.
+	if n, err := res.RowsAffected(); err == nil && n == zero64 {
+		return notFound()
+	}
+	return nil
 }
 
 // newDoc moves a finished file at src into a new document folder and records it. src
@@ -554,6 +561,20 @@ func (s *Server) closeDocument(w http.ResponseWriter, r *http.Request, v viewer)
 }
 
 // removeDoc deletes a document's row, then its folder.
+// removeExpiredDoc removes a document only if it is still unused since cutoff when the
+// row is deleted: a request that used it in the meantime (touch) keeps it. The folder
+// goes only with the row.
+func (s *Server) removeExpiredDoc(ctx context.Context, id string, cutoff time.Time) error {
+	res, err := s.c.DB.ExecContext(ctx, `DELETE FROM workspace_documents WHERE id = $1 AND last_used_at < $2`, id, cutoff)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == zero64 {
+		return err
+	}
+	return os.RemoveAll(s.docDir(id))
+}
+
 func (s *Server) removeDoc(ctx context.Context, id string) error {
 	if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM workspace_documents WHERE id = $1`, id); err != nil {
 		return err

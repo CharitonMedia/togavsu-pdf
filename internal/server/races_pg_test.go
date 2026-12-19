@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -293,5 +294,139 @@ func TestOverlappingChunksForOneUploadAppendOnce(t *testing.T) {
 	}
 	if s.uploads[up.ID] != nil {
 		t.Fatal("the upload's lock outlived its requests")
+	}
+}
+
+// A document a request uses after the sweep chose it as expired, before the sweep
+// removed it, stays; one nobody used is removed, and a request for it then finds none.
+func TestSweepKeepsADocumentUsedAfterItWasChosen(t *testing.T) {
+	s := testServer(t)
+	ctx := t.Context()
+	used, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "used.pdf", Origin: "upload"}, writePDF(t, s, "used"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "idle.pdf", Origin: "upload"}, writePDF(t, s, "idle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.c.DB.Exec(`UPDATE workspace_documents SET last_used_at = $1`, s.now().Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	s.docsExpiring = func(ids []string) {
+		if len(ids) != 2 {
+			t.Errorf("expired documents chosen: %v", ids)
+		}
+		if err := s.touch(ctx, used.ID); err != nil {
+			t.Errorf("touch: %v", err)
+		}
+	}
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(s.docPath(used.ID)); err != nil {
+		t.Fatalf("a document used after the sweep chose it was removed: %v", err)
+	}
+	if n := countRows(t, s, used.ID); n != 1 {
+		t.Fatalf("the used document's row: %d", n)
+	}
+	if _, err := os.Stat(s.docDir(idle.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("an unused expired document was kept: %v", err)
+	}
+	if n := countRows(t, s, idle.ID); n != 0 {
+		t.Fatalf("the unused document's row: %d", n)
+	}
+	if err := s.touch(ctx, idle.ID); err == nil {
+		t.Fatal("using a removed document succeeded")
+	}
+}
+
+func countRows(t *testing.T, s *Server, id string) int {
+	t.Helper()
+	var n int
+	if err := s.c.DB.QueryRow(`SELECT count(*) FROM workspace_documents WHERE id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// eofHook is a request body that runs a func once it has been read to the end.
+type eofHook struct {
+	r    io.Reader
+	once sync.Once
+	at   func()
+}
+
+func (h *eofHook) Read(p []byte) (int, error) {
+	n, err := h.r.Read(p)
+	if err == io.EOF {
+		h.once.Do(h.at)
+	}
+	return n, err
+}
+
+// A chunk whose request ends (cancelled) after its bytes are on disk is still recorded,
+// and one whose record can't be written is taken off the file again: either way the file
+// holds exactly the bytes recorded, and a retry appends them once.
+func TestAChunkIsRecordedOrTakenOffAgain(t *testing.T) {
+	s := testServer(t)
+	v := viewer{UserID: "user-1"}
+	start := httptest.NewRecorder()
+	s.startUpload(start, httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader([]byte(`{"name":"sample.pdf","size":8}`))), v)
+	var up struct {
+		ID string `json:"upload_id"`
+	}
+	if err := json.Unmarshal(start.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	put := func(offset string, body io.Reader, ctx context.Context) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPut, "/api/uploads/"+up.ID+"?offset="+offset, body).WithContext(ctx)
+		r.SetPathValue("upload_id", up.ID)
+		w := httptest.NewRecorder()
+		s.putUploadChunk(w, r, v)
+		return w
+	}
+	state := func() (string, int64) {
+		got, err := os.ReadFile(s.partPath(up.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var received int64
+		if err := s.c.DB.QueryRow(`SELECT received_bytes FROM uploads WHERE id = $1`, up.ID).Scan(&received); err != nil {
+			t.Fatal(err)
+		}
+		return string(got), received
+	}
+
+	// The client goes away once the chunk is read.
+	ctx, cancel := context.WithCancel(context.Background())
+	put("0", &eofHook{r: bytes.NewReader([]byte("%PDF")), at: cancel}, ctx)
+	if got, received := state(); got != "%PDF" || received != 4 {
+		t.Fatalf("after a cancelled chunk: %q with %d recorded", got, received)
+	}
+	if w := put("0", bytes.NewReader([]byte("%PDF")), context.Background()); w.Code != http.StatusConflict {
+		t.Fatalf("a retry of a recorded chunk: %d %s", w.Code, w.Body)
+	}
+
+	// The record can't be written (the database is gone) once the chunk is read.
+	db := s.c.DB
+	closed, err := sql.Open("pgx", "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = closed.Close()
+	w := put("4", &eofHook{r: bytes.NewReader([]byte("-1.7")), at: func() { s.c.DB = closed }}, context.Background())
+	s.c.DB = db
+	if w.Code == http.StatusOK {
+		t.Fatal("a chunk whose record failed answered 200")
+	}
+	if got, received := state(); got != "%PDF" || received != 4 {
+		t.Fatalf("after a failed record: %q with %d recorded", got, received)
+	}
+	if w := put("4", bytes.NewReader([]byte("-1.7")), context.Background()); w.Code != http.StatusOK {
+		t.Fatalf("the retry: %d %s", w.Code, w.Body)
+	}
+	if got, received := state(); got != "%PDF-1.7" || received != 8 {
+		t.Fatalf("after the retry: %q with %d recorded", got, received)
 	}
 }

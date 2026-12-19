@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io"
@@ -149,11 +150,15 @@ func (s *Server) putUploadChunk(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, err)
 		return
 	}
-	u.Received += n
-	if _, err := s.c.DB.ExecContext(r.Context(), `UPDATE uploads SET received_bytes = $2, updated_at = $3 WHERE id = $1`, u.ID, u.Received, s.now()); err != nil {
+	// The chunk is on disk: record it even if the client has gone, and if the record
+	// can't be written, take the chunk off again, so the file always holds exactly the
+	// bytes the record counts and a retry at the same offset appends them once.
+	if _, err := s.c.DB.ExecContext(context.WithoutCancel(r.Context()), `UPDATE uploads SET received_bytes = $2, updated_at = $3 WHERE id = $1`, u.ID, u.Received+n, s.now()); err != nil {
+		_ = os.Truncate(s.partPath(u.ID), u.Received)
 		s.fail(w, r, err)
 		return
 	}
+	u.Received += n
 	writeJSON(w, http.StatusOK, uploadView(u))
 }
 
