@@ -19,6 +19,7 @@ missing=()
 [[ -f package/togavsu-module.yaml ]] || missing+=("the module package (package/togavsu-module.yaml; slice 1)")
 [[ -f raio/apps/serverd/Cargo.toml ]] || missing+=("raio-serverd (raio/apps/serverd; slice 2)")
 [[ -d raio/apps/ui/src/lib/host ]] || missing+=("the web host adapter (raio/apps/ui/src/lib/host; slice 3)")
+[[ -f internal/server/agent.go ]] || missing+=("the agent API the smoke runs its tools through (internal/server/agent.go; slice 6)")
 if ((${#missing[@]} > 0)); then
   echo "container smoke: can't run yet; missing:" >&2
   printf '  %s\n' "${missing[@]}" >&2

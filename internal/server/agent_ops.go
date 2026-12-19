@@ -135,6 +135,7 @@ var agentOps = []agentOp{
 		{Name: "volumeSizeMb", Type: "number", Desc: "Split volumes at this size."},
 		argPlacement("batesPlacement"), argPlacement("designationPlacement"),
 		{Name: "stampFontSizePt", Type: "number"},
+		{Name: "continueFrom", Type: "object", Desc: "Continue a previous production's Bates numbers: {\"file_id\"} of its package ZIP or manifest JSON. The module downloads it and passes its package folder on."},
 		{Name: "continuationOverrideReason", Type: "string", Desc: "Why the numbers differ from the prior production's."},
 		{Name: "duplicateHandling", Type: "string", Desc: "produce-all (the default) or produce-once."},
 		{Name: "withheldHandling", Type: "string", Desc: "slip-sheet (the default) or omit."}}},
@@ -340,7 +341,7 @@ func (s *Server) refsToDocs(ctx context.Context, v viewer, x any) (any, error) {
 			return "", err
 		}
 		defer done()
-		d, err := s.openFile(context.WithValue(ctx, heldKey{}, true), v, src.FileID, src.VersionID)
+		d, _, err := s.openFile(context.WithValue(ctx, heldKey{}, true), v, src.FileID, src.VersionID, false)
 		if err != nil {
 			return "", err
 		}

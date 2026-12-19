@@ -4,6 +4,7 @@ title: Production Set
 group: legal
 summary: Build a Bates-numbered discovery production from a set of documents, with confidentiality designations and an index.
 order: 55
+moduleNote: "In Togavsu, Add Folder adds every PDF on a matter you pick, and the package is saved to the matter you choose instead of a folder."
 ---
 
 # Production Set

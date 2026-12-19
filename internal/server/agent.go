@@ -562,7 +562,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request, v viewer) {
 		}
 		in, _ := c.withPaths(args).(map[string]any)
 		if c.continueFrom != "" {
-			root, err := s.stageContinuation(ctx, v, j, cont)
+			root, err := s.fetchPackage(ctx, v, j, cont)
 			if err != nil {
 				return nil, err
 			}
@@ -632,34 +632,6 @@ func (c *toolCall) outputFolder() string {
 		name = "output"
 	}
 	return name
-}
-
-// stageContinuation puts a previous production package (its ZIP, or its manifest) in
-// the job folder and returns the package root, as read_production_continuation does.
-func (s *Server) stageContinuation(ctx context.Context, v viewer, j *job, f coreFile) (string, error) {
-	ver, err := s.fileVersion(ctx, v.Token, f, "")
-	if err != nil {
-		return "", err
-	}
-	limit := s.maxInput(s.settings(ctx))
-	dl := filepath.Join(s.jobDir(j.ID), "continue-download")
-	if _, _, err := s.downloadVersion(ctx, v.Token, f.ID, ver.ID, dl, limit); err != nil {
-		return "", err
-	}
-	pkg := filepath.Join(s.jobDir(j.ID), "continue")
-	if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
-		if err := unzipInto(dl, pkg, limit); err != nil {
-			return "", err
-		}
-	} else {
-		if err := os.MkdirAll(filepath.Join(pkg, "raio-manifest"), dirMode); err != nil {
-			return "", err
-		}
-		if err := os.Rename(dl, filepath.Join(pkg, "raio-manifest", "manifest.json")); err != nil {
-			return "", err
-		}
-	}
-	return packageRoot(pkg), nil
 }
 
 // toolPack sets the court pack a filing tool uses. With none named it is the

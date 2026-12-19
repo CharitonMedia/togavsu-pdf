@@ -7,6 +7,8 @@
     "dev": "pnpm sync:pdfjs-assets && vite",
     "build": "pnpm sync:pdfjs-assets && tsc -p tsconfig.json && vite build",
     "build:e2e": "pnpm sync:pdfjs-assets && tsc -p tsconfig.json && vite build --mode e2e",
+    "build:togavsu": "pnpm sync:pdfjs-assets && tsc -p tsconfig.json && vite build --mode togavsu",
+    "test:togavsu-smoke": "pnpm build:togavsu && playwright test -c playwright.togavsu.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "test:smoke": "playwright test",

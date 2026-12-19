@@ -6,7 +6,7 @@
 {{with .Data.Docs}}<table>
 <thead><tr><th>Document</th><th>Size</th><th>Last used</th></tr></thead>
 <tbody>{{range .}}
-<tr><td><a href="{{link $.Context "/app/" "doc" .ID}}">{{.Name}}</a>{{if .Dirty}} (unsaved changes){{end}}</td><td>{{mb .Size}}</td><td>{{.LastUsedAt}}</td></tr>
+<tr><td><a href="{{link $.Context "/app/" "doc" .ID}}">{{.Name}}</a>{{if or .Dirty .HasDraft}} (unsaved changes){{end}}</td><td>{{mb .Size}}</td><td>{{.LastUsedAt}}</td></tr>
 {{end}}</tbody>
 </table>{{else}}<p>No documents open. Open a matter file below.</p>{{end}}
 </section>

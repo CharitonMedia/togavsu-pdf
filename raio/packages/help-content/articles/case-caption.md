@@ -4,6 +4,7 @@ title: Case Caption
 group: legal
 summary: Fill in a matter caption once, preview the style, then save or prepend the caption page.
 order: 18
+moduleNote: "In Togavsu, case profiles are saved with your Togavsu account, so they follow you to any computer."
 ---
 
 # Case Caption

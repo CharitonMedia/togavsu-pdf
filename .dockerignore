@@ -3,6 +3,7 @@
 **/node_modules
 **/target
 **/dist
+**/dist-togavsu
 **/coverage
 **/.vite
 **/.turbo

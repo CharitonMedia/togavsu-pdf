@@ -4,6 +4,7 @@ title: Edit Text — change or replace text in a PDF
 group: edit
 summary: Change the real text in a typed PDF — find & replace across the whole document, or right-click a selection to replace exactly that text.
 order: 15
+moduleNote: "In Togavsu, the PDF module works like the installed app described here."
 ---
 
 # Edit Text — change or replace text in a PDF

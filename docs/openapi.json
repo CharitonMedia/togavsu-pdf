@@ -233,6 +233,159 @@
         "summary": "The working copy's bytes; send Range for a byte range"
       }
     },
+    "/m/pdf/api/documents/{id}/draft": {
+      "delete": {
+        "operationId": "deleteDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Remove a document's autosaved edits"
+      },
+      "get": {
+        "operationId": "getDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "The document's autosaved unsaved edits (draft is null when there are none)"
+      },
+      "put": {
+        "operationId": "putDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Autosave the app's unsaved edits for a document (any JSON)"
+      }
+    },
+    "/m/pdf/api/documents/{id}/print": {
+      "post": {
+        "operationId": "printDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "A one-time link that opens the working copy in a new tab to print"
+      }
+    },
     "/m/pdf/api/documents/{id}/save": {
       "post": {
         "operationId": "saveDocument",
@@ -337,6 +490,59 @@
           }
         ],
         "summary": "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)"
+      }
+    },
+    "/m/pdf/api/documents/{id}/working": {
+      "put": {
+        "operationId": "putWorkingCopy",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "drop_draft",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "Keep new PDF bytes in the working copy without saving a version (autosave); drop_draft=1 removes the draft with them"
       }
     },
     "/m/pdf/api/host/{command}": {
@@ -630,7 +836,7 @@
             "contextToken": []
           }
         ],
-        "summary": "PDFs on a matter (type=all lists every file)"
+        "summary": "Files on a matter (type=pdf keeps the PDFs)"
       }
     },
     "/m/pdf/api/ops": {
@@ -1189,6 +1395,84 @@
           }
         ],
         "summary": "Publish the admin's own value as the firm default (stamps, case profiles, binder preset, filing preferences) (admin)"
+      }
+    },
+    "/m/pdf/api/print": {
+      "post": {
+        "operationId": "printBytes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/pdf": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [
+          {
+            "contextToken": []
+          }
+        ],
+        "summary": "A one-time link that opens the body's PDF in a new tab to print"
+      }
+    },
+    "/m/pdf/api/print/{token}": {
+      "get": {
+        "operationId": "openPrintLink",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "description": "An error: {\"error\": {\"code\", \"message\"}}"
+          }
+        },
+        "security": [],
+        "summary": "A print link's PDF, once (the url printDocument or printBytes answers; the token is the credential)"
       }
     },
     "/m/pdf/api/settings": {

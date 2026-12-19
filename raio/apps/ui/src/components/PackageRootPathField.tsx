@@ -1,4 +1,7 @@
-import { browseForOutputDirPath, isTauriRuntime } from "../lib/filePort";
+import { browseForOutputDirPath } from "../lib/filePort";
+// Togavsu: in the module the package goes on a matter, picked in the app.
+import { getHost, hostCapabilities, isTogavsuHost } from "../lib/host";
+import type { TogavsuHost } from "../lib/host/togavsuHost";
 import "./PackageRootPathField.css";
 
 /**
@@ -25,13 +28,46 @@ export function PackageRootPathField({
   /** The owning dialog's secondary-button class, so Browse matches its chrome. */
   browseButtonClassName: string;
 }) {
-  const browseAvailable = isTauriRuntime();
+  // Togavsu: the builders' host capability, not the Tauri runtime check.
+  const browseAvailable = hostCapabilities().legalBuilders;
+  const moduleHost = isTogavsuHost() ? (getHost() as TogavsuHost) : null;
 
   async function browse() {
+    // Togavsu: pick the matter that receives the package.
+    if (moduleHost) {
+      const target = await moduleHost.pickOutputTarget();
+      if (target !== null) {
+        onChange(target);
+      }
+      return;
+    }
     const path = await browseForOutputDirPath();
     if (path !== null) {
       onChange(path);
     }
+  }
+
+  // Togavsu: the module shows the picked matter; a path can't be typed.
+  if (moduleHost) {
+    return (
+      <span className="package-root-path-field">
+        <input
+          value={moduleHost.describeOutputTarget(value) ?? ""}
+          placeholder="Choose the matter for the outputs..."
+          readOnly
+          disabled={disabled}
+        />
+        <button
+          type="button"
+          className={browseButtonClassName}
+          disabled={disabled}
+          title="Choose the matter that receives the package."
+          onClick={() => void browse()}
+        >
+          Choose matter…
+        </button>
+      </span>
+    );
   }
 
   return (

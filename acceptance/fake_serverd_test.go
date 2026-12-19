@@ -327,6 +327,19 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 	}
 	switch op {
 	case "build_production_set":
+		// A continuation names the prior package's folder, which must hold its manifest.
+		var continuation any
+		if cf, ok := a["continueFrom"]; ok && cf != nil {
+			dir, _ := cf.(string)
+			b, err := os.ReadFile(filepath.Join(dir, "raio-manifest", "manifest.json"))
+			if dir == "" || err != nil {
+				fail("INVALID_INPUT", "continueFrom is not a production package folder")
+				return
+			}
+			var m map[string]any
+			_ = json.Unmarshal(b, &m)
+			continuation = map[string]any{"mode": "strict", "priorLastBates": fmt.Sprintf("%s%04d", m["prefix"], int(m["nextNumber"].(float64))-1)}
+		}
 		pkg := filepath.Join(out, "PROD001")
 		vol := filepath.Join(pkg, "VOL001")
 		_ = os.MkdirAll(vol, 0o700)
@@ -349,7 +362,7 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		// relative to it, as RaioPDF's production-set answers them.
 		result(map[string]any{"packageRoot": pkg, "indexLocation": "index.csv", "nextNumber": len(srcs) + 1,
 			"fileCount": len(srcs), "loadFileDat": "loadfile.dat", "privilegeLogLocation": "privilege-log.csv",
-			"duplicateCount": 0, "withheldCount": 0, "redactedCount": 0, "slipSheetCount": 0, "continuation": nil})
+			"duplicateCount": 0, "withheldCount": 0, "redactedCount": 0, "slipSheetCount": 0, "continuation": continuation})
 		return
 	case "build_filing_packet", "batch_cleanup":
 		// FilingPacketShellOutput and BatchCleanupShellOutput: packageRoot absolute, every

@@ -37,6 +37,8 @@ type docRow struct {
 	Origin       string
 	CreatedAt    time.Time
 	LastUsedAt   time.Time
+	// HasDraft is set by withDraft: the document has autosaved edits (autosave.go).
+	HasDraft bool
 }
 
 // docView is a document as the API answers it.
@@ -50,6 +52,7 @@ type docView struct {
 	AttorneyOnly bool    `json:"attorney_only"`
 	Origin       string  `json:"origin"`
 	Dirty        bool    `json:"dirty"`
+	HasDraft     bool    `json:"has_draft"`
 	SHA256       string  `json:"sha256"`
 	LastUsedAt   string  `json:"last_used_at"`
 }
@@ -64,7 +67,7 @@ func nullable(n sql.NullString) *string {
 
 func (d docRow) view() docView {
 	return docView{ID: d.ID, Name: d.Name, Size: d.Size, MatterID: nullable(d.MatterID), FileID: nullable(d.FileID),
-		VersionID: nullable(d.VersionID), AttorneyOnly: d.AttorneyOnly, Origin: d.Origin, Dirty: d.Dirty, SHA256: d.SHA256,
+		VersionID: nullable(d.VersionID), AttorneyOnly: d.AttorneyOnly, Origin: d.Origin, Dirty: d.Dirty, HasDraft: d.HasDraft, SHA256: d.SHA256,
 		LastUsedAt: d.LastUsedAt.UTC().Format(time.RFC3339)}
 }
 
@@ -271,8 +274,10 @@ func strPtr(s string) *string {
 	return &s
 }
 
+// listMatterFiles lists a matter's files: type=pdf keeps the PDFs, and no type (or
+// type=all) lists every file the viewer can see.
 func (s *Server) listMatterFiles(w http.ResponseWriter, r *http.Request, v viewer) {
-	pdfOnly := r.URL.Query().Get("type") != "all"
+	pdfOnly := r.URL.Query().Get("type") == "pdf"
 	out, err := s.matterFiles(r.Context(), v, r.PathValue("matter_id"), pdfOnly)
 	if err != nil {
 		s.fail(w, r, err)
@@ -300,38 +305,52 @@ func (s *Server) openDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, invalid("Name the file to open (file_id)."))
 		return
 	}
-	d, err := s.openFile(r.Context(), v, in.FileID, in.VersionID)
+	d, reused, err := s.openFile(r.Context(), v, in.FileID, in.VersionID, true)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	s.done(w, r, http.StatusCreated, d.ID, d.view())
+	status := http.StatusCreated
+	if reused {
+		status = http.StatusOK
+	}
+	s.done(w, r, status, d.ID, s.withDraft(d).view())
 }
 
-func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID string) (docRow, error) {
+// openFile opens a file version as a working copy. With reuse, when the viewer already
+// has a working copy of that version with unsaved work (autosave.go), it answers that
+// one (reused) so the work comes back. Without it (the agent API, whose file id names
+// the saved version) it always opens a fresh copy, so an op never reads or changes the
+// viewer's unsaved work.
+func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID string, reuse bool) (docRow, bool, error) {
 	f, err := s.getFile(ctx, v.Token, fileID)
 	if err != nil {
-		return docRow{}, err
+		return docRow{}, false, err
 	}
 	if f.TrashedAt != nil {
-		return docRow{}, notFound()
+		return docRow{}, false, notFound()
 	}
 	ver, err := s.fileVersion(ctx, v.Token, f, versionID)
 	if err != nil {
-		return docRow{}, err
+		return docRow{}, false, err
+	}
+	if reuse {
+		if d, ok, err := s.unsavedCopy(ctx, v, f.ID, ver.ID); err != nil || ok {
+			return d, ok, err
+		}
 	}
 	st := s.settings(ctx)
 	limit := s.maxInput(st)
 	if ver.SizeBytes > limit {
-		return docRow{}, errTooLarge
+		return docRow{}, false, errTooLarge
 	}
 	tmp := s.tmpFile()
 	if _, _, err := s.downloadVersion(ctx, v.Token, f.ID, ver.ID, tmp, limit); err != nil {
-		return docRow{}, err
+		return docRow{}, false, err
 	}
 	if !isPDF(tmp) {
 		_ = os.Remove(tmp)
-		return docRow{}, invalid("That file is not a PDF.")
+		return docRow{}, false, invalid("That file is not a PDF.")
 	}
 	d := docRow{UserID: v.UserID, FileID: sql.NullString{String: f.ID, Valid: true}, VersionID: sql.NullString{String: ver.ID, Valid: true},
 		Name: f.Name, AttorneyOnly: f.AttorneyOnly, Origin: "file"}
@@ -342,7 +361,7 @@ func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID strin
 	if err != nil {
 		_ = os.Remove(tmp)
 	}
-	return nd, err
+	return nd, false, err
 }
 
 // listDocuments lists the viewer's open documents, last used first.
@@ -382,7 +401,7 @@ func (s *Server) recentDocs(ctx context.Context, v viewer, limit int) ([]docView
 			}
 			return nil, err
 		}
-		out = append(out, d.view())
+		out = append(out, s.withDraft(d).view())
 	}
 	return out, nil
 }
@@ -393,7 +412,7 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, d.view())
+	writeJSON(w, http.StatusOK, s.withDraft(d).view())
 }
 
 // readDocumentContent serves the working copy, whole or by HTTP Range (the large
@@ -501,6 +520,11 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
+	// The app applied its pending edits before it saved: the draft is done with.
+	if err := s.dropDraft(d.ID); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	s.done(w, r, http.StatusOK, d.ID, map[string]string{"id": d.ID, "file_id": f.ID, "version_id": ver.ID})
 }
 
@@ -550,6 +574,10 @@ func (s *Server) saveDocumentAs(w http.ResponseWriter, r *http.Request, v viewer
 	if _, err := s.c.DB.ExecContext(ctx, `
 UPDATE workspace_documents SET file_id = $2, version_id = NULLIF($3, ''), matter_id = $4, name = $5, origin = 'file', dirty = false
  WHERE id = $1`, d.ID, f.ID, ver, matterID, name); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := s.dropDraft(d.ID); err != nil {
 		s.fail(w, r, err)
 		return
 	}

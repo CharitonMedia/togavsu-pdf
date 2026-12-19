@@ -1,3 +1,6 @@
+// Togavsu: preferences go through the host storage shim.
+import { appLocalStorage } from "./host/hostStorage";
+
 const STORAGE_KEY = "raiopdf.productionLastUsedByPrefix.v1";
 
 export type ProductionLastUsedMap = Record<string, number>;
@@ -26,7 +29,8 @@ export function writeProductionLastUsed(prefix: string, lastUsedNumber: number):
 
   const map = readProductionLastUsedMap();
   map[key] = lastUsedNumber;
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+  appLocalStorage().setItem(STORAGE_KEY, JSON.stringify(map));
 }
 
 export function productionHintMessage(prefix: string): string | null {
@@ -44,7 +48,8 @@ function readProductionLastUsedMap(): ProductionLastUsedMap {
   }
 
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    const raw = appLocalStorage().getItem(STORAGE_KEY);
     const parsed: unknown = raw ? JSON.parse(raw) : {};
 
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

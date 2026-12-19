@@ -553,6 +553,22 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	if job["kind"] != "op" || job["status"] != "succeeded" {
 		t.Fatalf("op job %v", job)
 	}
+	// A production set continues from the previous package, by its ZIP's file id, as the
+	// host command does: raio-serverd gets the package folder.
+	cont := k.want(k.call(attorney, "POST", "/api/ops/build_production_set?wait=true", map[string]any{
+		"sources": []any{map[string]any{"grant": file}}, "prefix": "SAMPLE", "continueFrom": map[string]any{"file_id": zipID}, "matter_id": k.Open}), http.StatusOK).obj(t)
+	if c, _ := cont["continuation"].(map[string]any); c["priorLastBates"] != "SAMPLE0001" {
+		t.Errorf("continued production: %v", cont["continuation"])
+	}
+	// An op on a core file reads its saved version, never the viewer's autosaved work in
+	// a working copy of it, and leaves that work as it was.
+	k.want(k.call(attorney, "PUT", "/api/documents/"+doc+"/working", synthPDF(5, "Unsaved")), http.StatusOK)
+	if pc := k.want(k.call(attorney, "POST", "/api/ops/page_count", map[string]any{"grant": file}), http.StatusOK).obj(t); pc["pageCount"] != float64(2) {
+		t.Errorf("page count of the saved file: %v", pc)
+	}
+	if d := k.want(k.call(attorney, "GET", "/api/documents/"+doc, nil), http.StatusOK).obj(t); d["dirty"] != true || d["size"] != float64(len(synthPDF(5, "Unsaved"))) {
+		t.Errorf("the autosaved working copy changed: %v", d)
+	}
 	// Refusals.
 	staff := k.ctx(coretest.Staff, "")
 	walled := k.seedPDF(coretest.Admin, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)

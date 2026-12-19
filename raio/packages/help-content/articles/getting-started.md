@@ -4,6 +4,7 @@ title: Getting started
 group: getting-started
 summary: Open a PDF and find your way around RaioPDF.
 order: 10
+moduleNote: "In Togavsu, Open lists your matters and their PDFs. Save writes a new version of the matter file, and Save As puts a new file on a matter you pick. Print opens the PDF in a new browser tab, where your browser prints it."
 ---
 
 # Getting started

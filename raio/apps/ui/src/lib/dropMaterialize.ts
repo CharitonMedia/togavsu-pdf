@@ -1,26 +1,30 @@
 import {
-  isTauriRuntime,
+  hasHostFiles, // Togavsu
   openedPdfFromTauri,
   type OpenedFileSource,
   type TauriOpenedPdf,
 } from "./filePort";
 import { STREAMED_RANGE_CHUNK_SIZE } from "./streamedChunks";
+// Togavsu: host layer.
+import { hostInvoke, type HostInvoke } from "./host";
 
 const HEADER_FILE_NAME = "x-raio-file-name";
 const HEADER_DROPPED_PDF_SIZE = "x-raio-dropped-pdf-size";
 const HEADER_DROPPED_PDF_TOKEN = "x-raio-dropped-pdf-token";
 
-type Invoke = typeof import("@tauri-apps/api/core").invoke;
+// Togavsu: the host's invoke (same signature as Tauri's).
+type Invoke = HostInvoke;
 
 export async function materializeDroppedFileGrant(
   file: File,
   signal?: AbortSignal,
 ): Promise<OpenedFileSource | null> {
-  if (!isTauriRuntime()) {
+  // Togavsu: any host that stages files (the shell, or the module's /uploads).
+  if (!hasHostFiles()) {
     return null;
   }
 
-  const { invoke } = await import("@tauri-apps/api/core");
+  const invoke = hostInvoke();
   let token: string | null = null;
 
   try {

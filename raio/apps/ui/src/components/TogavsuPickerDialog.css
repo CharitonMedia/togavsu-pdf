@@ -1,0 +1,111 @@
+/* Togavsu: new file. Styles for the in-app Togavsu picker. */
+.togavsu-picker {
+  display: grid;
+  gap: var(--space-3);
+  color: var(--body);
+  font-size: var(--text-sm);
+}
+
+.togavsu-picker p {
+  margin: 0;
+}
+
+.togavsu-picker__field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.togavsu-picker__field input {
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--body);
+  font-family: var(--font-ui);
+  padding: 0 var(--space-2);
+}
+
+.togavsu-picker__list {
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 2px;
+  list-style: none;
+}
+
+.togavsu-picker__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--body);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  padding: var(--space-1) var(--space-2);
+  text-align: left;
+}
+
+.togavsu-picker__row:hover {
+  background: var(--hover-ground);
+}
+
+.togavsu-picker__row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--primary, #2563eb) 16%, transparent);
+  font-weight: 600;
+}
+
+.togavsu-picker__meta {
+  color: var(--muted, var(--body));
+  font-size: var(--text-xs);
+}
+
+.togavsu-picker__empty {
+  padding: var(--space-1) var(--space-2);
+  color: var(--muted, var(--body));
+}
+
+.togavsu-picker__error {
+  color: var(--danger);
+}
+
+.togavsu-picker__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.togavsu-picker__secondary,
+.togavsu-picker__primary {
+  min-height: 30px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 0 var(--space-3);
+  box-shadow: var(--shadow-control);
+}
+
+.togavsu-picker__secondary {
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--body);
+}
+
+.togavsu-picker__primary {
+  border: 1px solid var(--primary, #2563eb);
+  background: var(--primary, #2563eb);
+  color: var(--on-primary);
+}
+
+.togavsu-picker__primary:disabled {
+  opacity: 0.5;
+}

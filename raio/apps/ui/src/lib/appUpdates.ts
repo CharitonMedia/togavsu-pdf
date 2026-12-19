@@ -1,4 +1,6 @@
 import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
+// Togavsu: host capability flags.
+import { hostCapabilities } from "./host";
 import { runtimePlatform } from "./runtimePlatform";
 
 export type AppUpdatePhase =
@@ -33,7 +35,8 @@ export const UPDATE_IDLE_STATUS: AppUpdateStatus = {
 
 /** Every desktop build checks the fork's signed release feed. */
 export function isUpdaterRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
+  // Togavsu: a host capability; the module build has no updater.
+  return hostCapabilities().updater;
 }
 
 /** All-users Linux install made by installer/linux-opt/install-raiopdf-opt.sh. */

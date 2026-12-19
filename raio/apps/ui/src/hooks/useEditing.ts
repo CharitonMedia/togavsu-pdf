@@ -54,6 +54,8 @@ import {
   type TextBoxEditStyle,
 } from "../lib/editStyles";
 import type { PDFDocumentProxy } from "../lib/pdfjs";
+// Togavsu: preferences go through the host storage shim.
+import { appLocalStorage } from "../lib/host/hostStorage";
 
 /** An image (or signature image) picked and ready to place with a click. */
 export interface ArmedImageStamp {
@@ -1198,7 +1200,8 @@ function measureImage(dataUrl: string): Promise<{ width: number; height: number 
 
 function loadSavedSignatures(): SavedSignature[] {
   try {
-    const raw = window.localStorage.getItem(SIGNATURES_STORAGE_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    const raw = appLocalStorage().getItem(SIGNATURES_STORAGE_KEY);
 
     if (!raw) {
       return [];
@@ -1229,7 +1232,8 @@ function storageBytes(value: string): number {
 
 function persistSavedSignatures(serializedSignatures: string): boolean {
   try {
-    window.localStorage.setItem(SIGNATURES_STORAGE_KEY, serializedSignatures);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    appLocalStorage().setItem(SIGNATURES_STORAGE_KEY, serializedSignatures);
     return true;
   } catch {
     // Saved signatures are a convenience; storage failures must not break editing.

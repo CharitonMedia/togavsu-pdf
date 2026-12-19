@@ -4,6 +4,7 @@ title: Import Word Document
 group: organize
 summary: Convert a Word document into a PDF on your computer, then open it in RaioPDF.
 order: 26
+desktopOnly: true
 ---
 
 # Import Word Document
