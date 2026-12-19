@@ -38,7 +38,9 @@ type docRow struct {
 	CreatedAt    time.Time
 	LastUsedAt   time.Time
 	// HasDraft is set by withDraft: the document has autosaved edits (autosave.go).
-	HasDraft bool
+	HasDraft          bool
+	RecoveryFileID    sql.NullString
+	RecoveryVersionID sql.NullString
 }
 
 // docView is a document as the API answers it.
@@ -74,11 +76,11 @@ func (d docRow) view() docView {
 func (s *Server) docDir(id string) string  { return filepath.Join(s.c.WorkRoot, docsDir, id) }
 func (s *Server) docPath(id string) string { return filepath.Join(s.docDir(id), docFile) }
 
-const docColumns = `id, user_id, matter_id, file_id, version_id, name, size_bytes, sha256, attorney_only, dirty, origin, created_at, last_used_at`
+const docColumns = `id, user_id, matter_id, file_id, version_id, name, size_bytes, sha256, attorney_only, dirty, origin, created_at, last_used_at, recovery_file_id, recovery_version_id`
 
 func scanDoc(sc interface{ Scan(...any) error }) (docRow, error) {
 	var d docRow
-	err := sc.Scan(&d.ID, &d.UserID, &d.MatterID, &d.FileID, &d.VersionID, &d.Name, &d.Size, &d.SHA256, &d.AttorneyOnly, &d.Dirty, &d.Origin, &d.CreatedAt, &d.LastUsedAt)
+	err := sc.Scan(&d.ID, &d.UserID, &d.MatterID, &d.FileID, &d.VersionID, &d.Name, &d.Size, &d.SHA256, &d.AttorneyOnly, &d.Dirty, &d.Origin, &d.CreatedAt, &d.LastUsedAt, &d.RecoveryFileID, &d.RecoveryVersionID)
 	return d, err
 }
 
@@ -112,6 +114,12 @@ func (s *Server) coreAccess(ctx context.Context, v viewer, d docRow) error {
 	switch {
 	case d.FileID.Valid:
 		_, err = s.getFile(ctx, v.Token, d.FileID.String)
+	case d.RecoveryFileID.Valid:
+		var source coreFile
+		source, err = s.getFile(ctx, v.Token, d.RecoveryFileID.String)
+		if err == nil && source.TrashedAt != nil {
+			return notFound()
+		}
 	case d.MatterID.Valid:
 		_, err = s.getMatter(ctx, v.Token, d.MatterID.String)
 	}
@@ -175,8 +183,8 @@ func (s *Server) newDoc(ctx context.Context, d docRow, src string) (docRow, erro
 	d.CreatedAt, d.LastUsedAt = now, now
 	_, err = s.c.DB.ExecContext(ctx, `
 INSERT INTO workspace_documents (`+docColumns+`)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		d.ID, d.UserID, d.MatterID, d.FileID, d.VersionID, d.Name, d.Size, d.SHA256, d.AttorneyOnly, d.Dirty, d.Origin, d.CreatedAt, d.LastUsedAt)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		d.ID, d.UserID, d.MatterID, d.FileID, d.VersionID, d.Name, d.Size, d.SHA256, d.AttorneyOnly, d.Dirty, d.Origin, d.CreatedAt, d.LastUsedAt, d.RecoveryFileID, d.RecoveryVersionID)
 	if err != nil {
 		undo()
 		return docRow{}, err
@@ -397,7 +405,7 @@ func (s *Server) recentDocs(ctx context.Context, v viewer, limit int) ([]docView
 	out := []docView{}
 	for _, d := range docs {
 		if err := s.coreAccess(ctx, v, d); err != nil {
-			if isCoreStatus(err, http.StatusNotFound) || isCoreStatus(err, http.StatusForbidden) {
+			if isNotFound(err) {
 				continue
 			}
 			return nil, err
@@ -412,6 +420,16 @@ func (s *Server) getDocument(w http.ResponseWriter, r *http.Request, v viewer) {
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if r.URL.Query().Get("recover") == "1" && d.FileID.Valid && d.VersionID.Valid {
+		recovered, found, err := s.unsavedCopy(r.Context(), v, d.FileID.String, d.VersionID.String)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if found {
+			d = recovered
+		}
 	}
 	writeJSON(w, http.StatusOK, s.withDraft(d).view())
 }
@@ -573,7 +591,8 @@ func (s *Server) saveDocumentAs(w http.ResponseWriter, r *http.Request, v viewer
 		ver = *f.CurrentVersionID
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `
-UPDATE workspace_documents SET file_id = $2, version_id = NULLIF($3, ''), matter_id = $4, name = $5, origin = 'file', dirty = false
+UPDATE workspace_documents SET file_id = $2, version_id = NULLIF($3, ''), matter_id = $4, name = $5, origin = 'file', dirty = false,
+ recovery_file_id = NULL, recovery_version_id = NULL
  WHERE id = $1`, d.ID, f.ID, ver, matterID, name); err != nil {
 		s.fail(w, r, err)
 		return

@@ -126,7 +126,10 @@ export interface TogavsuApi {
   openDocument(fileId: string, versionId?: string): Promise<WorkspaceDocument>;
   /** The viewer's open documents, last used first. */
   listDocuments(): Promise<WorkspaceDocument[]>;
-  getDocument(id: string): Promise<WorkspaceDocument>;
+  getDocument(id: string, recover?: boolean): Promise<WorkspaceDocument>;
+  // Togavsu: browser tabs claim a workspace document before restoring it.
+  claimRecovery(id: string, tabId: string, takeOver: boolean): Promise<void>;
+  releaseRecovery(id: string, tabId: string): Promise<void>;
   readContent(id: string, range?: { offset: number; length: number }): Promise<ArrayBuffer>;
   saveDocument(id: string, bytes: Uint8Array): Promise<SavedDocument>;
   saveDocumentAs(
@@ -156,7 +159,7 @@ export interface TogavsuApi {
    * Autosave: marks the working copy as holding unsaved work without changing
    * its bytes (an empty `PUT /documents/{id}/working`).
    */
-  markUnsaved(id: string, options?: { keepalive?: boolean }): Promise<WorkspaceDocument>;
+  markUnsaved(id: string, options?: { keepalive?: boolean; recoveryFrom?: string }): Promise<WorkspaceDocument>;
   /** Autosave: the document's draft (unsaved edits), or null. */
   getDraft(id: string): Promise<DocumentDraft>;
   /** Autosave: store the draft, already serialized as JSON. */
@@ -303,8 +306,18 @@ export function createTogavsuApi(options: {
     listDocuments() {
       return json<WorkspaceDocument[]>("/documents");
     },
-    getDocument(id) {
-      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}`);
+    getDocument(id, recover) {
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}${recover ? "?recover=1" : ""}`);
+    },
+    // Togavsu: the tab ID is a coordination key, scoped by the viewer token.
+    async claimRecovery(id, tabId, takeOver) {
+      const query = new URLSearchParams({ tab_id: tabId });
+      if (takeOver) query.set("take_over", "1");
+      await request(`/documents/${encodeURIComponent(id)}/recovery-claim?${query}`, { method: "PUT" });
+    },
+    async releaseRecovery(id, tabId) {
+      const query = new URLSearchParams({ tab_id: tabId });
+      await request(`/documents/${encodeURIComponent(id)}/recovery-claim?${query}`, { method: "DELETE", keepalive: true });
     },
     async readContent(id, range) {
       const headers: Record<string, string> = {};
@@ -400,7 +413,9 @@ export function createTogavsuApi(options: {
       });
     },
     markUnsaved(id, options) {
-      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working`, {
+      // Togavsu: a streamed operation output can lead back to the source version.
+      const query = options?.recoveryFrom ? `?recovery_from=${encodeURIComponent(options.recoveryFrom)}` : "";
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working${query}`, {
         method: "PUT",
         keepalive: Boolean(options?.keepalive),
       });
