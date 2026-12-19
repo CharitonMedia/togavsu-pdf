@@ -16,6 +16,14 @@ import (
 // module), over the manifest's defaults. When the core can't answer, the shipped
 // defaults apply, so a job never runs on a number the firm didn't set or ship.
 func (s *Server) settings(ctx context.Context) map[string]string {
+	out, _ := s.readSettings(ctx)
+	return out
+}
+
+// readSettings is settings, with the error when the core couldn't answer (the values
+// are then the shipped defaults). A step that destroys data by a setting uses it, so a
+// failed read never stands in for the firm's value.
+func (s *Server) readSettings(ctx context.Context) (map[string]string, error) {
 	out := map[string]string{}
 	for k, v := range s.defaults {
 		out[k] = v
@@ -25,7 +33,7 @@ func (s *Server) settings(ctx context.Context) map[string]string {
 		Value json.RawMessage `json:"value"`
 	}
 	if err := s.coreCall(ctx, http.MethodGet, "/api/v1/modules/"+moduleID+"/settings", "", nil, &rows); err != nil {
-		return out
+		return out, err
 	}
 	for _, r := range rows {
 		if _, ok := s.defaults[r.Key]; !ok || len(r.Value) == zero || string(r.Value) == "null" {
@@ -38,7 +46,7 @@ func (s *Server) settings(ctx context.Context) map[string]string {
 		}
 		out[r.Key] = strings.TrimSpace(string(r.Value))
 	}
-	return out
+	return out, nil
 }
 
 // intSetting is a whole-number setting; a value that doesn't read as one falls back to

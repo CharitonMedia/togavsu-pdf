@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -35,7 +36,13 @@ func (s *Server) Sweep(ctx context.Context) error {
 		return err
 	}
 	defer done()
-	hours := s.intSetting(s.settings(ctx), "work_retention_hours")
+	// The firm's retention, or no sweep: the shipped default could be shorter than the
+	// firm's and remove documents the firm keeps.
+	st, err := s.readSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("retention sweep skipped, settings unread: %w", err)
+	}
+	hours := s.intSetting(st, "work_retention_hours")
 	cutoff := s.now().Add(-time.Duration(hours) * hour)
 	rows, err := s.c.DB.QueryContext(ctx, `SELECT id FROM workspace_documents WHERE last_used_at < $1`, cutoff)
 	if err != nil {
@@ -57,6 +64,10 @@ func (s *Server) Sweep(ctx context.Context) error {
 		s.docsExpiring(ids)
 	}
 	for _, id := range ids {
+		// A waiting or running job still reads it.
+		if s.docHeld(id) {
+			continue
+		}
 		if err := s.removeExpiredDoc(ctx, id, cutoff); err != nil {
 			return err
 		}

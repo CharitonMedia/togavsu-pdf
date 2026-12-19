@@ -29,8 +29,8 @@ import (
 
 // testServer is a Server on a scratch schema of the test Postgres
 // (TOGAVSU_TEST_DATABASE_URL, a superuser URL, as for the acceptance suite) and a
-// temporary work folder, with no core and no timers. It skips when no database is
-// set, as coretest does.
+// temporary work folder, with a stand-in core (fakeCore) and no timers. It skips
+// when no database is set, as coretest does.
 func testServer(t *testing.T) *Server {
 	t.Helper()
 	raw := os.Getenv("TOGAVSU_TEST_DATABASE_URL")
@@ -75,6 +75,10 @@ func testServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	// A core that answers the settings read (no firm values) and the file calls.
+	core := httptest.NewServer(&fakeCore{})
+	t.Cleanup(core.Close)
+	s.c.Core = core.URL
 	return s
 }
 
@@ -153,7 +157,7 @@ func TestLoadJobAnswersAFinishedJobsResultBeforeItsRecordIsWritten(t *testing.T)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
-			j, err := s.enqueue(ctx, v, "", "op", "page_count", "", "", func(context.Context, *job) (any, error) {
+			j, err := s.enqueue(ctx, v, "", "op", "page_count", "", "", nil, func(context.Context, *job) (any, error) {
 				close(started)
 				<-release
 				return c.res, c.err
@@ -440,9 +444,12 @@ func TestAChunkIsRecordedOrTakenOffAgain(t *testing.T) {
 // whose bytes hash to fail is refused.
 type fakeCore struct {
 	fail string
-	mu   sync.Mutex
-	sums map[string]string
-	n    int
+	// settings are the firm's module settings; settingsDown makes their read fail.
+	settings     []map[string]any
+	settingsDown bool
+	mu           sync.Mutex
+	sums         map[string]string
+	n            int
 }
 
 func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -455,6 +462,15 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/modules/"+moduleID+"/settings":
+		if c.settingsDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if c.settings == nil {
+			c.settings = []map[string]any{}
+		}
+		writeJSON(w, http.StatusOK, c.settings)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1":
 		writeJSON(w, http.StatusOK, map[string]any{"id": "f-1", "name": "sample.pdf", "matter_id": "m-1"})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/matters/m-1":
@@ -730,5 +746,112 @@ func TestACancelBeforeOrDuringTheServerdCallIsKept(t *testing.T) {
 				t.Fatalf("job %s, raio-serverd call made %v: want %s, %v", status, called, want, wantCalled)
 			}
 		})
+	}
+}
+
+// lastUsed sets when a document was last used.
+func lastUsed(t *testing.T, s *Server, id string, at time.Time) {
+	t.Helper()
+	if _, err := s.c.DB.Exec(`UPDATE workspace_documents SET last_used_at = $2 WHERE id = $1`, id, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func docExists(t *testing.T, s *Server, id string) bool {
+	t.Helper()
+	var n int
+	if err := s.c.DB.QueryRow(`SELECT count(*) FROM workspace_documents WHERE id = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	_, statErr := os.Stat(s.docPath(id))
+	return n == 1 && statErr == nil
+}
+
+// The retention sweep runs only by the firm's retention: when the settings can't be
+// read it removes nothing, rather than sweep by the shipped default.
+func TestTheSweepRemovesNothingWhenTheSettingsCantBeRead(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{settings: []map[string]any{{"key": "work_retention_hours", "value": "72"}}}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "kept.pdf", Origin: "upload"}, writePDF(t, s, "kept"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastUsed(t, s, d.ID, s.now().Add(-48*time.Hour))
+
+	core.mu.Lock()
+	core.settingsDown = true
+	core.mu.Unlock()
+	if err := s.Sweep(context.Background()); err == nil {
+		t.Fatal("sweep with the settings unread: no error")
+	}
+	if !docExists(t, s, d.ID) {
+		t.Fatal("a document within the firm's 72 hours was removed by the 24-hour default")
+	}
+	core.mu.Lock()
+	core.settingsDown = false
+	core.mu.Unlock()
+	if err := s.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !docExists(t, s, d.ID) {
+		t.Fatal("a document within the firm's 72 hours was removed")
+	}
+	// Failure path: past the firm's retention it goes.
+	lastUsed(t, s, d.ID, s.now().Add(-96*time.Hour))
+	if err := s.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if docExists(t, s, d.ID) {
+		t.Fatal("a document past the firm's retention was kept")
+	}
+}
+
+// A document a waiting or running job reads stays past its retention until the job
+// ends; one no job reads goes.
+func TestSweepKeepsTheDocumentsAJobStillReads(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	v := viewer{UserID: "user-1", Token: "tok"}
+	read, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "read.pdf", Origin: "upload"}, writePDF(t, s, "read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	idle, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "idle.pdf", Origin: "upload"}, writePDF(t, s, "idle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	running := make(chan struct{})
+	release := make(chan struct{})
+	j, err := s.enqueue(ctx, v, "", "host", "path_op_ocr", "", "", []string{read.ID}, func(context.Context, *job) (any, error) {
+		close(running)
+		<-release
+		return map[string]any{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-running
+	old := s.now().Add(-48 * time.Hour)
+	lastUsed(t, s, read.ID, old)
+	lastUsed(t, s, idle.ID, old)
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !docExists(t, s, read.ID) {
+		t.Fatal("the running job's document was removed")
+	}
+	if docExists(t, s, idle.ID) {
+		t.Fatal("a document no job reads was kept past its retention")
+	}
+	close(release)
+	<-j.finished
+	if err := s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if docExists(t, s, read.ID) {
+		t.Fatal("the document was kept after its job ended")
 	}
 }

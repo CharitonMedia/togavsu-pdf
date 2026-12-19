@@ -97,6 +97,10 @@ type Server struct {
 	// docPlaced, when set (tests only), runs in newDoc after the working copy is in
 	// its folder and before its row is inserted.
 	docPlaced func(id string)
+	// held counts, per document, the waiting and running jobs whose arguments name it;
+	// the retention sweep keeps a held document whatever its last use.
+	heldMu sync.Mutex
+	held   map[string]int
 	// docsExpiring, when set (tests only), runs in the retention sweep between choosing
 	// the expired documents and removing them.
 	docsExpiring func(ids []string)
@@ -306,4 +310,32 @@ func (k *keyLocks) lock(key string, waiting func(string)) func() {
 		}
 		k.mu.Unlock()
 	}
+}
+
+// holdDocs marks documents a job reads, until releaseDocs.
+func (s *Server) holdDocs(ids []string) {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	if s.held == nil {
+		s.held = map[string]int{}
+	}
+	for _, id := range ids {
+		s.held[id]++
+	}
+}
+
+func (s *Server) releaseDocs(ids []string) {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	for _, id := range ids {
+		if s.held[id]--; s.held[id] <= zero {
+			delete(s.held, id)
+		}
+	}
+}
+
+func (s *Server) docHeld(id string) bool {
+	s.heldMu.Lock()
+	defer s.heldMu.Unlock()
+	return s.held[id] > zero
 }

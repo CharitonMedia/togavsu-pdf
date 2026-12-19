@@ -57,10 +57,13 @@ type job struct {
 	result          json.RawMessage
 	errBody         *serverd.OpError
 	cancelRequested bool
-	changed         chan struct{} // closed and replaced on every new line
-	finished        chan struct{}
-	createdAt       time.Time
-	finishedAt      time.Time
+	// docs are the documents the job's arguments name, held from the retention sweep
+	// until it ends.
+	docs       []string
+	changed    chan struct{} // closed and replaced on every new line
+	finished   chan struct{}
+	createdAt  time.Time
+	finishedAt time.Time
 }
 
 func (j *job) snapshot() (status string, lines [][]byte, changed, finished chan struct{}) {
@@ -210,6 +213,7 @@ func (q *queue) finish(j *job, res any, err error) {
 		return
 	}
 	j.status, j.result, j.errBody, j.finishedAt = status, resRaw, opErr, now
+	s.releaseDocs(j.docs)
 	j.lines = append(j.lines, final)
 	close(j.changed)
 	j.changed = make(chan struct{})
@@ -242,12 +246,12 @@ func (s *Server) jobDir(id string) string { return filepath.Join(s.c.WorkRoot, j
 func (s *Server) jobOut(id string) string { return filepath.Join(s.jobDir(id), "out") }
 
 // enqueue records a job and puts it in line. id may be the app's own job token.
-func (s *Server) enqueue(ctx context.Context, v viewer, id, kind, name, event, matterID string, run jobRun) (*job, error) {
+func (s *Server) enqueue(ctx context.Context, v viewer, id, kind, name, event, matterID string, docs []string, run jobRun) (*job, error) {
 	if id == "" {
 		id = s.newID()
 	}
 	jctx, cancel := context.WithCancel(context.Background())
-	j := &job{ID: id, UserID: v.UserID, MatterID: matterID, Kind: kind, Name: name, Event: event, run: run,
+	j := &job{ID: id, UserID: v.UserID, MatterID: matterID, Kind: kind, Name: name, Event: event, run: run, docs: docs,
 		ctx: jctx, cancel: cancel, status: jobQueued, changed: make(chan struct{}), finished: make(chan struct{}), createdAt: s.now()}
 	q := s.jobs
 	q.mu.Lock()
@@ -258,9 +262,11 @@ func (s *Server) enqueue(ctx context.Context, v viewer, id, kind, name, event, m
 	}
 	q.byID[id] = j
 	q.mu.Unlock()
+	s.holdDocs(docs)
 	if _, err := s.c.DB.ExecContext(ctx, `
 INSERT INTO jobs (id, user_id, matter_id, kind, name, status, created_at) VALUES ($1,$2,NULLIF($3,''),$4,$5,'queued',$6)`,
 		id, v.UserID, matterID, kind, name, j.createdAt); err != nil {
+		s.releaseDocs(docs)
 		q.mu.Lock()
 		delete(q.byID, id)
 		q.mu.Unlock()
@@ -276,13 +282,13 @@ INSERT INTO jobs (id, user_id, matter_id, kind, name, status, created_at) VALUES
 
 // startJob enqueues a job inside a backup hold (the enqueue writes a row), then answers
 // 202 with its id, or with ?wait=true waits for the end and answers the result.
-func (s *Server) startJob(w http.ResponseWriter, r *http.Request, v viewer, id, kind, name, event, matterID string, run jobRun) {
+func (s *Server) startJob(w http.ResponseWriter, r *http.Request, v viewer, id, kind, name, event, matterID string, docs []string, run jobRun) {
 	done, err := s.begin(r.Context())
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	j, err := s.enqueue(r.Context(), v, id, kind, name, event, matterID, run)
+	j, err := s.enqueue(r.Context(), v, id, kind, name, event, matterID, docs, run)
 	done()
 	if err != nil {
 		s.fail(w, r, err)

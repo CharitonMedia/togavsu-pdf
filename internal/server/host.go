@@ -209,6 +209,15 @@ func (src sources) matter() string {
 	return ""
 }
 
+// ids are the documents' ids.
+func (src sources) ids() []string {
+	out := make([]string, zero, len(src.docs))
+	for _, d := range src.docs {
+		out = append(out, d.ID)
+	}
+	return out
+}
+
 func (src sources) attorneyOnly() bool {
 	for _, d := range src.docs {
 		if d.AttorneyOnly {
@@ -447,7 +456,7 @@ func (s *Server) pathOpJob(w http.ResponseWriter, r *http.Request, v viewer, op,
 		s.fail(w, r, err)
 		return
 	}
-	s.startJob(w, r, v, jobToken, "host", "path_op_"+op, progressEvent(op), src.matter(), func(ctx context.Context, j *job) (any, error) {
+	s.startJob(w, r, v, jobToken, "host", "path_op_"+op, progressEvent(op), src.matter(), src.ids(), func(ctx context.Context, j *job) (any, error) {
 		m := in.(map[string]any)
 		m["output_dir"] = s.jobOut(j.ID)
 		if _, ok := m["jobToken"]; ok {
@@ -496,7 +505,7 @@ func (s *Server) protectToTarget(w http.ResponseWriter, r *http.Request, v viewe
 		return
 	}
 	name = cleanName(name, strings.TrimSuffix(src.docs[zero].Name, ".pdf")+" (protected).pdf")
-	s.startJob(w, r, v, jobToken, "host", "protect_to_target", progressEvent("protect"), matterID, func(ctx context.Context, j *job) (any, error) {
+	s.startJob(w, r, v, jobToken, "host", "protect_to_target", progressEvent("protect"), matterID, src.ids(), func(ctx context.Context, j *job) (any, error) {
 		m := in.(map[string]any)
 		m["output_dir"] = s.jobOut(j.ID)
 		if err := os.MkdirAll(s.jobOut(j.ID), dirMode); err != nil {
@@ -579,7 +588,7 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 	if cmd == "build_production_set" && s.boolSetting(s.settings(ctx), "production_attorney_only") {
 		attorneyOnly = true
 	}
-	s.startJob(w, r, v, jobToken, "host", cmd, progressEvent(cmd), matterID, func(ctx context.Context, j *job) (any, error) {
+	s.startJob(w, r, v, jobToken, "host", cmd, progressEvent(cmd), matterID, src.ids(), func(ctx context.Context, j *job) (any, error) {
 		out := s.jobOut(j.ID)
 		if err := os.MkdirAll(out, dirMode); err != nil {
 			return nil, err
@@ -750,7 +759,7 @@ func (s *Server) productionContinuation(w http.ResponseWriter, r *http.Request, 
 		s.fail(w, r, err)
 		return
 	}
-	s.startJob(w, r, v, jobToken, "host", "read_production_continuation", progressEvent(""), f.matter(), func(ctx context.Context, j *job) (any, error) {
+	s.startJob(w, r, v, jobToken, "host", "read_production_continuation", progressEvent(""), f.matter(), nil, func(ctx context.Context, j *job) (any, error) {
 		ver, err := s.fileVersion(ctx, v.Token, f, "")
 		if err != nil {
 			return nil, err
