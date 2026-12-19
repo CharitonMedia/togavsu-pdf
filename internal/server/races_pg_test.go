@@ -630,7 +630,7 @@ func TestTheDocumentListLeavesOutDocumentsTheViewerNoLongerReaches(t *testing.T)
 		return d
 	}
 	open := add("open.pdf", "f-1")
-	walled := add("walled.pdf", "f-walled")
+	gone := add("gone.pdf", "f-gone")
 	local := add("local.pdf", "")
 	used := func(id string) time.Time {
 		var at time.Time
@@ -639,7 +639,7 @@ func TestTheDocumentListLeavesOutDocumentsTheViewerNoLongerReaches(t *testing.T)
 		}
 		return at
 	}
-	before := used(walled.ID)
+	before := used(gone.ID)
 	docs, err := s.recentDocs(ctx, viewer{UserID: "user-1", Token: "tok"}, 10)
 	if err != nil {
 		t.Fatal(err)
@@ -648,10 +648,10 @@ func TestTheDocumentListLeavesOutDocumentsTheViewerNoLongerReaches(t *testing.T)
 	for _, d := range docs {
 		listed[d.ID] = true
 	}
-	if !listed[open.ID] || !listed[local.ID] || listed[walled.ID] || len(docs) != 2 {
+	if !listed[open.ID] || !listed[local.ID] || listed[gone.ID] || len(docs) != 2 {
 		t.Fatalf("listed %v: want the open and local documents only", listed)
 	}
-	if !used(walled.ID).Equal(before) {
+	if !used(gone.ID).Equal(before) {
 		t.Fatal("listing marked a document used")
 	}
 	// Failure path: a core that can't answer fails the list rather than hide documents.

@@ -6,13 +6,13 @@
 # accepting Debian's tools). Runs the image the way the supervisor runs a module: user
 # 65532, every capability dropped, no-new-privileges, and no network.
 #
-#   scripts/ci/image-tools-check.sh <image>
+#   scripts/ci/image-tools-check.sh <image> [expected-commit] [expected-tag]
 set -euo pipefail
 
-image=${1:?usage: image-tools-check.sh <image>}
+image=${1:?usage: image-tools-check.sh <image> [expected-commit] [expected-tag]}
 
 docker run --rm -i --name "claude-pdf-tools-check-$$-$RANDOM" --network none --user 65532:65532 --cap-drop ALL \
-  --security-opt no-new-privileges:true --entrypoint /bin/sh "$image" -s <<'INNER'
+  --security-opt no-new-privileges:true --entrypoint /bin/sh "$image" -s -- "${2:-}" "${3:-}" <<'INNER'
 set -eu
 P=${RAIO_SERVERD_PAYLOAD_DIR:?RAIO_SERVERD_PAYLOAD_DIR is not set in the image}
 fail() { echo "image check failed: $*" >&2; exit 1; }
@@ -25,14 +25,25 @@ touch /var/lib/togavsu-pdf/.claude-check && rm /var/lib/togavsu-pdf/.claude-chec
 [ -x /usr/bin/tini ] || fail "tini is missing"
 if touch "$P/.write-test" 2>/dev/null; then fail "the payload is writable by the module user"; fi
 
-echo "== notices"
+echo "== MOD-PDF-17 notices"
 d=/usr/share/togavsu-pdf
 for f in NOTICE LICENSE SOURCE.md RAIOPDF-LICENSE-NOTICES.txt licenses/raiopdf/LICENSE \
   licenses/raiopdf/THIRD-PARTY.md licenses/raiopdf/AGPL-3.0.txt licenses/formbook/LICENSE licenses/cmarker-LICENSE; do
   [ -s "$d/$f" ] || fail "$d/$f is missing or empty"
 done
-grep -q "Macrify" "$d/NOTICE" && grep -q "github.com/davidawad/formbook" "$d/NOTICE" || fail "NOTICE does not credit RaioPDF and formbook"
+for f in NOTICE SOURCE.md; do
+  for credit in RaioPDF 'Macrify LLC' 'github.com/Macrify-LLC/raiopdf' \
+    'github.com/CharitonMedia/raiopdf' formbook 'David Awad' 'github.com/davidawad/formbook'; do
+    grep -Fq "$credit" "$d/$f" || fail "$f does not credit $credit"
+  done
+done
 grep -Eq '^- Commit: [0-9a-f]{40}$' "$d/SOURCE.md" || fail "SOURCE.md does not name the commit"
+if [ -n "$1" ]; then
+  grep -Fxq -- "- Commit: $1" "$d/SOURCE.md" || fail "SOURCE.md does not name the expected commit"
+fi
+if [ -n "$2" ]; then
+  grep -Fxq -- "- Tag: $2" "$d/SOURCE.md" || fail "SOURCE.md does not name the expected tag"
+fi
 grep -q 'Ghostscript is licensed under the GNU Affero' "$d/SOURCE.md" || fail "SOURCE.md has no Ghostscript source offer"
 grep -q '| ghostscript |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
 grep -q '| ocrmypdf | 17.8.0 |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Python packages"

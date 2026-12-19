@@ -13,6 +13,9 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
+// noSuchMatter is a matter id no firm has.
+const noSuchMatter = "019b0000-0000-7000-8000-0000000000aa"
+
 // Host commands with document ids for grants: short ones answer at once, and every path
 // raio-serverd sees is inside the work folder.
 func TestHostShortCommands(t *testing.T) {
@@ -177,10 +180,10 @@ func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 			t.Error("an output went attorney-only with the setting off")
 		}
 	}
-	// Outputs onto a matter the viewer can't see, or with no matter.
-	sargs["outputDir"] = map[string]any{"matter_id": k.Walled}
+	// Outputs onto a matter that doesn't exist, or with no matter.
+	sargs["outputDir"] = map[string]any{"matter_id": noSuchMatter}
 	if r := k.call(staff, "POST", "/api/host/build_production_set?wait=true", sargs); r.Code != http.StatusNotFound {
-		t.Fatalf("outputs onto a walled matter: %d", r.Code)
+		t.Fatalf("outputs onto a matter that doesn't exist: %d", r.Code)
 	}
 	delete(sargs, "outputDir")
 	if r := k.call(staff, "POST", "/api/host/build_production_set", sargs); r.Code != http.StatusUnprocessableEntity {
@@ -277,8 +280,8 @@ func TestCourtTemplates(t *testing.T) {
 	if r := k.call(staff, "POST", "/api/templates/render", map[string]any{"court": "c", "doctype": "x", "part": "middle"}); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a bad part: %d", r.Code)
 	}
-	if r := k.call(staff, "POST", "/api/templates/render", map[string]any{"court": "c", "doctype": "x", "part": "cover", "matter_id": k.Walled}); r.Code != http.StatusNotFound {
-		t.Fatalf("a render onto a walled matter: %d", r.Code)
+	if r := k.call(staff, "POST", "/api/templates/render", map[string]any{"court": "c", "doctype": "x", "part": "cover", "matter_id": noSuchMatter}); r.Code != http.StatusNotFound {
+		t.Fatalf("a render onto a matter that doesn't exist: %d", r.Code)
 	}
 }
 
@@ -406,8 +409,8 @@ func TestBinderAndSplitPublishOnTheMatter(t *testing.T) {
 	staff := k.ctx(coretest.Staff, "")
 	mine := k.open(staff, k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(2, "staff"), false))["id"].(string)
 	if r := k.call(staff, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{"grant": mine, "maxBytes": 100,
-		"outputDir": map[string]any{"matter_id": k.Walled}}); r.Code != http.StatusNotFound {
-		t.Fatalf("split onto a walled matter: %d %s", r.Code, r.Body)
+		"outputDir": map[string]any{"matter_id": noSuchMatter}}); r.Code != http.StatusNotFound {
+		t.Fatalf("split onto a matter that doesn't exist: %d %s", r.Code, r.Body)
 	}
 	r := k.call(attorney, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{"grant": main, "maxBytes": 100, "failPart": "yes",
 		"outputDir": map[string]any{"matter_id": k.Open}})
