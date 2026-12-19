@@ -38,7 +38,7 @@ type docRow struct {
 	CreatedAt    time.Time
 	LastUsedAt   time.Time
 	// HasDraft is set by withDraft: the document has autosaved edits (autosave.go).
-	HasDraft bool
+	HasDraft          bool
 	RecoveryFileID    sql.NullString
 	RecoveryVersionID sql.NullString
 }

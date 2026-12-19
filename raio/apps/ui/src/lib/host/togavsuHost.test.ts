@@ -559,6 +559,7 @@ describe("togavsu host: autosave", () => {
     const draft = JSON.stringify({ version: 1, value: { editing: { pendingEdits: [], importedAnnotIds: [], formValues: { name: "Avery Sample" } }, pendingRedactions: [] } });
     const { host } = setup({
       "POST /m/pdf/api/documents": () => jsonResponse({ ...DOC, dirty: true, has_draft: true }),
+      "PUT /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ id: DOC.id }),
       "GET /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ draft: JSON.parse(draft) as unknown, updated_at: "2026-12-19T00:00:00Z" }),
     });
     await host.invoke("open_pdf_dialog");

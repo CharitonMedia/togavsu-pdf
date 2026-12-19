@@ -1,10 +1,11 @@
 package server
 
 import (
-	"database/sql"
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -124,11 +125,13 @@ func (s *Server) markUnsaved(ctx context.Context, d docRow) (docRow, error) {
 // a claim left behind after a browser crash.
 func (s *Server) claimRecovery(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx, id := r.Context(), r.PathValue("id")
-	tab := r.URL.Query().Get("tab_id")
-	if tab == "" || len(tab) > 128 {
+	tabID := r.URL.Query().Get("tab_id")
+	if tabID == "" {
 		s.fail(w, r, invalid("Name the browser tab (tab_id)."))
 		return
 	}
+	sum := sha256.Sum256([]byte(tabID))
+	tab := hex.EncodeToString(sum[:])
 	if r.Method == http.MethodDelete {
 		_, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET recovery_claim = NULL
  WHERE id = $1 AND user_id = $2 AND recovery_claim = $3`, id, v.UserID, tab)
