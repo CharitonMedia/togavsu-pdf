@@ -10,6 +10,7 @@ import {
   doctypeLabel,
   hostOffersCourtTemplates,
   listCourtTemplates,
+  offeredInCaptionForm,
   parseCourtTemplates,
   renderCourtTemplate,
   setCourtTemplateTransport,
@@ -155,6 +156,46 @@ describe("court templates", () => {
     });
   });
 
+  it("offers only templates whose first page the caption form can fill", async () => {
+    const wd = "eighth-circuit/missouri/state/court-of-appeals-western-district";
+    const sd = "eighth-circuit/missouri/state/court-of-appeals-southern-district";
+    const courts = [
+      { court: wd, name: "Missouri Court of Appeals, Western District", doctypes: ["opening-brief", "petition-for-writ", "reply-brief"], fields: [] },
+      { court: sd, name: "Missouri Court of Appeals, Southern District", doctypes: ["answering-brief", "opening-brief", "reply-brief"], fields: [] },
+      { court: "eighth-circuit/missouri/state/new-court", name: "New court", doctypes: ["new-brief"], fields: [] },
+    ];
+    expect(offeredInCaptionForm(courts)).toEqual([
+      { ...courts[0], doctypes: ["petition-for-writ"] },
+      courts[2],
+    ]);
+
+    setCourtTemplateTransport({ listTemplates: async () => courts, renderTemplate: async () => { throw new Error("unused"); } });
+    await expect(listCourtTemplates()).resolves.toEqual([
+      { ...courts[0], doctypes: ["petition-for-writ"] },
+      courts[2],
+    ]);
+  });
+
+  it("names, for every bundled template, what its first page needs that the caption form doesn't collect", () => {
+    const courtsRoot = fileURLToPath(new URL("../../../../../formbook/courts/", import.meta.url));
+    let checked = 0;
+    for (const [path, shape] of Object.entries(COURT_TEMPLATE_SHAPES)) {
+      const layout = join(courtsRoot, path, "typst", "layout.yaml");
+      if (!existsSync(layout)) {
+        // A template written directly in Typst has no layout to read; it stays offered.
+        expect(shape.needs, path).toBeUndefined();
+        continue;
+      }
+      checked += 1;
+      const court = path.slice(0, path.lastIndexOf("/"));
+      const doctype = path.slice(path.lastIndexOf("/") + 1);
+      const supplied = new Set(Object.keys(captionToTemplateFields(form, { court, doctype })));
+      const missing = coverRequirements(readFileSync(layout, "utf8")).filter((key) => !supplied.has(key));
+      expect({ path, needs: missing }).toEqual({ path, needs: [...(shape.needs ?? [])].sort() });
+    }
+    expect(checked).toBeGreaterThan(15);
+  });
+
   it("knows the layout of every bundled formbook template, as its sample header lays it out", () => {
     const courtsRoot = fileURLToPath(new URL("../../../../../formbook/courts/", import.meta.url));
     const offered: string[] = [];
@@ -287,4 +328,38 @@ function headerShape(header: string) {
     caseNumber: first(["case_number", "case_numbers", "numbers", "case_number_line"]),
     extras: ["division", "judge"].filter((key) => keys.has(key)),
   };
+}
+
+/**
+ * The header keys a formbook layout's cover reads without a default: each
+ * `{key}` and `each: key` outside an `each` block, unless its block is
+ * `optional: true` or the placeholder has a `|default`. Keys inside an `each`
+ * block belong to the list's items.
+ */
+function coverRequirements(layout: string): string[] {
+  const lines = layout.replace(/\r\n/gu, "\n").split("\n");
+  const start = lines.findIndex((line) => /^cover:/u.test(line));
+  if (start === -1) return [];
+  const required = new Set<string>();
+  const scopes: number[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^[A-Za-z_]/u.test(line)) break;
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const indent = line.length - line.trimStart().length;
+    while (scopes.length > 0 && indent <= scopes[scopes.length - 1]!) scopes.pop();
+    const optional = /optional:\s*true/u.test(line);
+    const each = /each:\s*([A-Za-z_][\w.]*)/u.exec(line);
+    const before = each ? line.slice(0, each.index) : line;
+    if (scopes.length === 0 && !optional) {
+      for (const text of before.matchAll(/"([^"]*)"/gu)) {
+        for (const match of text[1]!.matchAll(/\{([^{}]+)\}/gu)) {
+          const key = match[1]!.trim();
+          if (key !== "." && !key.includes("|") && !key.startsWith("xd.")) required.add(key.split(".")[0]!);
+        }
+      }
+      if (each) required.add(each[1]!.split(".")[0]!);
+    }
+    if (each) scopes.push(indent);
+  }
+  return [...required].sort();
 }

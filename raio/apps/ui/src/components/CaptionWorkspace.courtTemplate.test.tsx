@@ -73,7 +73,8 @@ describe("CaptionWorkspace court templates", () => {
 
     await fillValidCaption();
     await select(selectByLabel("Court template"), MO_SUPREME);
-    expect(optionTexts(selectByLabel("Document type"))).toEqual(["Motion brief", "Reply brief"]);
+    // The reply brief's cover needs fields the caption form doesn't collect, so it isn't offered.
+    expect(optionTexts(selectByLabel("Document type"))).toEqual(["Motion brief"]);
 
     await click(buttonByText("Save as PDF"));
 
@@ -140,9 +141,9 @@ describe("CaptionWorkspace court templates", () => {
     const thumb = () => [...host!.querySelectorAll<HTMLElement>("[data-testid='pdf-mini-thumb']")]
       .find((element) => element.textContent === "Court template preview")!;
 
-    // The document type changes while the first render is out.
+    // The page changes while the first render is out.
     await click(buttonByText("Preview template"));
-    await select(selectByLabel("Document type"), "reply-brief");
+    await select(selectByLabel("Page"), "cover");
     await act(async () => {
       finish?.();
       for (let index = 0; index < 6; index += 1) await Promise.resolve();
@@ -156,7 +157,7 @@ describe("CaptionWorkspace court templates", () => {
       finish?.();
       for (let index = 0; index < 6; index += 1) await Promise.resolve();
     });
-    expect(renderRequests.map((request) => request.doctype)).toEqual(["motion-brief", "reply-brief"]);
+    expect(renderRequests.map((request) => request.part)).toEqual(["caption", "cover"]);
     expect(thumb().dataset.bytes).toBe(String(TEMPLATE_BYTES.length));
     expect(host?.textContent).toContain("Court template rendered.");
   });
