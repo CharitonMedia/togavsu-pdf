@@ -153,6 +153,127 @@ func TestMODPDF11PackValuesAreFirmSettings(t *testing.T) {
 	}
 }
 
+// MOD-PDF-11 (reset and order): the firm values the server keeps after a change or a
+// reset are the ones @raiopdf/rules' resetFirmValue keeps for the same stored values
+// (firmSettings.ts): a constraint by index or id is one value, resetting an object takes
+// the firm values inside it, resetting a field restores it inside a firm value set over
+// its object, and a reset that would leave the pack invalid changes nothing.
+func TestMODPDF11ResetFollowsFirmSettings(t *testing.T) {
+	k := installed(t)
+	admin := k.ctx(coretest.Admin, "")
+	const pack = "/api/packs/testcounty-efiling"
+	values := func(r resp) []map[string]any {
+		t.Helper()
+		var out []map[string]any
+		for _, v := range r.obj(t)["firm_values"].([]any) {
+			out = append(out, v.(map[string]any))
+		}
+		return out
+	}
+	pointers := func(vals []map[string]any) []string {
+		out := []string{}
+		for _, v := range vals {
+			out = append(out, v["pointer"].(string))
+		}
+		return out
+	}
+	set := func(body ...map[string]any) []map[string]any {
+		t.Helper()
+		return values(k.want(k.call(admin, "PUT", pack+"/values", body), http.StatusOK))
+	}
+	resetOK := func(pointer string) []map[string]any {
+		t.Helper()
+		return values(k.want(k.call(admin, "DELETE", pack+"/values?pointer="+url.QueryEscape(pointer), nil), http.StatusOK))
+	}
+
+	// Values come back in the order they were set, which is the order they merge in; a
+	// value set again moves to the end.
+	set(map[string]any{"pointer": "/maxFileBytes", "value": 20971520})
+	set(map[string]any{"pointer": "/constraints/0/authority", "value": "Synthetic Rule 1.1 (firm)"},
+		map[string]any{"pointer": "/constraints/file-size/label", "value": "Firm size cap"})
+	got := set(map[string]any{"pointer": "/maxFileBytes", "value": 15728640})
+	if p := strings.Join(pointers(got), " "); p != "/constraints/0/authority /constraints/file-size/label /maxFileBytes" {
+		t.Fatalf("order: %s", p)
+	}
+
+	// A constraint named by its id is the value set by its index: both go.
+	got = resetOK("/constraints/file-size")
+	if p := strings.Join(pointers(got), " "); p != "/maxFileBytes" {
+		t.Fatalf("after resetting the constraint by id: %s", p)
+	}
+	set(map[string]any{"pointer": "/constraints/1/authority", "value": "Synthetic Rule 2.1 (firm)"})
+	got = resetOK("/constraints/searchable-text/authority")
+	if p := strings.Join(pointers(got), " "); p != "/maxFileBytes" {
+		t.Fatalf("after resetting a field by id that was set by index: %s", p)
+	}
+
+	// Resetting a field restores it inside a firm value set over its object, which keeps
+	// its other values, who set it and when.
+	set(map[string]any{"pointer": "/ocr", "value": map[string]any{"stance": "preferred", "note": "Firm note"}})
+	before := values(k.want(k.call(admin, "GET", pack, nil), http.StatusOK))
+	got = resetOK("/ocr/stance")
+	var ocr map[string]any
+	for _, v := range got {
+		if v["pointer"] == "/ocr" {
+			ocr = v
+		}
+	}
+	if ocr == nil || ocr["value"].(map[string]any)["stance"] != "required" || ocr["value"].(map[string]any)["note"] != "Firm note" {
+		t.Fatalf("/ocr after resetting its stance: %v", got)
+	}
+	for _, v := range before {
+		if v["pointer"] == "/ocr" && (v["changed_at"] != ocr["changed_at"] || v["changed_by"] != ocr["changed_by"]) {
+			t.Fatalf("the reset changed who or when: %v, then %v", v, ocr)
+		}
+	}
+	// Resetting an object takes the firm values inside it.
+	set(map[string]any{"pointer": "/ocr/note", "value": "Inner note"})
+	got = resetOK("/ocr")
+	if p := strings.Join(pointers(got), " "); p != "/maxFileBytes" {
+		t.Fatalf("after resetting the object: %s", p)
+	}
+
+	// Failure paths. A reset that would leave the pack invalid changes nothing: the
+	// bundled maximum (10 MiB) is below the firm's recommended size.
+	set(map[string]any{"pointer": "/recommendedMaxFileBytes", "value": 12582912})
+	if r := k.call(admin, "DELETE", pack+"/values?pointer="+url.QueryEscape("/maxFileBytes"), nil); r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "INVALID_PACK_VALUE") {
+		t.Fatalf("an invalid reset: %d %s", r.Code, r.Body)
+	}
+	if p := strings.Join(pointers(values(k.want(k.call(admin, "GET", pack, nil), http.StatusOK))), " "); p != "/maxFileBytes /recommendedMaxFileBytes" {
+		t.Fatalf("an invalid reset changed the values: %s", p)
+	}
+	// A change that breaks the same rule is refused whole, and nothing of it is stored.
+	if r := k.call(admin, "PUT", pack+"/values", []map[string]any{{"pointer": "/filenameMaxChars", "value": 60},
+		{"pointer": "/maxFileBytes", "value": 1048576}}); r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "INVALID_PACK_VALUE") {
+		t.Fatalf("an invalid change: %d %s", r.Code, r.Body)
+	}
+	if p := strings.Join(pointers(values(k.want(k.call(admin, "GET", pack, nil), http.StatusOK))), " "); p != "/maxFileBytes /recommendedMaxFileBytes" {
+		t.Fatalf("a refused change stored part of itself: %s", p)
+	}
+	// Adding a constraint, a malformed pointer, and a pointer nothing covers.
+	for _, bad := range []map[string]any{{"pointer": "/constraints/-", "value": map[string]any{"id": "x"}}, {"pointer": "/ocr/a~2", "value": "x"}} {
+		if r := k.call(admin, "PUT", pack+"/values", []map[string]any{bad}); r.Code != http.StatusUnprocessableEntity {
+			t.Errorf("value %v: %d %s", bad, r.Code, r.Body)
+		}
+	}
+	if r := k.call(admin, "DELETE", pack+"/values?pointer="+url.QueryEscape("/ocr"), nil); r.Code != http.StatusNotFound {
+		t.Errorf("resetting what no firm value covers: %d", r.Code)
+	}
+	if r := k.call(admin, "DELETE", pack+"/values?pointer=maxFileBytes", nil); r.Code != http.StatusUnprocessableEntity {
+		t.Errorf("resetting a malformed pointer: %d", r.Code)
+	}
+
+	// A firm pack copies the source with its firm values written in.
+	fp := k.want(k.call(admin, "POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "testcounty-copy", "name": "Testcounty copy"}), http.StatusCreated).obj(t)
+	copied := fp["pack"].(map[string]any)
+	if copied["recommendedMaxFileBytes"].(float64) != 12582912 || len(fp["firm_values"].([]any)) != 0 || copied["id"] != "testcounty-copy" {
+		t.Fatalf("firm pack copy: %v", fp)
+	}
+	if r := k.call(admin, "POST", "/api/packs", map[string]any{"from": "testcounty-efiling", "id": "x", "name": "Too short"}); r.Code != http.StatusUnprocessableEntity {
+		t.Errorf("a one-letter firm pack id: %d", r.Code)
+	}
+}
+
 // MOD-PDF-14: preferences round-trip per user; firm defaults apply to users with no
 // value; saved signatures are never readable by another user.
 func TestMODPDF14Preferences(t *testing.T) {

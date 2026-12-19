@@ -76,13 +76,15 @@ CREATE TABLE firm_prefs (
   set_at TIMESTAMPTZ NOT NULL
 );
 
--- A firm's value for one place in a court pack (a JSON pointer into the pack).
+-- A firm's value for one place in a court pack (a JSON pointer into the pack). seq is the
+-- order the values were set in, which is the order @raiopdf/rules merges them.
 CREATE TABLE pack_overrides (
   pack_id TEXT NOT NULL,
   pointer TEXT NOT NULL CHECK (pointer LIKE '/%'),
   value JSONB NOT NULL,
   changed_by TEXT NOT NULL,
   changed_at TIMESTAMPTZ NOT NULL,
+  seq BIGINT NOT NULL,
   PRIMARY KEY (pack_id, pointer)
 );
 

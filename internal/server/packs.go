@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -21,13 +20,19 @@ import (
 // Court packs: RaioPDF's bundled packs (raio/packages/rules/data in the image), each
 // checked against packs.manifest.json's SHA-256 before it is served, plus firm packs an
 // admin copied. Every value in a pack is a firm setting: firm values are stored here
-// (pack_overrides) and returned beside the pack; @raiopdf/rules merges them, so the
-// server never re-implements a legal rule.
+// (pack_overrides), in the order they were set, and returned beside the pack;
+// @raiopdf/rules merges them and cites them, so the server never re-implements a legal
+// rule. Which values are stored after a change or a reset follows firmSettings.ts
+// (firmvalues.go).
 
 // DefaultPacksDir is where the image puts the bundled packs.
 const DefaultPacksDir = "/opt/togavsu-pdf/payload/rules/data"
 
-var packID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+var (
+	packID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+	// firmPackID is firmSettings.ts FIRM_PACK_ID_PATTERN.
+	firmPackID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}$`)
+)
 
 // bundledPacks reads packs.manifest.json.
 func (s *Server) bundledPacks() (map[string]struct {
@@ -108,7 +113,7 @@ type firmValue struct {
 }
 
 func (s *Server) firmValues(ctx context.Context, tok, id string) ([]firmValue, error) {
-	rows, err := s.c.DB.QueryContext(ctx, `SELECT pointer, value, changed_by, changed_at FROM pack_overrides WHERE pack_id = $1 ORDER BY pointer`, id)
+	rows, err := s.c.DB.QueryContext(ctx, `SELECT pointer, value, changed_by, changed_at FROM pack_overrides WHERE pack_id = $1 ORDER BY seq, pointer`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -255,46 +260,6 @@ func (s *Server) getPack(w http.ResponseWriter, r *http.Request, v viewer) {
 	writeJSON(w, http.StatusOK, pv)
 }
 
-// pointerTokens splits an RFC 6901 JSON pointer.
-func pointerTokens(p string) ([]string, bool) {
-	if !strings.HasPrefix(p, "/") {
-		return nil, false
-	}
-	parts := strings.Split(p[one:], "/")
-	for i, t := range parts {
-		parts[i] = strings.ReplaceAll(strings.ReplaceAll(t, "~1", "/"), "~0", "~")
-	}
-	return parts, true
-}
-
-// resolvePointer finds the value a pointer names in a decoded document.
-func resolvePointer(doc any, p string) (any, bool) {
-	toks, ok := pointerTokens(p)
-	if !ok {
-		return nil, false
-	}
-	cur := doc
-	for _, t := range toks {
-		switch c := cur.(type) {
-		case map[string]any:
-			next, ok := c[t]
-			if !ok {
-				return nil, false
-			}
-			cur = next
-		case []any:
-			i, err := strconv.Atoi(t)
-			if err != nil || i < zero || i >= len(c) || strconv.Itoa(i) != t {
-				return nil, false
-			}
-			cur = c[i]
-		default:
-			return nil, false
-		}
-	}
-	return cur, true
-}
-
 // sameKind reports whether a new value has the JSON kind of the value it replaces (a
 // value that is null in the pack takes any kind).
 func sameKind(old, val any) bool {
@@ -311,9 +276,10 @@ func sameKind(old, val any) bool {
 	case string:
 		_, ok := val.(string)
 		return ok
-	case float64:
-		_, ok := val.(float64)
-		return ok
+	case float64, json.Number:
+		_, isFloat := val.(float64)
+		_, isNumber := val.(json.Number)
+		return isFloat || isNumber
 	case bool:
 		_, ok := val.(bool)
 		return ok
@@ -326,12 +292,61 @@ type packValueInput struct {
 	Value   json.RawMessage `json:"value"`
 }
 
-// setPackValues stores firm values for places in a pack (admin). Each pointer must name
-// a value the pack holds; the identity fields stay the pack's own.
+// lockPack holds the pack's firm values for this transaction, so changes and resets to
+// one pack apply one after another.
+func lockPack(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu-pdf pack ' || $1, 0))`, id)
+	return err
+}
+
+// storedValues reads a pack's firm values in the order they were set.
+func storedValues(ctx context.Context, tx *sql.Tx, id string) ([]override, int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT pointer, value, seq FROM pack_overrides WHERE pack_id = $1 ORDER BY seq, pointer`, id)
+	if err != nil {
+		return nil, zero64, err
+	}
+	defer rows.Close()
+	var out []override
+	var last int64
+	for rows.Next() {
+		var o override
+		var raw string
+		if err := rows.Scan(&o.Pointer, &raw, &last); err != nil {
+			return nil, zero64, err
+		}
+		if o.Value, err = decodeJSON([]byte(raw)); err != nil {
+			return nil, zero64, err
+		}
+		out = append(out, o)
+	}
+	return out, last, rows.Err()
+}
+
+// packBase is a pack decoded as the base firm values merge over.
+func (s *Server) packBase(ctx context.Context, id string) (map[string]any, error) {
+	raw, _, err := s.pack(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := decodeJSON(raw)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := doc.(map[string]any)
+	if !ok {
+		return nil, errors.New("pack " + id + " is not a JSON object")
+	}
+	return m, nil
+}
+
+// setPackValues stores firm values for places in a pack (admin), all or nothing. The
+// values are checked in order over the firm values already set, as @raiopdf/rules merges
+// them (firmvalues.go); a value set again at the same pointer replaces the earlier one
+// and moves to the end of the order.
 func (s *Server) setPackValues(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
 	id := r.PathValue("id")
-	raw, _, err := s.pack(ctx, id)
+	base, err := s.packBase(ctx, id)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -356,30 +371,27 @@ func (s *Server) setPackValues(w http.ResponseWriter, r *http.Request, v viewer)
 		s.fail(w, r, invalid("Give at least one value to change: [{\"pointer\", \"value\"}]."))
 		return
 	}
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		s.fail(w, r, err)
-		return
-	}
+	news := make([]override, zero, len(in))
 	for _, pv := range in {
-		if pv.Pointer == "/id" || pv.Pointer == "/schemaVersion" {
+		tokens, err := parsePointer(pv.Pointer)
+		if err != nil {
+			s.fail(w, r, invalid(err.Error()))
+			return
+		}
+		if protectedPointers[formatPointer(tokens)] {
 			s.fail(w, r, invalid("A pack's id and schema version can't change."))
 			return
 		}
-		old, ok := resolvePointer(doc, pv.Pointer)
-		if !ok {
-			s.fail(w, r, invalid("The pack has no value at "+pv.Pointer+"."))
+		if tokens[len(tokens)-one] == "-" {
+			s.fail(w, r, invalid("Adding a constraint to a pack isn't a firm value here; copy the pack into a firm pack for a court's own rules."))
 			return
 		}
-		var val any
-		if len(pv.Value) == zero || json.Unmarshal(pv.Value, &val) != nil {
+		val, err := decodeJSON(pv.Value)
+		if len(pv.Value) == zero || err != nil {
 			s.fail(w, r, invalid("Give the new value for "+pv.Pointer+" as JSON."))
 			return
 		}
-		if !sameKind(old, val) {
-			s.fail(w, r, invalid("The new value for "+pv.Pointer+" must be the same kind of value as the pack's."))
-			return
-		}
+		news = append(news, override{Pointer: pv.Pointer, Value: val})
 	}
 	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -387,12 +399,51 @@ func (s *Server) setPackValues(w http.ResponseWriter, r *http.Request, v viewer)
 		return
 	}
 	defer tx.Rollback()
+	if err := lockPack(ctx, tx, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	stored, last, err := storedValues(ctx, tx, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	// The order the merge will see: what's stored, then the new values; a pointer set
+	// again leaves its earlier place.
+	final := map[string]int{}
+	for i, o := range news {
+		final[o.Pointer] = i
+	}
+	candidate := make([]override, zero, len(stored)+len(news))
+	for _, o := range stored {
+		if _, again := final[o.Pointer]; !again {
+			candidate = append(candidate, o)
+		}
+	}
+	for i, o := range news {
+		if final[o.Pointer] == i {
+			candidate = append(candidate, o)
+		}
+	}
+	if _, err := mergeValues(base, candidate); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	now := s.now()
-	for _, pv := range in {
+	for i, o := range news {
+		if final[o.Pointer] != i {
+			continue
+		}
+		last++
+		raw, err := json.Marshal(o.Value)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO pack_overrides (pack_id, pointer, value, changed_by, changed_at) VALUES ($1,$2,$3,$4,$5)
-ON CONFLICT (pack_id, pointer) DO UPDATE SET value = EXCLUDED.value, changed_by = EXCLUDED.changed_by, changed_at = EXCLUDED.changed_at`,
-			id, pv.Pointer, string(pv.Value), v.UserID, now); err != nil {
+INSERT INTO pack_overrides (pack_id, pointer, value, changed_by, changed_at, seq) VALUES ($1,$2,$3,$4,$5,$6)
+ON CONFLICT (pack_id, pointer) DO UPDATE SET value = EXCLUDED.value, changed_by = EXCLUDED.changed_by, changed_at = EXCLUDED.changed_at, seq = EXCLUDED.seq`,
+			id, o.Pointer, string(raw), v.UserID, now, last); err != nil {
 			s.fail(w, r, err)
 			return
 		}
@@ -409,11 +460,16 @@ ON CONFLICT (pack_id, pointer) DO UPDATE SET value = EXCLUDED.value, changed_by 
 	s.done(w, r, http.StatusOK, id, pv)
 }
 
-// resetPackValue removes one firm value (admin): the pack's own value applies again.
+// resetPackValue resets one value to the bundled one (admin), as resetFirmValue does
+// (firmvalues.go): the firm value at the pointer goes, by index or constraint id, with
+// every firm value inside it, and a firm value of an object that holds it takes the
+// bundled value for that field. Refused when what's left no longer merges; 404 when no
+// firm value covers the pointer.
 func (s *Server) resetPackValue(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
 	id := r.PathValue("id")
-	if _, _, err := s.pack(ctx, id); err != nil {
+	base, err := s.packBase(ctx, id)
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -421,13 +477,63 @@ func (s *Server) resetPackValue(w http.ResponseWriter, r *http.Request, v viewer
 	if pointer == "" && isForm(r) {
 		pointer = r.PostFormValue("pointer")
 	}
-	res, err := s.c.DB.ExecContext(ctx, `DELETE FROM pack_overrides WHERE pack_id = $1 AND pointer = $2`, id, pointer)
+	tx, err := s.c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == zero64 {
+	defer tx.Rollback()
+	if err := lockPack(ctx, tx, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	stored, _, err := storedValues(ctx, tx, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	remaining, removed, err := resetOverrides(base, stored, pointer)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if !removed {
 		s.fail(w, r, notFound())
+		return
+	}
+	if _, err := mergeValues(base, remaining); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	kept := map[string]any{}
+	for _, o := range remaining {
+		kept[o.Pointer] = o.Value
+	}
+	for _, o := range stored {
+		val, ok := kept[o.Pointer]
+		if !ok {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM pack_overrides WHERE pack_id = $1 AND pointer = $2`, id, o.Pointer); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			continue
+		}
+		before, _ := json.Marshal(o.Value)
+		after, err := json.Marshal(val)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if string(before) != string(after) {
+			// Its other values, who set it and when stay; only the reset field changes.
+			if _, err := tx.ExecContext(ctx, `UPDATE pack_overrides SET value = $3 WHERE pack_id = $1 AND pointer = $2`, id, o.Pointer, string(after)); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		s.fail(w, r, err)
 		return
 	}
 	pv, err := s.packFor(ctx, v.Token, id)
@@ -444,8 +550,9 @@ type firmPackInput struct {
 	Name string `json:"name"`
 }
 
-// createFirmPack copies a pack, as shipped, into a firm pack with its own id and name
-// (admin), for a court no bundled pack covers.
+// createFirmPack copies a pack into a firm pack with its own id and name (admin), for a
+// court no bundled pack covers. The copy holds the source pack with its firm values
+// written in, in their order, as plain values (firmSettings.ts copyPackAsFirmPack).
 func (s *Server) createFirmPack(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
 	var in firmPackInput
@@ -454,8 +561,8 @@ func (s *Server) createFirmPack(w http.ResponseWriter, r *http.Request, v viewer
 		return
 	}
 	in.ID, in.Name = strings.TrimSpace(in.ID), strings.TrimSpace(in.Name)
-	if !packID.MatchString(in.ID) {
-		s.fail(w, r, invalid("A pack id is lower-case letters, digits and hyphens."))
+	if !firmPackID.MatchString(in.ID) {
+		s.fail(w, r, invalid("The new pack id must be 2 to 63 lowercase letters, digits or hyphens, starting with a letter or digit."))
 		return
 	}
 	if in.Name == "" {
@@ -466,13 +573,28 @@ func (s *Server) createFirmPack(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, conflict("INVALID_INPUT", "A pack with that id already exists."))
 		return
 	}
-	raw, _, err := s.pack(ctx, in.From)
+	base, err := s.packBase(ctx, in.From)
 	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	tx, err := s.c.DB.BeginTx(ctx, nil)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	defer tx.Rollback()
+	if err := lockPack(ctx, tx, in.From); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	stored, _, err := storedValues(ctx, tx, in.From)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	doc, err := mergeValues(base, stored)
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -482,8 +604,12 @@ func (s *Server) createFirmPack(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, err)
 		return
 	}
-	if _, err := s.c.DB.ExecContext(ctx, `INSERT INTO firm_packs (id, name, source_pack_id, pack, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO firm_packs (id, name, source_pack_id, pack, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
 		in.ID, in.Name, in.From, string(body), v.UserID, s.now()); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
 		s.fail(w, r, err)
 		return
 	}

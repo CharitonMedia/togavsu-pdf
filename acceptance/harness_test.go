@@ -157,7 +157,7 @@ func installed(t *testing.T) *kit {
 func writePacks(t *testing.T, dir string) {
 	t.Helper()
 	packs := map[string]string{
-		"testcounty-efiling": `{"id":"testcounty-efiling","schemaVersion":2,"name":"Testcounty eFiling","packVersion":"1.0.0","maxFileBytes":10485760,"pageSize":"letter","orientation":"portrait","filenameMaxChars":80,"ocr":{"stance":"required"},"constraints":[{"id":"file-size","label":"Portal file size cap","kind":"portal","authority":"Synthetic Rule 1.1","lastVerified":"2026-12-18","applicability":{"scope":"statewide"}}]}`,
+		"testcounty-efiling": `{"id":"testcounty-efiling","schemaVersion":2,"name":"Testcounty eFiling","packVersion":"1.0.0","maxFileBytes":10485760,"recommendedMaxFileBytes":5242880,"pageSize":"letter","orientation":"portrait","filenameMaxChars":80,"ocr":{"stance":"required","note":"Synthetic note"},"constraints":[{"id":"file-size","label":"Portal file size cap","kind":"portal","authority":"Synthetic Rule 1.1","lastVerified":"2026-12-18","applicability":{"scope":"statewide"}},{"id":"searchable-text","label":"Searchable text","kind":"rule","authority":"Synthetic Rule 2.1","lastVerified":"2026-12-18","applicability":{"scope":"statewide"}}]}`,
 		"federal-test":       `{"id":"federal-test","schemaVersion":2,"name":"Federal test court","packVersion":"1.0.0","maxFileBytes":52428800,"pageSize":"letter","orientation":"portrait","constraints":[]}`,
 	}
 	manifest := map[string]any{}
