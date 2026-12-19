@@ -396,6 +396,12 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
   return {
     origin,
     state,
+    /** Puts the document back as it started: the fixture, no draft, no autosaved bytes. */
+    resetDocument: () => {
+      fixturePdf = initialPdf;
+      state.working = null;
+      state.draft = null;
+    },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
 }

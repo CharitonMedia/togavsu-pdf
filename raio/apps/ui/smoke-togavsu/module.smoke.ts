@@ -19,6 +19,7 @@ type ModuleServer = {
     draftWrites: number;
     working: Uint8Array | null;
   };
+  resetDocument: () => void;
   close: () => Promise<void>;
 };
 
@@ -165,15 +166,17 @@ test("keeps unsaved edits when the frame goes away and restores them", async ({ 
   const app = page.frameLocator("iframe#module");
   const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
   const pins = app.locator(".edit-layer__comment-pin");
-  let before = 0;
+  const before = 0;
   let saves = 0;
 
   await test.step("open the document", async () => {
+    // The fixture as it started, with no comment from an earlier test.
+    server.resetDocument();
     await page.goto(`${server.origin}/`);
     const frame = await moduleFrame(page);
     await expect(canvas).toBeVisible();
     await expect.poll(() => canvasHasInk(frame)).toBe(true);
-    before = await pins.count();
+    await expect(pins).toHaveCount(0);
   });
 
   await test.step("add a comment", async () => {
