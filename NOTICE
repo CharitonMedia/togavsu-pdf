@@ -115,3 +115,18 @@ What we changed
              and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
              v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
+  raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
+             module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when
+             the file and the server's own listing differ. No RaioPDF code changed.
+  raio/crates/engine-sidecar-core/  (agent API) New module package_commands.rs: the desktop shell's
+             package commands (build_production_set, batch_cleanup, build_filing_packet,
+             read_production_continuation) moved from apps/shell/src-tauri/src/mcp.rs with the same
+             behavior: their argument and answer shapes (fields made public), the translation of the
+             production set's arguments into the one-shot input (the grant resolvers passed in),
+             reading each one-shot answer, and the Bates continuation read and its tests. mcp.rs
+             imports them; the commands are unchanged.
+  raio/apps/serverd/  (agent API) /ops/ runs build_production_set, batch_cleanup,
+             build_filing_packet, read_production_continuation and diagnostics_scrub_text, as
+             docs/contracts/serverd.md says, through package_commands and diagnostics-core. New
+             op-args.json lists every op's required and optional arguments; tests/op_args.rs holds
+             it to the argument structs, and the module's tests hold the agent API to it.

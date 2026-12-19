@@ -16,12 +16,20 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu-pdf/internal/opargs"
 	"github.com/CharitonMedia/togavsu-pdf/internal/serverd"
 )
 
+// serverdOps is raio-serverd's op list with each op's arguments
+// (raio/apps/serverd/op-args.json, which raio-serverd's tests hold to its Rust argument
+// structs). The fake refuses an op raio-serverd doesn't have, and a call raio-serverd
+// wouldn't take, as raio-serverd does, before anything runs.
+var serverdOps = sync.OnceValues(opargs.Load)
+
 // fakeServerd stands in for raio-serverd and follows docs/contracts/serverd.md: the
 // per-boot token on every call, every path inside the work root (anything else is
-// INVALID_INPUT and nothing runs), NDJSON progress then one result or error line,
+// INVALID_INPUT and nothing runs), only the ops and arguments raio-serverd takes
+// (serverdOps), NDJSON progress then one result or error line,
 // cooperative cancel, the engine proxy and the templates list. Its PDF work is a copy
 // of the input, so the suite needs no Rust, Java or qpdf.
 type fakeServerd struct {
@@ -192,6 +200,21 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	op := filepath.Base(r.URL.Path)
+	if strings.HasPrefix(r.URL.Path, "/ops/") {
+		table, err := serverdOps()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "OP_FAILED", err.Error())
+			return
+		}
+		if _, ok := table.Ops[op]; !ok {
+			writeErr(w, http.StatusNotFound, "UNKNOWN_OP", "Unknown op: "+op)
+			return
+		}
+		if err := table.Check(op, body.Args); err != nil {
+			writeErr(w, http.StatusBadRequest, "INVALID_INPUT", "Invalid arguments for "+op+": "+err.Error())
+			return
+		}
+	}
 	f.mu.Lock()
 	f.bodies = append(f.bodies, string(raw))
 	cancel := make(chan struct{})
@@ -238,6 +261,13 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		} else {
 			result(map[string]any{"pageCount": n, "sizeBytes": len(b), "encrypted": false})
 		}
+		return
+	case "inspect_protection":
+		if _, err := os.Stat(str("grant")); err != nil {
+			fail("IO_ERROR", "read")
+			return
+		}
+		result(map[string]any{"encrypted": false, "needsPassword": false})
 		return
 	case "diagnostics_scrub_text":
 		text := regexp.MustCompile(`(/[A-Za-z0-9._-]+)+|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+`).ReplaceAllString(str("text"), "[redacted]")
@@ -287,6 +317,10 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = enc.Encode(map[string]any{"progress": map[string]any{"op": op, "page": 2, "total": 2}})
 	flush()
+	if strings.HasPrefix(r.URL.Path, "/tools/") {
+		f.tool(op, a, result, fail)
+		return
+	}
 	if out == "" {
 		fail("INVALID_INPUT", "no output_dir")
 		return
@@ -324,9 +358,55 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		_ = os.WriteFile(filepath.Join(pkg, "loadfile.dat"), []byte("þBEGBATESþ\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(pkg, "privilege-log.csv"), []byte("entry\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(pkg, "raio-manifest", "manifest.json"), []byte(fmt.Sprintf(`{"prefix":%q,"nextNumber":%d}`, str("prefix"), len(srcs)+1)), 0o600)
-		result(map[string]any{"packageRoot": pkg, "indexLocation": filepath.Join(pkg, "index.csv"), "nextNumber": len(srcs) + 1,
-			"fileCount": len(srcs), "loadFileDat": filepath.Join(pkg, "loadfile.dat"), "privilegeLogLocation": filepath.Join(pkg, "privilege-log.csv"),
+		// The shell's ProductionSetShellOutput: packageRoot absolute, the files in it
+		// relative to it, as RaioPDF's production-set answers them.
+		result(map[string]any{"packageRoot": pkg, "indexLocation": "index.csv", "nextNumber": len(srcs) + 1,
+			"fileCount": len(srcs), "loadFileDat": "loadfile.dat", "privilegeLogLocation": "privilege-log.csv",
 			"duplicateCount": 0, "withheldCount": 0, "redactedCount": 0, "slipSheetCount": 0, "continuation": continuation})
+		return
+	case "build_filing_packet", "batch_cleanup":
+		// FilingPacketShellOutput and BatchCleanupShellOutput: packageRoot absolute, every
+		// file in the package relative to it.
+		var srcs []string
+		if list, ok := a["inputGrants"].([]any); ok {
+			for _, it := range list {
+				p, _ := it.(string)
+				srcs = append(srcs, p)
+			}
+		}
+		if list, ok := a["sources"].([]any); ok {
+			for _, it := range list {
+				m, _ := it.(map[string]any)
+				p, _ := m["grant"].(string)
+				srcs = append(srcs, p)
+			}
+		}
+		write := func(rel string, b []byte) string {
+			p := filepath.Join(out, filepath.FromSlash(rel))
+			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+			_ = os.WriteFile(p, b, 0o600)
+			return rel
+		}
+		var outs []string
+		var files []any
+		for _, src := range srcs {
+			b, err := os.ReadFile(src)
+			if err != nil {
+				fail("IO_ERROR", "read")
+				return
+			}
+			o := write("upload/"+strings.TrimSuffix(filepath.Base(src), ".pdf")+"-part1.pdf", b)
+			outs = append(outs, o)
+			files = append(files, map[string]any{"sourceFilename": filepath.Base(src), "status": "cleaned", "reason": nil,
+				"signatureInvalidated": false, "outputs": []any{o}})
+		}
+		if op == "build_filing_packet" {
+			result(map[string]any{"packageRoot": out, "outputs": outs, "manifestPdf": write("filing-packet-manifest.pdf", synthPDF(1, "Manifest")),
+				"packetJson": write("raio-manifest/filing-packet.json", []byte(`{}`)), "combinedPdf": nil})
+		} else {
+			result(map[string]any{"packageRoot": out, "reportPdf": write("batch-report.pdf", synthPDF(1, "Report")),
+				"reportJson": write("raio-manifest/batch-report.json", []byte(`{}`)), "files": files})
+		}
 		return
 	}
 	if op == "split_by_max_bytes" {
@@ -351,8 +431,17 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 	}
 	in := str("grant")
 	if in == "" {
+		in = str("inputGrant")
+	}
+	if in == "" {
 		if list, ok := a["inputGrants"].([]any); ok && len(list) > 0 {
 			in, _ = list[0].(string)
+		}
+	}
+	if in == "" {
+		if list, ok := a["sources"].([]any); ok && len(list) > 0 {
+			m, _ := list[0].(map[string]any)
+			in, _ = m["grant"].(string)
 		}
 	}
 	b, err := os.ReadFile(in)
@@ -381,4 +470,132 @@ func synthPDF(pages int, text string) []byte {
 	}
 	b.WriteString("trailer << /Root 1 0 R >>\n%%EOF\n")
 	return []byte(b.String())
+}
+
+// tool stands in for one MCP tool in the one-shot lane: it reads its input PDF and writes
+// what the real tool writes, with the result fields RaioPDF's tools return.
+func (f *fakeServerd) tool(name string, a map[string]any, result func(any), fail func(code, msg string)) {
+	str := func(k string) string { s, _ := a[k].(string); return s }
+	first := str("input")
+	if first == "" {
+		first = str("path")
+	}
+	if first == "" {
+		first = str("main")
+	}
+	if list, ok := a["inputs"].([]any); ok && first == "" && len(list) > 0 {
+		first, _ = list[0].(string)
+	}
+	if list, ok := a["sources"].([]any); ok && first == "" && len(list) > 0 {
+		m, _ := list[0].(map[string]any)
+		first, _ = m["path"].(string)
+	}
+	var in []byte
+	if first != "" {
+		b, err := os.ReadFile(first)
+		if err != nil {
+			fail("PATH_POLICY", "Input file does not exist: "+first)
+			return
+		}
+		in = b
+	}
+	pages := len(pageMark.FindAll(in, -1))
+	if terms, ok := a["terms"].([]any); ok {
+		for _, t := range terms {
+			if t == "FAILVERIFY" {
+				fail("VERIFY_FAILED", "A redacted term was still found in "+first+"; nothing was written.")
+				return
+			}
+		}
+	}
+	if out := str("output"); out != "" {
+		if name == "build_cover_page" {
+			in = synthPDF(1, "Cover page "+str("documentTitle"))
+		}
+		if err := os.WriteFile(out, in, 0o600); err != nil {
+			fail("PATH_POLICY", "Output could not be written: "+out)
+			return
+		}
+		result(map[string]any{"ok": true, "output": out, "verifiedPages": pages, "garbledPages": 0, "summary": "Wrote " + out + " from " + first})
+		return
+	}
+	if dir := str("outputDir"); dir != "" {
+		write := func(rel string, b []byte) string {
+			p := filepath.Join(dir, rel)
+			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+			_ = os.WriteFile(p, b, 0o600)
+			return p
+		}
+		// The package builders (production-set, batch-cleanup, filing-packet) answer
+		// packageRoot as an absolute path and every file in it relative to it
+		// (packageRelativePath), as apps/mcp's legal.ts, batchCleanup.ts and filing.ts do.
+		rel := func(rel string, b []byte) string {
+			write(rel, b)
+			return rel
+		}
+		switch name {
+		case "build_production_set":
+			next := 1
+			if cont := str("continueFrom"); cont != "" {
+				b, err := os.ReadFile(filepath.Join(cont, "raio-manifest", "manifest.json"))
+				if err != nil {
+					fail("CONTINUATION_INVALID", "No production package at "+cont)
+					return
+				}
+				var m map[string]any
+				_ = json.Unmarshal(b, &m)
+				next = int(m["nextNumber"].(float64))
+			}
+			srcs, _ := a["sources"].([]any)
+			var outs []string
+			for i, s := range srcs {
+				m, _ := s.(map[string]any)
+				b, _ := os.ReadFile(m["path"].(string))
+				outs = append(outs, rel(fmt.Sprintf("upload/VOL001/%s%04d.pdf", str("prefix"), next+i), b))
+			}
+			write("raio-manifest/manifest.json", []byte(fmt.Sprintf(`{"prefix":%q,"nextNumber":%d}`, str("prefix"), next+len(srcs))))
+			result(map[string]any{"ok": true, "packageRoot": dir, "outputs": outs, "nextNumber": next + len(srcs),
+				"indexPdf": rel("production-index.pdf", synthPDF(1, "Production index")), "indexCsv": rel("production-index.csv", []byte("begin,end\n")),
+				"combinedPdf": nil, "loadFileDat": rel("production.dat", []byte("BEGBATES\n")),
+				"privilegeLogLocation": rel("draft-privilege-log.csv", []byte("entry\n")), "withheldCount": 0, "redactedCount": 0,
+				"slipSheetCount": 0, "continuation": nil, "duplicateCount": 0, "duplicateGroups": []any{}, "duplicateGroupsTruncated": false,
+				"summary": "Built a Bates production package with " + fmt.Sprint(len(outs)) + " file(s) at " + dir + "."})
+		case "build_filing_packet":
+			outs := []string{rel("upload/"+strings.TrimSuffix(filepath.Base(first), ".pdf")+"-part1.pdf", in)}
+			result(map[string]any{"ok": true, "packageRoot": dir, "outputs": outs,
+				"manifestPdf": rel("filing-packet-manifest.pdf", synthPDF(1, "Filing packet manifest")),
+				"packetJson":  rel("raio-manifest/filing-packet.json", []byte(`{"pack":"`+str("pack")+`"}`)),
+				"combinedPdf": nil, "selectionWarnings": []any{}})
+		case "batch_cleanup":
+			var files []any
+			inputs, _ := a["inputs"].([]any)
+			for _, it := range inputs {
+				p, _ := it.(string)
+				b, _ := os.ReadFile(p)
+				base := strings.TrimSuffix(filepath.Base(p), ".pdf")
+				files = append(files, map[string]any{"sourceFilename": filepath.Base(p), "status": "cleaned", "reason": nil,
+					"signatureInvalidated": false, "outputs": []any{rel("cleaned/"+base+"-cleaned.pdf", b)}})
+			}
+			result(map[string]any{"ok": true, "packageRoot": dir, "files": files,
+				"reportPdf":  rel("batch-report.pdf", synthPDF(1, "Batch report")),
+				"reportJson": rel("raio-manifest/batch-report.json", []byte(`{"files":[]}`))})
+		default:
+			var outs []string
+			for i := 1; i <= 2; i++ {
+				outs = append(outs, write(fmt.Sprintf("%s-%d.pdf", strings.TrimSuffix(filepath.Base(first), ".pdf"), i), synthPDF(1, name)))
+			}
+			result(map[string]any{"ok": true, "outputs": outs, "parts": len(outs), "summary": "Wrote 2 file(s) into " + dir + "."})
+		}
+		return
+	}
+	switch name {
+	case "pdf_page_count":
+		result(map[string]any{"ok": true, "pageCount": pages})
+	case "locate_text":
+		result(map[string]any{"ok": true, "input": first, "matches": []any{}})
+	case "prepare_for_filing":
+		result(map[string]any{"ok": true, "pack": str("pack"), "warnings": []any{}, "confirmedReady": true})
+	default:
+		result(map[string]any{"ok": true})
+	}
 }

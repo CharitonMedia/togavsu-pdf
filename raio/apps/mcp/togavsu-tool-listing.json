@@ -1,0 +1,3499 @@
+{
+  "tools": [
+    {
+      "name": "raiopdf_health",
+      "title": "RaioPDF health",
+      "description": "Checks the RaioPDF engine host health endpoint.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "raiopdf_diagnostics",
+      "title": "RaioPDF diagnostics",
+      "description": "Reads RaioPDF's own recent diagnostics — app, desktop-engine and MCP-engine-host log tails, version and platform — already scrubbed of file paths, file names and email addresses. Use this instead of reading RaioPDF's log files directly: the raw logs are not scrubbed. Pass the correlation id from an error message (e.g. d-1a2b3c4d) to locate a specific failure.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "description": "Optional correlation id from a RaioPDF error message (e.g. d-1a2b3c4d). Echoed back so you can find the matching id= line in the log tail.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "appVersion": {
+            "type": "string"
+          },
+          "os": {
+            "type": "string"
+          },
+          "arch": {
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sanitized": {
+            "type": "boolean"
+          },
+          "residualRiskNote": {
+            "type": "string"
+          },
+          "telemetryNote": {
+            "type": "string"
+          },
+          "logs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "present": {
+                  "type": "boolean"
+                },
+                "tail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "present",
+                "tail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "pdf_page_count",
+      "title": "PDF page count",
+      "description": "Counts pages in an absolute local PDF path.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "pageCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "ocr_pdf",
+      "title": "OCR PDF",
+      "description": "Makes a scanned PDF searchable via on-device OCR. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "languages": {
+            "description": "OCR languages (default [\"eng\"]).",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "force": {
+            "description": "Re-OCR pages that already contain text.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "verifiedPages": {
+            "type": "number"
+          },
+          "missingTextPages": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "garbledPages": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "merge_pdfs",
+      "title": "Merge PDFs",
+      "description": "Concatenates two or more PDFs, in order, into one new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "minItems": 2,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Absolute path to an existing PDF file."
+            },
+            "description": "Absolute paths to merge, in order."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          }
+        },
+        "required": [
+          "inputs",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "rotate_pages",
+      "title": "Rotate pages",
+      "description": "Rotates selected pages (or all) by a multiple of 90°. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "degrees": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "Clockwise rotation in degrees (a multiple of 90)."
+          },
+          "pages": {
+            "description": "Zero-based page indexes, or \"all\" (default).",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "all"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "degrees"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "compress_pdf",
+      "title": "Compress PDF",
+      "description": "Creates a smaller copy of a PDF. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "remove_encryption",
+      "title": "Remove PDF encryption",
+      "description": "Removes PDF password/encryption using a sensitive password parameter, then writes a new file. The password is never echoed in results.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "password": {
+            "type": "string",
+            "description": "Sensitive PDF open password. Never echoed in tool results."
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "password"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "sanitize_pdf",
+      "title": "Sanitize PDF",
+      "description": "Removes active/embedded content (JavaScript, attachments, external links). Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "removeJavaScript": {
+            "description": "Default true.",
+            "type": "boolean"
+          },
+          "removeEmbeddedFiles": {
+            "description": "Default true.",
+            "type": "boolean"
+          },
+          "removeLinks": {
+            "description": "Default true.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "scrub_metadata",
+      "title": "Scrub metadata",
+      "description": "Removes document metadata (author, title, producer, etc.). Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "build_exhibit_binder",
+      "title": "Build exhibit binder",
+      "description": "Assembles a main document with ordered, labeled exhibits into one bookmarked binder (optional slip sheets + exhibit stamps). Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "main": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "exhibits": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "label"
+              ]
+            },
+            "description": "Ordered exhibit files with their labels (e.g. { path, label: \"Exhibit A\" })."
+          },
+          "descriptions": {
+            "description": "Optional descriptions aligned to the exhibits array. Defaults from source filenames.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "index": {
+            "description": "Exhibit Index options. Index generation defaults on.",
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "description": "Generate an Exhibit Index. Defaults to true.",
+                "type": "boolean"
+              },
+              "includeSourceFileName": {
+                "description": "Include source filenames in the Exhibit Index. Defaults to false.",
+                "type": "boolean"
+              }
+            }
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "slipSheets": {
+            "description": "Insert a labeled slip sheet before each exhibit.",
+            "type": "boolean"
+          },
+          "coverStyle": {
+            "type": "string",
+            "enum": [
+              "minimal",
+              "labeled",
+              "bordered"
+            ],
+            "description": "Slip sheet cover style. Defaults to minimal."
+          },
+          "placement": {
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "stampPages": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "all"
+              },
+              {
+                "type": "string",
+                "const": "first"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            ]
+          },
+          "fontSizePt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "marginIn": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "main",
+          "exhibits",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "build_cover_page",
+      "title": "Build court caption cover page",
+      "description": "Generates a court caption/cover page from the case details you provide. This is a document-drafting tool, not legal advice; review before filing. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courtName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Court name."
+          },
+          "county": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "County name."
+          },
+          "parties": {
+            "minItems": 1,
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Party role."
+                },
+                "names": {
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Party name."
+                  }
+                },
+                "etAl": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "role",
+                "names"
+              ]
+            },
+            "description": "Caption parties, e.g. plaintiff and defendant blocks."
+          },
+          "caseNumber": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Case number."
+          },
+          "division": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150,
+            "description": "Division."
+          },
+          "judge": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 150,
+            "description": "Judge."
+          },
+          "documentTitle": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 250,
+            "description": "Document title."
+          },
+          "signatureBlockLines": {
+            "maxItems": 12,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 250,
+              "description": "Signature block line."
+            }
+          },
+          "styleId": {
+            "default": "classic-boxed",
+            "description": "Case-caption cover style. Defaults to classic-boxed.",
+            "type": "string",
+            "enum": [
+              "classic-boxed",
+              "underlined-parties",
+              "centered-federal",
+              "minimal"
+            ]
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          }
+        },
+        "required": [
+          "courtName",
+          "parties",
+          "documentTitle",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "detect_authorities",
+      "title": "Detect legal authorities",
+      "description": "Detect the legal authorities (cases, statutes, rules, constitutional provisions) a PDF cites, with the pages each appears on. Read-only — inspects the document, never changes it. Deterministic pattern matching, not legal advice; review before relying on it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "skipped": {
+            "type": "boolean"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "garbledPages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "summary": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "pageCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "byKind": {
+                "type": "object",
+                "properties": {
+                  "case": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "statute": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "rule": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "constitutional": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "other": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "case",
+                  "statute",
+                  "rule",
+                  "constitutional",
+                  "other"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "total",
+              "pageCount",
+              "byKind"
+            ],
+            "additionalProperties": false
+          },
+          "authorities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "case",
+                    "statute",
+                    "rule",
+                    "constitutional",
+                    "other"
+                  ]
+                },
+                "canonical": {
+                  "type": "string"
+                },
+                "pages": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
+              },
+              "required": [
+                "kind",
+                "canonical",
+                "pages"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "bates_stamp",
+      "title": "Bates stamp",
+      "description": "Stamps sequential Bates numbers across a single PDF. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Text before the number, e.g. \"ABC\"."
+          },
+          "start": {
+            "description": "First Bates number. Default 1.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "digits": {
+            "description": "Zero-padded width. Default 6.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "placement": {
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "fontSizePt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "marginIn": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "prefix"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "bates_stamp_folder",
+      "title": "Bates stamp a document set",
+      "description": "Stamps one continuous Bates sequence across an ordered set of files, writing one stamped copy per input into an output directory.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Absolute path to an existing PDF file."
+            },
+            "description": "Ordered files to stamp with one continuous sequence."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Absolute path to an existing directory for the output files."
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "start": {
+            "description": "First Bates number. Default 1.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "digits": {
+            "description": "Zero-padded width. Default 6.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "placement": {
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "fontSizePt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "marginIn": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "inputs",
+          "outputDir",
+          "prefix"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nextNumber": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "build_production_set",
+      "title": "Build production set",
+      "description": "Builds a Bates-stamped discovery production package with upload files, production index, manifest, checksums, optional volumes, optional combined PDF, and an optional litigation load file (production.dat, includeLoadFiles). Detects duplicate sources and reports them (duplicateGroups/duplicateCount); duplicateHandling controls whether every occurrence is produced (default) or only the first. Per-source status marks a document withhold (its own bytes are never produced; requires privilegeAsserted) or produce-redacted (produced normally -- this tool applies no redaction itself); either writes a draft-privilege-log.csv (withheldCount/redactedCount/privilegeLogLocation) that is NOT ready to serve without manual completion. How a withheld document's place is represented is controlled by withheldHandling: the default \"slip-sheet\" puts a Bates-stamped placeholder in its position (appearing in upload/, the index, and the DAT, consuming one Bates number), while \"omit\" leaves it out entirely, consuming none.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Absolute path to an existing PDF file."
+                },
+                "designation": {
+                  "description": "Whole-document confidentiality designation.",
+                  "type": "string"
+                },
+                "designationPages": {
+                  "description": "1-based page range restricting the designation to part of THIS source, e.g. \"1-3,7\". Every page in the given range is stamped. Omit for every page (default, unchanged). Ignored -- and rejected -- when this source has no designation.",
+                  "type": "string"
+                },
+                "custodian": {
+                  "description": "Custodian name for this source, recorded in the load file's CUSTODIAN column (see includeLoadFiles). Omit for a blank CUSTODIAN value. No effect unless includeLoadFiles is set.",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "Default \"produce\". \"produce-redacted\" is still produced NORMALLY -- this tool performs and verifies NO redaction as part of a production build; redact upstream with redact_terms first -- but gets a draft privilege log row. \"withhold\" keeps the source's own bytes out of the production and requires privilegeAsserted; how its place is represented depends on withheldHandling (default \"slip-sheet\"): a Bates-stamped \"DOCUMENT WITHHELD\" placeholder takes its position and DOES appear in upload/, the index, and the DAT, consuming exactly one Bates number. Set withheldHandling: \"omit\" for a pure omission that consumes no Bates number and never appears anywhere in the produced set.",
+                  "type": "string",
+                  "enum": [
+                    "produce",
+                    "produce-redacted",
+                    "withhold"
+                  ]
+                },
+                "privilegeAsserted": {
+                  "description": "The privilege basis asserted (e.g. \"Attorney-client privilege\"). REQUIRED when status is \"withhold\" (pre-output validation error naming the file if omitted). Optional but encouraged for \"produce-redacted\". No effect for the default \"produce\".",
+                  "type": "string"
+                },
+                "basis": {
+                  "description": "Free-text description of the withholding or redaction, recorded as the draft privilege log's Description column. Always optional -- encouraged for both \"withhold\" and \"produce-redacted\".",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "description": "Ordered source PDFs in production order."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Absolute package root. The directory may not already contain files."
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Bates prefix, e.g. \"SMITH\"."
+          },
+          "start": {
+            "description": "First Bates number. Default 1.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "digits": {
+            "description": "Zero-padded width. Default 6.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "includeFilenameInIndex": {
+            "description": "Include produced filenames in the index. Default true.",
+            "type": "boolean"
+          },
+          "includeIndex": {
+            "description": "Write production-index.pdf and production-index.csv. Default true.",
+            "type": "boolean"
+          },
+          "combinedPdf": {
+            "description": "Also write a single combined production PDF. Default false.",
+            "type": "boolean"
+          },
+          "volumeSizeMb": {
+            "description": "Optional volume folder cap in megabytes.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "batesPlacement": {
+            "description": "Page edge/alignment for the Bates number. Default { edge: \"footer\", align: \"right\" }.",
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "designationPlacement": {
+            "description": "Page edge/alignment for the confidentiality designation. Default { edge: \"header\", align: \"center\" }. Must use a different edge than batesPlacement -- Bates and the designation can't share a page edge.",
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "stampFontSizePt": {
+            "description": "Shared font size, in points, for both the Bates number and the designation. Default 10.",
+            "type": "number",
+            "minimum": 6,
+            "maximum": 24
+          },
+          "continueFrom": {
+            "description": "Absolute root of a prior production package to continue the same Bates series from. Verified against that package's manifest; absent continuationOverride, prefix/digits/start must match the prior package exactly (start = its next available number).",
+            "type": "string"
+          },
+          "continuationOverride": {
+            "description": "Permits start/digits to differ from the prior production; prefix must still match exactly.",
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "description": "Why start and/or digits differ from the prior production (required)."
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "duplicateHandling": {
+            "description": "How to handle two or more sources whose bytes hash identical. \"produce-all\" (default) stamps and produces every occurrence with its own Bates range, cross-referenced in the manifest -- silently dropping a document from a discovery production is the dangerous default, not this one. \"produce-once\" stamps and produces only the first occurrence (source order); later ones are omitted and consume no Bates numbers, so numbering stays contiguous.",
+            "type": "string",
+            "enum": [
+              "produce-all",
+              "produce-once"
+            ]
+          },
+          "includeLoadFiles": {
+            "description": "Writes a litigation load file (\"production.dat\", \"Relativity-compatible Concordance DAT defaults\" -- 0x14-delimited, þ-qualified, UTF-8 with BOM, CRLF) at the package root. Default false. Only produced files get a row -- a combined production PDF and any produce-once-omitted duplicate never appear in it. No OPT/Opticon image cross-reference is written; see docs/PRODUCTION-SETS.md for why.",
+            "type": "boolean"
+          },
+          "includeFilenameInPrivilegeLog": {
+            "description": "Includes each row's filename in \"draft-privilege-log.csv\" (produced Bates-stamped name for a produce-redacted row, source name for a withheld row). Default true. Independent of includeFilenameInIndex. false blanks the Filename VALUE only -- the column and header stay.",
+            "type": "boolean"
+          },
+          "withheldHandling": {
+            "description": "How a withheld source's canonical occurrence appears in the produced set. Default \"slip-sheet\" -- a generated, one-page, Bates-stamped placeholder (\"DOCUMENT WITHHELD\", the privilege asserted, an optional wrapped basis) takes its place in production order, consuming exactly ONE Bates number there, and appears in upload/, the index, the DAT (blank CONFIDENTIALITY), and the combined PDF. \"omit\" is the prior behavior: a pure omission, consuming no Bates number and never appearing anywhere in the produced set. A withheld duplicate group produces exactly ONE slip sheet (its canonical occurrence) regardless of duplicateHandling. See docs/PRODUCTION-SETS.md.",
+            "type": "string",
+            "enum": [
+              "slip-sheet",
+              "omit"
+            ]
+          }
+        },
+        "required": [
+          "sources",
+          "outputDir",
+          "prefix"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "packageRoot": {
+            "type": "string"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nextNumber": {
+            "type": "number"
+          },
+          "indexPdf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "indexCsv": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "combinedPdf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loadFileDat": {
+            "description": "Package-root-relative location of \"production.dat\", or null when includeLoadFiles was false.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "withheldCount": {
+            "description": "Number of \"draft-privilege-log.csv\" rows with Status \"Withheld\". 0 when nothing was withheld.",
+            "type": "number"
+          },
+          "redactedCount": {
+            "description": "Number of \"draft-privilege-log.csv\" rows with Status \"Produced with redactions\". 0 when nothing was marked produce-redacted, or every such source was excluded by duplicateHandling: \"produce-once\".",
+            "type": "number"
+          },
+          "privilegeLogLocation": {
+            "description": "Package-root-relative location of \"draft-privilege-log.csv\", or null when no source had a non-\"produce\" status. NOT ready to serve -- Date/DocType/Author/Recipients are always blank, manual columns for the requester to complete before any use.",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slipSheetCount": {
+            "description": "Generated slip-sheet placeholders produced for withheld sources -- one per canonical withheld occurrence, ONLY when withheldHandling is \"slip-sheet\". Always 0 under \"omit\".",
+            "type": "number"
+          },
+          "continuation": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "strict",
+                      "override"
+                    ]
+                  },
+                  "priorLastBates": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "mode",
+                  "priorLastBates"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicateCount": {
+            "description": "Occurrences beyond the first in each duplicate group; 0 when none were found.",
+            "type": "number"
+          },
+          "duplicateGroups": {
+            "description": "Every group of sources sharing a hash, up to the first 50 -- the package manifest's productionDuplicates detail (and production.json) has the full list regardless of this cap.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sourceSha256": {
+                  "type": "string"
+                },
+                "occurrences": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sourceFilename": {
+                        "type": "string"
+                      },
+                      "sourceOrdinal": {
+                        "type": "number"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "produced",
+                          "omitted"
+                        ]
+                      },
+                      "batesRange": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "sourceFilename",
+                      "sourceOrdinal",
+                      "action",
+                      "batesRange"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "canonicalOccurrenceOrdinal": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "sourceSha256",
+                "occurrences",
+                "canonicalOccurrenceOrdinal"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "duplicateGroupsTruncated": {
+            "description": "True when duplicateGroups was capped at 50; read the manifest for the rest.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "batch_cleanup",
+      "title": "Batch cleanup PDFs",
+      "description": "Runs a serial batch OCR/cleanup worklist and writes a package with cleaned PDFs in upload/, batch-report.pdf, manifest JSON, and checksums.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inputs": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Absolute path to an existing PDF file."
+            },
+            "description": "PDFs to clean in queue order."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Absolute package root. The directory may not already contain files."
+          },
+          "packId": {
+            "description": "Optional jurisdiction pack id for defaults and warning propagation.",
+            "type": "string"
+          },
+          "password": {
+            "description": "Sensitive per-run PDF open password reused for encrypted inputs. Never echoed in results.",
+            "type": "string"
+          },
+          "operations": {
+            "type": "object",
+            "properties": {
+              "ocrMode": {
+                "description": "Default auto-image-only OCRs only files whose text-layer facts say every page is image-only.",
+                "type": "string",
+                "enum": [
+                  "auto-image-only",
+                  "skip-text",
+                  "force-ocr",
+                  "off"
+                ]
+              },
+              "compress": {
+                "type": "boolean"
+              },
+              "sanitize": {
+                "type": "boolean"
+              },
+              "scrubMetadata": {
+                "type": "boolean"
+              },
+              "repair": {
+                "type": "boolean"
+              },
+              "splitBySize": {
+                "type": "boolean"
+              },
+              "splitSizeMb": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "normalizePages": {
+                "description": "Only applies when a jurisdiction pack is selected.",
+                "type": "boolean"
+              },
+              "convertToPdfA": {
+                "description": "Only runs for required/preferred pack PDF/A stances.",
+                "type": "boolean"
+              },
+              "compressionQuality": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9
+              }
+            }
+          }
+        },
+        "required": [
+          "inputs",
+          "outputDir"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "packageRoot": {
+            "type": "string"
+          },
+          "reportPdf": {
+            "type": "string"
+          },
+          "reportJson": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sourceFilename": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "signatureInvalidated": {
+                  "type": "boolean"
+                },
+                "outputs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "sourceFilename",
+                "status",
+                "reason",
+                "outputs"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "page_numbers",
+      "title": "Add page numbers",
+      "description": "Stamps page numbers on selected pages (or all). Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "startAt": {
+            "description": "Number on the first selected page. Default 1.",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "pages": {
+            "description": "Zero-based pages, \"all\" (default), or \"first\".",
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "all"
+              },
+              {
+                "type": "string",
+                "const": "first"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            ]
+          },
+          "format": {
+            "description": "Default \"number\".",
+            "type": "string",
+            "enum": [
+              "number",
+              "page-of-total"
+            ]
+          },
+          "placement": {
+            "type": "object",
+            "properties": {
+              "edge": {
+                "type": "string",
+                "enum": [
+                  "header",
+                  "footer"
+                ]
+              },
+              "align": {
+                "type": "string",
+                "enum": [
+                  "left",
+                  "center",
+                  "right"
+                ]
+              }
+            },
+            "required": [
+              "edge",
+              "align"
+            ]
+          },
+          "fontSizePt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "marginIn": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "split_pdf",
+      "title": "Split PDF by size",
+      "description": "Splits a PDF at page boundaries into parts under a byte cap, writing the parts into an output directory.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Absolute path to an existing directory for the output files."
+          },
+          "maxBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Byte cap per output part."
+          },
+          "prefix": {
+            "description": "Output filename prefix. Default: the input's base name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "outputDir",
+          "maxBytes"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parts": {
+            "type": "number"
+          },
+          "oversized": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "extract_pages",
+      "title": "Extract pages",
+      "description": "Keeps only the selected pages (in document order). Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the new PDF. Must not already exist (never overwrites)."
+          },
+          "pages": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "description": "Zero-based page indexes to keep (in original document order)."
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "pages"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "redact_terms",
+      "title": "Redact terms",
+      "description": "Redacts text terms by rasterizing the pages so the text is truly removed, then verifies no term remains extractable. Writes a new file only if verification passes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the redacted PDF. Must not already exist (never overwrites)."
+          },
+          "terms": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Text terms to redact (case-insensitive)."
+          },
+          "wholeWord": {
+            "description": "Match whole words only.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "terms"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "survivingTerms": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "description": "Non-blocking review notes, e.g. unaccented text similar to a redacted term remains.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "locate_text",
+      "title": "Locate PDF text",
+      "description": "Finds text in a PDF text layer and returns page indexes, snippets, and PDF user-space rectangles for annotation.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to locate in the PDF text layer."
+          },
+          "caseSensitive": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "Optional zero-based page indexes to search.",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "fuzzy": {
+            "description": "Opt into conservative approximate matching. Default false.",
+            "type": "boolean"
+          },
+          "minScore": {
+            "description": "Fuzzy minimum score. Default 0.85.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "input",
+          "query"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "matchCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pageIndex": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "page": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "snippet": {
+                  "type": "string"
+                },
+                "rects": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "w": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "h": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "score": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "pageIndex",
+                "page",
+                "snippet",
+                "rects",
+                "score"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "highlight_text",
+      "title": "Highlight PDF text",
+      "description": "Adds live editable highlight annotations from a quote or rectangles returned by locate_text. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the annotated PDF. Must not already exist (never overwrites)."
+          },
+          "quote": {
+            "description": "Text to locate and annotate.",
+            "type": "string",
+            "minLength": 1
+          },
+          "matches": {
+            "description": "Rectangles returned by locate_text. Use instead of quote.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pageIndex": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "rects": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "w": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "h": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pageIndex",
+                "rects"
+              ]
+            }
+          },
+          "matchAll": {
+            "description": "When quote is used, annotate all matches. Default true.",
+            "type": "boolean"
+          },
+          "caseSensitive": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "Optional zero-based page indexes to search.",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "color": {
+            "description": "Default yellow.",
+            "type": "string",
+            "enum": [
+              "yellow",
+              "green",
+              "pink",
+              "blue",
+              "orange"
+            ]
+          },
+          "opacity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "underline_text",
+      "title": "Underline PDF text",
+      "description": "Adds live editable underline annotations from a quote or rectangles returned by locate_text. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the annotated PDF. Must not already exist (never overwrites)."
+          },
+          "quote": {
+            "description": "Text to locate and annotate.",
+            "type": "string",
+            "minLength": 1
+          },
+          "matches": {
+            "description": "Rectangles returned by locate_text. Use instead of quote.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pageIndex": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "rects": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "w": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "h": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pageIndex",
+                "rects"
+              ]
+            }
+          },
+          "matchAll": {
+            "description": "When quote is used, annotate all matches. Default true.",
+            "type": "boolean"
+          },
+          "caseSensitive": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "Optional zero-based page indexes to search.",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "color": {
+            "description": "Default black.",
+            "type": "string",
+            "enum": [
+              "black",
+              "red",
+              "blue",
+              "green"
+            ]
+          },
+          "thicknessPt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "strikethrough_text",
+      "title": "Strikethrough PDF text",
+      "description": "Adds live editable strikethrough annotations from a quote or rectangles returned by locate_text. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the annotated PDF. Must not already exist (never overwrites)."
+          },
+          "quote": {
+            "description": "Text to locate and annotate.",
+            "type": "string",
+            "minLength": 1
+          },
+          "matches": {
+            "description": "Rectangles returned by locate_text. Use instead of quote.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pageIndex": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "rects": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "number"
+                      },
+                      "y": {
+                        "type": "number"
+                      },
+                      "w": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "h": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y",
+                      "w",
+                      "h"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "pageIndex",
+                "rects"
+              ]
+            }
+          },
+          "matchAll": {
+            "description": "When quote is used, annotate all matches. Default true.",
+            "type": "boolean"
+          },
+          "caseSensitive": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "description": "Default false.",
+            "type": "boolean"
+          },
+          "pages": {
+            "description": "Optional zero-based page indexes to search.",
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "color": {
+            "description": "Default black.",
+            "type": "string",
+            "enum": [
+              "black",
+              "red",
+              "blue",
+              "green"
+            ]
+          },
+          "thicknessPt": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "required": [
+          "input",
+          "output"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "occurrences": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "add_comment",
+      "title": "Add PDF comment",
+      "description": "Adds a live editable sticky-note comment anchored by text or by a page/point. Writes a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "output": {
+            "type": "string",
+            "description": "Absolute path for the annotated PDF. Must not already exist (never overwrites)."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comment body."
+          },
+          "anchorText": {
+            "description": "Place at the first occurrence of this text.",
+            "type": "string",
+            "minLength": 1
+          },
+          "page": {
+            "description": "One-based page for manual placement.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "at": {
+            "description": "Optional PDF user-space point for page placement.",
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ]
+          },
+          "author": {
+            "type": "string"
+          },
+          "caseSensitive": {
+            "description": "Default false when anchorText is used.",
+            "type": "boolean"
+          },
+          "wholeWord": {
+            "description": "Default false when anchorText is used.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "text"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "prepare_for_filing",
+      "title": "E-filing preflight",
+      "description": "Checks a PDF against a jurisdiction's e-filing rules (page size, orientation, searchable text, file-size caps, PDF/A) and returns each check with its rule citation plus a guidance disclaimer. Read-only — does not modify the file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "Absolute path to an existing PDF file."
+          },
+          "pack": {
+            "description": "Jurisdiction pack id (default \"florida\"). Available: florida, federal-cmecf, georgia-efilega, georgia-peachcourt, indiana-iefs, missouri-efiling, federal-moed-cmecf, federal-mowd-cmecf, eighth-circuit-cmecf.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "noWarnings": {
+            "type": "boolean"
+          },
+          "confirmedReady": {
+            "type": "boolean"
+          },
+          "unverified": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pack": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "checkId": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "authority": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "checkId",
+                "label",
+                "authority",
+                "kind",
+                "status",
+                "detail"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "build_filing_packet",
+      "title": "Build filing packet",
+      "description": "Builds a Prepare for Filing packet package from ordered PDFs with upload files, manifest PDF, machine JSON, checksums, selection preflight checks, and optional combined-PDF mode.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "Absolute path to an existing PDF file."
+                },
+                "displayName": {
+                  "description": "Optional filename to use in packet reports.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "description": "Ordered source PDFs in filing upload order."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Absolute package root. The directory may not already contain files."
+          },
+          "pack": {
+            "description": "Jurisdiction pack id (default \"florida\"). Available: florida, federal-cmecf, georgia-efilega, georgia-peachcourt, indiana-iefs, missouri-efiling, federal-moed-cmecf, federal-mowd-cmecf, eighth-circuit-cmecf.",
+            "type": "string"
+          },
+          "layoutMode": {
+            "description": "Default separate-files.",
+            "type": "string",
+            "enum": [
+              "separate-files",
+              "combined-pdf"
+            ]
+          },
+          "prefixFilenames": {
+            "description": "Prefix upload filenames with 01 -, 02 -, etc. Default true.",
+            "type": "boolean"
+          },
+          "maxFileBytes": {
+            "description": "Court profile per-file cap in bytes.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxEnvelopeBytes": {
+            "description": "Court profile envelope cap in bytes.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "selectedStepIds": {
+            "description": "Explicit prep checklist steps to run.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "remove-encryption",
+                "normalize-pages",
+                "sanitize-content",
+                "scrub-metadata",
+                "make-searchable",
+                "flatten-forms",
+                "convert-pdfa",
+                "split-by-size"
+              ]
+            }
+          },
+          "skippedStepIds": {
+            "description": "Explicit prep checklist steps to skip.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "remove-encryption",
+                "normalize-pages",
+                "sanitize-content",
+                "scrub-metadata",
+                "make-searchable",
+                "flatten-forms",
+                "convert-pdfa",
+                "split-by-size"
+              ]
+            }
+          },
+          "splitSizeMb": {
+            "description": "Per-run split cap override in megabytes.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "convertToPdfA": {
+            "description": "Explicitly enable/disable PDF/A conversion step.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sources",
+          "outputDir"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "packageRoot": {
+            "type": "string"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "manifestPdf": {
+            "type": "string"
+          },
+          "packetJson": {
+            "type": "string"
+          },
+          "combinedPdf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectionWarnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    }
+  ]
+}

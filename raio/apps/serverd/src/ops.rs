@@ -15,6 +15,7 @@ use engine_sidecar_core::{
         safe_pdf_output_name, sha256_file, snapshot, NodeOneShotError, ALL_FILING_STEPS,
         ERR_FILE_CHANGED, NODE_LANE_HEAP_MB, NODE_SECURITY_FLAG,
     },
+    package_commands,
     path_ops::{self as core_ops, OpResult, PathOpError, PathOpsToolchain},
 };
 use serde::{de::DeserializeOwned, Deserialize};
@@ -65,6 +66,12 @@ pub const OPS: &[&str] = &[
     "apply_edits",
     "status",
     "render_template",
+    // Togavsu: the shell commands that run the same way (docs/contracts/serverd.md).
+    "build_production_set",
+    "batch_cleanup",
+    "build_filing_packet",
+    "read_production_continuation",
+    "diagnostics_scrub_text",
 ];
 
 /// Ops whose arguments carry a password: their argument errors never echo
@@ -589,6 +596,11 @@ pub fn prepare(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiE
         "build_binder" => prepare_binder(op, args, state),
         "apply_edits" => prepare_apply_edits(op, args, state),
         "render_template" => templates::prepare_render(args, state),
+        "build_production_set" => prepare_production_set(op, args, state),
+        "batch_cleanup" => prepare_batch_cleanup(op, args, state),
+        "build_filing_packet" => prepare_filing_packet(op, args, state),
+        "read_production_continuation" => prepare_continuation(op, args, state),
+        "diagnostics_scrub_text" => prepare_scrub(op, args),
         _ => prepare_single(op, args, state),
     }
 }
@@ -1213,6 +1225,231 @@ fn prepare_binder(op: &str, args: Value, state: &AppState) -> Result<Prepared, A
                 lane_notes(),
             ),
         ))
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// The shell commands that are not path ops: the package builders, the Bates
+// continuation read and the diagnostics scrubber (docs/contracts/serverd.md).
+// Each takes the shell command's own arguments with grants and directory
+// grants as paths and `output_dir` for `outputDir`, and runs the shell's own
+// conversion (engine_sidecar_core::package_commands) to and from the Node
+// one-shot lane, with no deadline.
+// ---------------------------------------------------------------------------
+
+/// `batch_cleanup`'s Tauri arguments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchCleanupArgs {
+    input_grants: Vec<String>,
+    #[serde(rename = "output_dir", alias = "outputDir")]
+    output_dir: String,
+    #[serde(default)]
+    pack_id: Option<String>,
+    operations: package_commands::BatchCleanupOperations,
+}
+
+/// `build_filing_packet`'s Tauri arguments.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FilingPacketArgs {
+    sources: Vec<package_commands::FilingPacketSourceGrant>,
+    #[serde(rename = "output_dir", alias = "outputDir")]
+    output_dir: String,
+    pack: String,
+    layout_mode: String,
+    prefix_filenames: bool,
+    #[serde(default)]
+    max_file_bytes: Option<u64>,
+    #[serde(default)]
+    max_envelope_bytes: Option<u64>,
+    selected_step_ids: Vec<String>,
+    #[serde(default)]
+    split_size_mb: Option<f64>,
+}
+
+/// `read_production_continuation`'s Tauri argument.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContinuationArgs {
+    directory_grant: String,
+}
+
+#[derive(Deserialize)]
+struct ScrubArgs {
+    text: String,
+}
+
+fn utf8(path: PathBuf, label: &str) -> Result<String, ApiError> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| ApiError::bad_request(format!("{label} is not valid UTF-8.")))
+}
+
+/// A folder inside the work folder that already exists (a prior package).
+fn existing_dir(state: &AppState, raw: &str, label: &str) -> Result<PathBuf, ApiError> {
+    let path = state.jail.any_path(raw, label)?;
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(path),
+        Ok(_) => Err(ApiError::bad_request(format!("{label} is not a folder."))),
+        Err(_) => Err(ApiError::bad_request(format!("{label} does not exist."))),
+    }
+}
+
+/// Run one package command's one-shot and read its answer the shell's way.
+fn run_package(
+    env: &OpEnv,
+    tool: &'static str,
+    input: Value,
+    read: fn(&[u8]) -> Result<Value, String>,
+) -> CallResult {
+    if !env.toolchain().node_one_shot {
+        return Err(lane_error(tool, LaneError::Missing(String::new())));
+    }
+    let stdout = node_lane::run(
+        &env.state.lane_env(),
+        node_lane::OneShot {
+            tool,
+            input: &input,
+            node_options: None,
+            cancel: Arc::clone(&env.cancel),
+        },
+    )
+    .map_err(|error| lane_error(tool, error))?;
+    env.check_cancelled()?;
+    let code = stdout
+        .get("error")
+        .and_then(|error| error.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or(core_ops::ERR_OP_FAILED)
+        .to_string();
+    let bytes = serde_json::to_vec(&stdout).unwrap_or_default();
+    read(&bytes).map_err(|message| CallError::new(code, message))
+}
+
+fn to_json<T: serde::Serialize>(value: T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+fn prepare_production_set(
+    op: &str,
+    mut args: Value,
+    state: &AppState,
+) -> Result<Prepared, ApiError> {
+    // The shell's argument struct denies unknown fields; the server's output
+    // folder travels as `output_dir`, like every op's.
+    if let Some(map) = args.as_object_mut() {
+        if let Some(dir) = map.remove("output_dir") {
+            map.insert("outputDir".to_string(), dir);
+        }
+    }
+    let args: package_commands::ProductionSetShellArgs = parse(op, args)?;
+    // The jail's refusals are all plain 400s; the shell's translation carries
+    // their message.
+    let message = |error: ApiError| error.message;
+    let input = package_commands::production_set_one_shot_input(
+        args,
+        |dir| {
+            state
+                .jail
+                .output_dir(dir)
+                .and_then(|path| utf8(path, "output_dir"))
+                .map_err(message)
+        },
+        |grant| {
+            state
+                .jail
+                .input_file(grant, "sources.grant")
+                .and_then(|path| utf8(path, "sources.grant"))
+                .map_err(message)
+        },
+        |grant| {
+            existing_dir(state, grant, "continueFrom")
+                .and_then(|path| utf8(path, "continueFrom"))
+                .map_err(message)
+        },
+    )
+    .map(to_json)
+    .map_err(ApiError::bad_request)?;
+    Ok(Box::new(move |env: &OpEnv| {
+        run_package(env, "build_production_set", input, |stdout| {
+            package_commands::production_set_shell_output(stdout).map(to_json)
+        })
+    }))
+}
+
+fn prepare_batch_cleanup(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiError> {
+    let args: BatchCleanupArgs = parse(op, args)?;
+    let output_dir = utf8(state.jail.output_dir(&args.output_dir)?, "output_dir")?;
+    let inputs = args
+        .input_grants
+        .iter()
+        .map(|grant| utf8(state.jail.input_file(grant, "inputGrants")?, "inputGrants"))
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    let input = to_json(package_commands::BatchCleanupOneShotInput {
+        inputs,
+        output_dir,
+        pack_id: args.pack_id,
+        operations: args.operations,
+    });
+    Ok(Box::new(move |env: &OpEnv| {
+        run_package(env, "batch_cleanup", input, |stdout| {
+            package_commands::batch_cleanup_shell_output(stdout).map(to_json)
+        })
+    }))
+}
+
+fn prepare_filing_packet(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiError> {
+    let args: FilingPacketArgs = parse(op, args)?;
+    let output_dir = utf8(state.jail.output_dir(&args.output_dir)?, "output_dir")?;
+    let sources = args
+        .sources
+        .into_iter()
+        .map(|source| {
+            Ok(package_commands::FilingPacketSource {
+                path: utf8(
+                    state.jail.input_file(&source.grant, "sources.grant")?,
+                    "sources.grant",
+                )?,
+                display_name: source.display_name,
+            })
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
+    let input = to_json(package_commands::FilingPacketOneShotInput {
+        sources,
+        output_dir,
+        pack: args.pack,
+        layout_mode: args.layout_mode,
+        prefix_filenames: args.prefix_filenames,
+        max_file_bytes: args.max_file_bytes,
+        max_envelope_bytes: args.max_envelope_bytes,
+        selected_step_ids: args.selected_step_ids,
+        split_size_mb: args.split_size_mb,
+    });
+    Ok(Box::new(move |env: &OpEnv| {
+        run_package(env, "build_filing_packet", input, |stdout| {
+            package_commands::filing_packet_shell_output(stdout).map(to_json)
+        })
+    }))
+}
+
+fn prepare_continuation(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiError> {
+    let args: ContinuationArgs = parse(op, args)?;
+    let root = state
+        .jail
+        .any_path(&args.directory_grant, "directoryGrant")?;
+    Ok(Box::new(move |env: &OpEnv| {
+        let summary = package_commands::read_production_continuation_sync(&root)
+            .map_err(|message| CallError::new(core_ops::ERR_INVALID_INPUT, message))?;
+        env.check_cancelled()?;
+        Ok(to_json(summary))
+    }))
+}
+
+fn prepare_scrub(op: &str, args: Value) -> Result<Prepared, ApiError> {
+    let args: ScrubArgs = parse(op, args)?;
+    Ok(Box::new(move |_env: &OpEnv| {
+        Ok(json!({ "text": diagnostics_core::scrub_diagnostic_text(&args.text) }))
     }))
 }
 

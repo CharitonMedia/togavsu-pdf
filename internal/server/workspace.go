@@ -305,7 +305,7 @@ func (s *Server) openDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, invalid("Name the file to open (file_id)."))
 		return
 	}
-	d, reused, err := s.openFile(r.Context(), v, in.FileID, in.VersionID)
+	d, reused, err := s.openFile(r.Context(), v, in.FileID, in.VersionID, true)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -317,10 +317,12 @@ func (s *Server) openDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 	s.done(w, r, status, d.ID, s.withDraft(d).view())
 }
 
-// openFile opens a file version as a working copy. When the viewer already has a
-// working copy of that version with unsaved work (autosave.go), it answers that one
-// (reused) so the work comes back.
-func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID string) (docRow, bool, error) {
+// openFile opens a file version as a working copy. With reuse, when the viewer already
+// has a working copy of that version with unsaved work (autosave.go), it answers that
+// one (reused) so the work comes back. Without it (the agent API, whose file id names
+// the saved version) it always opens a fresh copy, so an op never reads or changes the
+// viewer's unsaved work.
+func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID string, reuse bool) (docRow, bool, error) {
 	f, err := s.getFile(ctx, v.Token, fileID)
 	if err != nil {
 		return docRow{}, false, err
@@ -332,8 +334,10 @@ func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID strin
 	if err != nil {
 		return docRow{}, false, err
 	}
-	if d, ok, err := s.unsavedCopy(ctx, v, f.ID, ver.ID); err != nil || ok {
-		return d, ok, err
+	if reuse {
+		if d, ok, err := s.unsavedCopy(ctx, v, f.ID, ver.ID); err != nil || ok {
+			return d, ok, err
+		}
 	}
 	st := s.settings(ctx)
 	limit := s.maxInput(st)

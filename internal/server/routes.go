@@ -11,21 +11,28 @@ import (
 // OpenAPI document at /api/openapi.json with its operationId, so an agent reaches what a
 // person reaches.
 type route struct {
-	Method  string
-	Path    string
-	Op      string   // operationId: unique and stable
-	Query   []string // query parameters the endpoint reads
-	Body    any      // the JSON body's Go type, when it takes one
-	Raw     string   // the media type of a raw body
-	Result  string   // a non-JSON answer's media type
-	Summary string
-	Admin   bool
-	Page    bool
+	Method string
+	Path   string
+	Op     string   // operationId: unique and stable
+	Query  []string // query parameters the endpoint reads
+	Body   any      // the JSON body's Go type, when it takes one
+	// BodyDesc describes a free-form JSON body.
+	BodyDesc string
+	Raw      string // the media type of a raw body
+	Result   string // a non-JSON answer's media type
+	Summary  string
+	Admin    bool
+	Page     bool
 	// OwnHold: the handler holds its own writes against a backup (job endpoints, which
 	// may wait for a job that needs its own hold).
 	OwnHold bool
-	h       func(http.ResponseWriter, *http.Request, viewer)
-	handler http.HandlerFunc
+	// Job: the endpoint may answer 202 {"job_id"} (unless called with ?wait=true).
+	Job bool
+	// TokenInPath: the path's token is the credential, not the context header (a print
+	// link a new browser tab opens).
+	TokenInPath bool
+	h           func(http.ResponseWriter, *http.Request, viewer)
+	handler     http.HandlerFunc
 }
 
 type anyObject map[string]any
@@ -63,7 +70,13 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/uploads/{upload_id}/finish", Op: "finishUpload", Summary: "Finish an upload: an unsaved document with no source file", h: s.finishUpload},
 		{Method: "DELETE", Path: "/api/uploads/{upload_id}", Op: "abortUpload", Summary: "Abort an upload", h: s.abortUpload},
 
-		{Method: "POST", Path: "/api/host/{command}", Op: "runHostCommand", Body: anyObject{}, Query: []string{"wait"}, OwnHold: true, Summary: "Run a RaioPDF command with document ids for files (long ones answer 202 with a job id)", h: s.runHostCommand},
+		{Method: "POST", Path: "/api/host/{command}", Op: "runHostCommand", Body: anyObject{}, Query: []string{"wait"}, OwnHold: true, Job: true, Summary: "Run a RaioPDF command with document ids for files (long ones answer 202 with a job id)", h: s.runHostCommand},
+
+		{Method: "GET", Path: "/api/tools", Op: "listTools", Summary: "RaioPDF's tools for agents, each with its input schema (file fields take document or file ids)", h: s.listTools},
+		{Method: "GET", Path: "/api/tools/{tool}", Op: "getTool", Summary: "One tool with its input and output schema", h: s.getTool},
+		{Method: "POST", Path: "/api/tools/{tool}", Op: "runTool", Body: anyObject{}, BodyDesc: "The tool's input fields (GET /m/pdf/api/tools/{tool}): file fields take document or file ids, and matter_id (with an optional output_name) says where outputs are published.", Query: []string{"wait"}, OwnHold: true, Job: true, Summary: "Run a RaioPDF tool; outputs are published on matter_id and come back as core file ids", h: s.runTool},
+		{Method: "GET", Path: "/api/ops", Op: "listOps", Summary: "The engine's operations for agents, each with its input schema", h: s.listOps},
+		{Method: "POST", Path: "/api/ops/{op}", Op: "runOp", Body: anyObject{}, BodyDesc: "The op's arguments (GET /m/pdf/api/ops): file arguments take document or file ids, and matter_id publishes outputs on a matter.", Query: []string{"wait"}, OwnHold: true, Job: true, Summary: "Run an engine operation; short ones answer at once, the rest answer 202 with a job id", h: s.runOp},
 
 		{Method: "GET", Path: "/api/jobs", Op: "listJobs", Query: []string{"matter_id"}, Summary: "The viewer's recent jobs, newest first", h: s.listJobs},
 		{Method: "GET", Path: "/api/jobs/{id}", Op: "getJob", Summary: "A job's status, progress and result", h: s.getJob},
@@ -100,7 +113,8 @@ func (s *Server) routes() []route {
 		route{Method: "GET", Path: "/app/{path...}", Summary: "The RaioPDF app", handler: s.appAsset},
 		// A new browser tab opens this link and can't send the context header: the
 		// one-time token is the credential (autosave.go, Print).
-		route{Method: "GET", Path: "/api/print/{token}", Summary: "A print link's PDF, once", handler: s.servePrint},
+		route{Method: "GET", Path: "/api/print/{token}", Op: "openPrintLink", Result: "application/pdf", TokenInPath: true,
+			Summary: "A print link's PDF, once (the url printDocument or printBytes answers; the token is the credential)", handler: s.servePrint},
 		route{Method: "GET", Path: "/api/openapi.json", Summary: "This document", handler: s.openapi},
 	)
 	for i := range rs {
@@ -146,10 +160,21 @@ func (s *Server) openapiDoc() map[string]any {
 		}
 		params := []map[string]any{}
 		for _, m := range pathParam.FindAllStringSubmatch(rt.Path, -one) {
-			params = append(params, map[string]any{"name": m[one], "in": "path", "required": true, "schema": map[string]string{"type": "string"}})
+			sch := map[string]any{"type": "string"}
+			switch m[one] {
+			case "tool":
+				sch["enum"] = toolNames
+			case "op":
+				sch["enum"] = opNames
+			}
+			params = append(params, map[string]any{"name": m[one], "in": "path", "required": true, "schema": sch})
 		}
 		for _, q := range rt.Query {
-			params = append(params, map[string]any{"name": q, "in": "query", "required": false, "schema": map[string]string{"type": "string"}})
+			sch := map[string]any{"type": "string"}
+			if q == "wait" {
+				sch = map[string]any{"type": "boolean", "description": "Hold the request until the job ends and answer its result."}
+			}
+			params = append(params, map[string]any{"name": q, "in": "query", "required": false, "schema": sch})
 		}
 		ok := map[string]any{"description": "OK"}
 		if rt.Result != "" {
@@ -161,20 +186,32 @@ func (s *Server) openapiDoc() map[string]any {
 		if rt.Admin {
 			summary += " (admin)"
 		}
+		responses := map[string]any{"200": ok, "default": map[string]any{"description": "An error: {\"error\": {\"code\", \"message\"}}"}}
+		if rt.Job {
+			responses["202"] = map[string]any{"description": "Running as a job: {\"job_id\"}. Read GET /m/pdf/api/jobs/{id}, or stream GET /m/pdf/api/jobs/{id}/events.",
+				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"job_id": map[string]string{"type": "string"}}}}}}
+		}
 		op := map[string]any{
 			"operationId": rt.Op,
 			"summary":     summary,
 			"parameters":  params,
-			"responses":   map[string]any{"200": ok, "default": map[string]any{"description": "An error: {\"error\": {\"code\", \"message\"}}"}},
+			"responses":   responses,
 			"security":    []map[string][]string{{"contextToken": {}}},
 		}
 		switch {
 		case rt.Raw != "":
 			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{rt.Raw: map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}}
 		case rt.Body != nil:
-			op["requestBody"] = map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": schemaOf(reflect.TypeOf(rt.Body))}}}
+			body := map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": schemaOf(reflect.TypeOf(rt.Body))}}}
+			if rt.BodyDesc != "" {
+				body["description"] = rt.BodyDesc
+			}
+			op["requestBody"] = body
 		case hasBody(rt.Method):
 			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{"application/json": map[string]any{"schema": map[string]string{"type": "object"}}}}
+		}
+		if rt.TokenInPath {
+			op["security"] = []map[string][]string{}
 		}
 		paths[p][strings.ToLower(rt.Method)] = op
 	}
@@ -221,3 +258,19 @@ func schemaOf(t reflect.Type) map[string]any {
 		return map[string]any{}
 	}
 }
+
+// toolNames and opNames are the agent API's tools and ops, for the OpenAPI document's
+// path parameters.
+var toolNames, opNames = func() ([]string, []string) {
+	var tools []string
+	if list, _, err := agentTools(); err == nil {
+		for _, t := range list {
+			tools = append(tools, t.Name)
+		}
+	}
+	ops := make([]string, zero, len(agentOps))
+	for _, o := range agentOps {
+		ops = append(ops, o.Name)
+	}
+	return tools, ops
+}()

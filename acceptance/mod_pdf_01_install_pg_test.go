@@ -77,7 +77,7 @@ func TestMODPDF01AccountantAndClientGet404Everywhere(t *testing.T) {
 		for p, ops := range api.Paths {
 			path := strings.TrimPrefix(p, "/m/"+pdf.ID)
 			path = strings.NewReplacer("{id}", doc["id"].(string), "{matter_id}", k.Open, "{upload_id}", "00000000-0000-7000-8000-000000000000",
-				"{command}", "path_ops_status", "{key}", "raiopdf.uiPreferences.v1").Replace(path)
+				"{command}", "path_ops_status", "{key}", "raiopdf.uiPreferences.v1", "{tool}", "pdf_page_count", "{op}", "status").Replace(path)
 			for method := range ops {
 				r := k.call(tok, strings.ToUpper(method), path, map[string]any{})
 				if r.Code != http.StatusNotFound {

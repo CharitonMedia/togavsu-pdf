@@ -846,6 +846,7 @@ func (s *Server) publishPackage(ctx context.Context, v viewer, j *job, src sourc
 	if err := json.Unmarshal(res, &x); err != nil {
 		return nil, err
 	}
+	x = absPackagePaths(x, packageRootIn(x, out))
 	var zipPub *published
 	mapped, err := mapStrings(x, func(_, str string) (any, string, bool, error) {
 		if !filepath.IsAbs(str) || !strings.HasPrefix(str, s.c.WorkRoot) {
@@ -895,6 +896,85 @@ func (s *Server) publishPackage(ctx context.Context, v viewer, j *job, src sourc
 		return m, nil
 	}
 	return map[string]any{"result": mapped, "published": list, "package_zip": zipPub}, nil
+}
+
+// packageRelFields are the result fields in which RaioPDF's package builders
+// (production-set, batch-cleanup and filing-packet, through the MCP tools and the shell
+// commands alike) name a file by its path relative to the package root: outputs (also
+// each files[].outputs of a batch cleanup), the index, load file, privilege log,
+// manifest, packet and report files, and the combined PDF.
+var packageRelFields = map[string]bool{
+	"outputs": true, "indexPdf": true, "indexCsv": true, "indexLocation": true, "combinedPdf": true,
+	"loadFileDat": true, "privilegeLogLocation": true, "manifestPdf": true, "packetJson": true,
+	"reportPdf": true, "reportJson": true,
+}
+
+// packageRootIn is the package root a builder's result names (packageRoot, an absolute
+// path RaioPDF resolves from the output folder), when it lies inside dir; otherwise dir.
+func packageRootIn(x any, dir string) string {
+	dir = filepath.Clean(dir)
+	m, _ := x.(map[string]any)
+	root, _ := m["packageRoot"].(string)
+	if root == "" || !filepath.IsAbs(root) {
+		return dir
+	}
+	root = filepath.Clean(root)
+	if root == dir || strings.HasPrefix(root, dir+string(filepath.Separator)) {
+		return root
+	}
+	return dir
+}
+
+// absPackagePaths returns a builder's result with every package-relative path under a
+// packageRelFields key made absolute under root, so the outputs map to the files
+// published from the package. A value that is absolute, empty or would leave the
+// package stays as it is.
+func absPackagePaths(x any, root string) any {
+	abs := func(v any) any {
+		str, ok := v.(string)
+		if !ok || str == "" || filepath.IsAbs(str) {
+			return v
+		}
+		rel := filepath.FromSlash(str)
+		if !filepath.IsLocal(rel) {
+			return v
+		}
+		return filepath.Join(root, rel)
+	}
+	switch t := x.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, val := range t {
+			if packageRelFields[k] {
+				switch vt := val.(type) {
+				case string:
+					out[k] = abs(vt)
+					continue
+				case []any:
+					list := make([]any, zero, len(vt))
+					for _, it := range vt {
+						if _, isStr := it.(string); isStr {
+							list = append(list, abs(it))
+						} else {
+							list = append(list, absPackagePaths(it, root))
+						}
+					}
+					out[k] = list
+					continue
+				}
+			}
+			out[k] = absPackagePaths(val, root)
+		}
+		return out
+	case []any:
+		out := make([]any, zero, len(t))
+		for _, it := range t {
+			out = append(out, absPackagePaths(it, root))
+		}
+		return out
+	default:
+		return x
+	}
 }
 
 // zipDir writes every file under dir into a ZIP at dst, with paths relative to dir.

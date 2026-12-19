@@ -177,7 +177,9 @@ func (q *queue) execute(j *job) {
 }
 
 // finish records a job's end, sends the final line to its readers, and removes its job
-// folder (outputs were already moved into documents or published).
+// folder (outputs were already moved into documents or published). The folder goes
+// before the readers are told, so a caller that has the result sees the work folder as
+// the job leaves it.
 func (q *queue) finish(j *job, res any, err error) {
 	s := q.s
 	status := jobSucceeded
@@ -206,6 +208,7 @@ func (q *queue) finish(j *job, res any, err error) {
 		resRaw, _ = json.Marshal(res)
 		final, _ = json.Marshal(map[string]any{"result": json.RawMessage(resRaw)})
 	}
+	_ = os.RemoveAll(s.jobDir(j.ID))
 	now := s.now()
 	j.mu.Lock()
 	if j.status == jobSucceeded || j.status == jobFailed || j.status == jobCancelled {
@@ -229,7 +232,6 @@ UPDATE jobs SET status = $2, result = $3, error = $4, progress = $5, finished_at
 		j.ID, status, nullJSON(resRaw), nullJSON(errRaw), nullJSON(progress), now); err != nil {
 		s.logf("pdf: job %s: %v", j.ID, err)
 	}
-	_ = os.RemoveAll(s.jobDir(j.ID))
 	j.cancel()
 }
 
@@ -283,6 +285,9 @@ INSERT INTO jobs (id, user_id, matter_id, kind, name, status, created_at) VALUES
 // startJob enqueues a job inside a backup hold (the enqueue writes a row), then answers
 // 202 with its id, or with ?wait=true waits for the end and answers the result.
 func (s *Server) startJob(w http.ResponseWriter, r *http.Request, v viewer, id, kind, name, event, matterID string, docs []string, run jobRun) {
+	if k, ok := r.Context().Value(jobKindKey{}).(string); ok && k != "" {
+		kind = k // the agent API's op lane runs host commands as "op" jobs
+	}
 	done, err := s.begin(r.Context())
 	if err != nil {
 		s.fail(w, r, err)

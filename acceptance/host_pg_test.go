@@ -91,7 +91,8 @@ func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 	a := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "letter.pdf", synthPDF(1, "letter"), false))["id"].(string)
 	b := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "invoice.pdf", synthPDF(2, "invoice"), false))["id"].(string)
 	args := map[string]any{"sources": []map[string]any{{"grant": a}, {"grant": b, "designation": "Confidential"}}, "outputDir": map[string]any{"matter_id": k.Open},
-		"prefix": "SAMPLE", "includeFilenameInIndex": true, "includeIndex": true, "combinedPdf": false}
+		"prefix": "SAMPLE", "includeFilenameInIndex": true, "includeIndex": true, "combinedPdf": false, "includeLoadFiles": false,
+		"includeFilenameInPrivilegeLog": true}
 	res := k.want(k.call(attorney, "POST", "/api/host/build_production_set?wait=true", args), http.StatusOK).obj(t)
 	if res["nextNumber"].(float64) != 3 || res["fileCount"].(float64) != 2 {
 		t.Fatalf("result: %v", res)
@@ -162,7 +163,8 @@ func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 	// Staff can't publish attorney-only production outputs: a plain refusal.
 	staff := k.ctx(coretest.Staff, "")
 	s1 := k.open(staff, k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(1, "staff"), false))["id"].(string)
-	sargs := map[string]any{"sources": []map[string]any{{"grant": s1}}, "outputDir": map[string]any{"matter_id": k.Open}, "prefix": "S"}
+	sargs := map[string]any{"sources": []map[string]any{{"grant": s1}}, "outputDir": map[string]any{"matter_id": k.Open}, "prefix": "S",
+		"includeFilenameInIndex": true, "includeIndex": true, "combinedPdf": false, "includeLoadFiles": false, "includeFilenameInPrivilegeLog": true}
 	r := k.call(staff, "POST", "/api/host/build_production_set?wait=true", sargs)
 	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "ATTORNEY_ONLY") {
 		t.Fatalf("staff production with the attorney-only default: %d %s", r.Code, r.Body)
@@ -193,9 +195,11 @@ func TestProtectNeverKeepsThePassword(t *testing.T) {
 	attorney := k.ctx(coretest.Attorney, "")
 	doc := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "settlement.pdf", synthPDF(1, "settlement"), false))["id"].(string)
 	const password = "synthetic-Pa55word-for-tests"
-	res := k.want(k.call(attorney, "POST", "/api/host/protect_to_target?wait=true", map[string]any{"grant": doc,
-		"target":  map[string]any{"matter_id": k.Open, "name": "settlement-protected"},
-		"options": map[string]any{"userPassword": password, "ownerPassword": password, "allowPrinting": true}}), http.StatusOK).obj(t)
+	// The Tauri protect_to_target arguments, with the picker's target in place of its
+	// target token.
+	res := k.want(k.call(attorney, "POST", "/api/host/protect_to_target?wait=true", map[string]any{"inputGrant": doc,
+		"target":       map[string]any{"matter_id": k.Open, "name": "settlement-protected"},
+		"openPassword": password, "allowPrinting": true, "allowCopying": false}), http.StatusOK).obj(t)
 	f := k.fileOf(res["file_id"].(string))
 	if f["name"] != "settlement-protected.pdf" || f["matter_id"] != k.Open || res["fileGrant"] == nil || res["verification"] == nil {
 		t.Fatalf("protected copy: %v %v", res, f)
@@ -223,7 +227,7 @@ func TestProtectNeverKeepsThePassword(t *testing.T) {
 			t.Fatalf("the password is in %s", p)
 		}
 	}
-	if r := k.call(attorney, "POST", "/api/host/protect_to_target", map[string]any{"grant": doc, "options": map[string]any{"userPassword": password}}); r.Code != http.StatusUnprocessableEntity {
+	if r := k.call(attorney, "POST", "/api/host/protect_to_target", map[string]any{"inputGrant": doc, "openPassword": password, "allowPrinting": true, "allowCopying": true}); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("protect with no target matter: %d", r.Code)
 	}
 }

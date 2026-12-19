@@ -1,6 +1,8 @@
 pub mod docx_scan;
 // Togavsu: path-op support shared by the desktop shell and apps/serverd.
 pub mod op_support;
+// Togavsu: the shell's package commands' shapes and translation, shared with apps/serverd.
+pub mod package_commands;
 pub mod path_ops;
 pub mod print_ops;
 #[cfg(windows)]

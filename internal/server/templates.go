@@ -34,12 +34,18 @@ type renderInput struct {
 
 // renderTemplate renders a caption or cover page and answers the new unsaved document.
 func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, v viewer) {
-	ctx := r.Context()
 	var in renderInput
 	if err := readJSON(r, &in); err != nil {
 		s.fail(w, r, err)
 		return
 	}
+	s.renderTemplateWith(w, r, v, in)
+}
+
+// renderTemplateWith renders a decoded request (the agent API's render_template op
+// comes here too).
+func (s *Server) renderTemplateWith(w http.ResponseWriter, r *http.Request, v viewer, in renderInput) {
+	ctx := r.Context()
 	if in.Court == "" || in.Doctype == "" {
 		s.fail(w, r, invalid("Pick the court and the document type."))
 		return
