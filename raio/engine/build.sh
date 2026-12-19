@@ -122,6 +122,8 @@ if [[ ! -s "$DEPENDENCY_OVERRIDES" ]]; then
   echo "Missing dependency overrides: $DEPENDENCY_OVERRIDES" >&2
   exit 1
 fi
+# Togavsu: record the overrides Gradle starts with.
+DEPENDENCY_OVERRIDES_SHA=$(sha256_file "$DEPENDENCY_OVERRIDES")
 
 (
   cd "$UPSTREAM_DIR"
@@ -166,8 +168,14 @@ tag=$PINNED_TAG
 commit=$PINNED_COMMIT
 platform=$PLATFORM
 sha256=$DIST_SHA
-dependency_overrides_sha256=$(sha256_file "$DEPENDENCY_OVERRIDES")
+dependency_overrides_sha256=$DEPENDENCY_OVERRIDES_SHA
 EOF
+
+# Togavsu: reject a build if its overrides changed while Gradle was running.
+if ! bash "$SCRIPT_DIR/verify-dist.sh" "$DIST_JAR" "$PLATFORM"; then
+  echo "Built JAR failed verification: $DIST_JAR" >&2
+  exit 1
+fi
 
 printf 'Built JAR: %s\n' "$JAR_PATH"
 printf 'JAR size: %s\n' "$(du -h "$JAR_PATH" | awk '{print $1}')"
