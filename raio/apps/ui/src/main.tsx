@@ -20,6 +20,12 @@ if (!root) {
   throw new Error("RaioPDF root element was not found.");
 }
 
+// Togavsu: the module build installs error logging after its host is ready.
+// Declared before the first installLocalErrorLogging() call: a later `let`
+// would still be in its temporal dead zone there and throw on the desktop,
+// where diagnostics is on from the start.
+let errorLoggingInstalled = false;
+
 installLocalErrorLogging();
 
 void mountApp();
@@ -60,9 +66,6 @@ async function mountApp(): Promise<void> {
     </StrictMode>,
   );
 }
-
-// Togavsu: the module build installs error logging after its host is ready.
-let errorLoggingInstalled = false;
 
 function installLocalErrorLogging(): void {
   // Togavsu: gate on the host's diagnostics, not on the Tauri runtime.
