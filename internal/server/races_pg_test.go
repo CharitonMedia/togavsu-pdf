@@ -927,3 +927,58 @@ func TestSweepWaitsForAChunkBeingWritten(t *testing.T) {
 		t.Fatal("an expired upload nobody wrote to was kept")
 	}
 }
+
+// When the document can't be recorded, a finished upload keeps its bytes, and finishing
+// it again makes the document.
+func TestAnUploadKeepsItsBytesWhenItsDocumentCantBeRecorded(t *testing.T) {
+	s := testServer(t)
+	v := viewer{UserID: "user-1"}
+	body := []byte(pdfMagic + " uploaded")
+	start := httptest.NewRecorder()
+	s.startUpload(start, httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader([]byte(`{"name":"sample.pdf","size":`+strconv.Itoa(len(body))+`}`))), v)
+	var up struct {
+		ID string `json:"upload_id"`
+	}
+	if err := json.Unmarshal(start.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	put := httptest.NewRequest(http.MethodPut, "/api/uploads/"+up.ID+"?offset=0", bytes.NewReader(body))
+	put.SetPathValue("upload_id", up.ID)
+	w := httptest.NewRecorder()
+	s.putUploadChunk(w, put, v)
+	if w.Code != http.StatusOK {
+		t.Fatalf("chunk: %d %s", w.Code, w.Body)
+	}
+	finish := func(ctx context.Context) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/uploads/"+up.ID+"/finish", nil).WithContext(ctx)
+		r.SetPathValue("upload_id", up.ID)
+		w := httptest.NewRecorder()
+		s.finishUpload(w, r, v)
+		return w
+	}
+	// The request ends once the file is in its document folder, before the row is written.
+	ctx, cancel := context.WithCancel(context.Background())
+	s.docPlaced = func(string) { cancel() }
+	if w := finish(ctx); w.Code < 400 {
+		t.Fatalf("finish with the record failing: %d %s", w.Code, w.Body)
+	}
+	got, err := os.ReadFile(s.partPath(up.ID))
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("the upload's bytes after a failed finish: %q, %v", got, err)
+	}
+	// Failure path cleared: finishing again makes the document.
+	s.docPlaced = nil
+	w = finish(context.Background())
+	if w.Code != http.StatusCreated {
+		t.Fatalf("finish again: %d %s", w.Code, w.Body)
+	}
+	var d struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(s.docPath(d.ID)); err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("document holds %q, %v", got, err)
+	}
+}

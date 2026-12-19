@@ -138,7 +138,8 @@ func (s *Server) touch(ctx context.Context, id string) error {
 }
 
 // newDoc moves a finished file at src into a new document folder and records it. src
-// must already be in the work folder.
+// must already be in the work folder. When it fails, the file is back at src (an
+// upload can then finish again without sending its bytes again).
 func (s *Server) newDoc(ctx context.Context, d docRow, src string) (docRow, error) {
 	if d.ID == "" {
 		d.ID = s.newID()
@@ -154,9 +155,13 @@ func (s *Server) newDoc(ctx context.Context, d docRow, src string) (docRow, erro
 		_ = os.RemoveAll(s.docDir(d.ID))
 		return docRow{}, err
 	}
+	undo := func() {
+		_ = os.Rename(s.docPath(d.ID), src)
+		_ = os.RemoveAll(s.docDir(d.ID))
+	}
 	size, sum, err := fileSum(s.docPath(d.ID))
 	if err != nil {
-		_ = os.RemoveAll(s.docDir(d.ID))
+		undo()
 		return docRow{}, err
 	}
 	d.Size, d.SHA256 = size, sum
@@ -170,7 +175,7 @@ INSERT INTO workspace_documents (`+docColumns+`)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		d.ID, d.UserID, d.MatterID, d.FileID, d.VersionID, d.Name, d.Size, d.SHA256, d.AttorneyOnly, d.Dirty, d.Origin, d.CreatedAt, d.LastUsedAt)
 	if err != nil {
-		_ = os.RemoveAll(s.docDir(d.ID))
+		undo()
 		return docRow{}, err
 	}
 	return d, nil
@@ -333,7 +338,11 @@ func (s *Server) openFile(ctx context.Context, v viewer, fileID, versionID strin
 	if m := f.matter(); m != "" {
 		d.MatterID = sql.NullString{String: m, Valid: true}
 	}
-	return s.newDoc(ctx, d, tmp)
+	nd, err := s.newDoc(ctx, d, tmp)
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return nd, err
 }
 
 // listDocuments lists the viewer's open documents, last used first.
