@@ -174,32 +174,40 @@ impl Engine {
             upstream.write_all(&request.buffered_body)?;
         }
 
-        // Body bytes still on the wire go straight through; the proxy reads
-        // exactly what the request head says.
-        let mut client_reader = client.try_clone()?;
-        let mut upstream_writer = upstream.try_clone()?;
-        thread::spawn(move || {
-            let _ = io::copy(&mut client_reader, &mut upstream_writer);
-        });
-
-        let mut buffer = [0_u8; 64 * 1024];
-        loop {
-            match upstream.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(read) => {
-                    if client.write_all(&buffer[..read]).is_err() {
-                        break;
-                    }
-                }
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
-        }
-        let _ = client.flush();
-        let _ = client.shutdown(Shutdown::Write);
-        let _ = upstream.shutdown(Shutdown::Both);
-        Ok(())
+        pipe(client, upstream)
     }
+}
+
+/// Stream between a client and the engine's proxy until the engine ends its
+/// answer. Body bytes still on the wire go straight through; the proxy reads
+/// exactly what the request head says. When the client goes away, the engine
+/// sees its end of the request close, so a handler that watches for that
+/// (`/local/ocr`) stops as it does for a direct caller.
+fn pipe(mut client: TcpStream, mut upstream: TcpStream) -> io::Result<()> {
+    let mut client_reader = client.try_clone()?;
+    let mut upstream_writer = upstream.try_clone()?;
+    thread::spawn(move || {
+        let _ = io::copy(&mut client_reader, &mut upstream_writer);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        match upstream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if client.write_all(&buffer[..read]).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    let _ = client.flush();
+    let _ = client.shutdown(Shutdown::Write);
+    let _ = upstream.shutdown(Shutdown::Both);
+    Ok(())
 }
 
 fn config(
@@ -223,6 +231,47 @@ fn config(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
+
+    /// A connected pair of sockets: (the side the test holds, the side the proxy holds).
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let outer = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (inner, _) = listener.accept().expect("accept");
+        (outer, inner)
+    }
+
+    #[test]
+    fn a_caller_that_goes_away_ends_the_engines_side_of_its_request() {
+        let (mut caller, client) = pair();
+        let (mut engine, upstream) = pair();
+        let proxy = thread::spawn(move || pipe(client, upstream));
+        caller.write_all(b"request body").expect("send");
+        drop(caller);
+        // The engine reads the request to its end: the caller's leaving reaches it.
+        let mut got = Vec::new();
+        engine.read_to_end(&mut got).expect("engine read");
+        assert_eq!(got, b"request body");
+        drop(engine);
+        proxy.join().expect("proxy thread").expect("pipe");
+    }
+
+    #[test]
+    fn a_caller_that_stays_gets_the_engines_answer() {
+        let (mut caller, client) = pair();
+        let (mut engine, upstream) = pair();
+        let proxy = thread::spawn(move || pipe(client, upstream));
+        caller.write_all(b"request body").expect("send");
+        let mut got = [0_u8; 12];
+        engine.read_exact(&mut got).expect("engine read");
+        assert_eq!(&got, b"request body");
+        engine.write_all(b"answer").expect("answer");
+        drop(engine);
+        let mut answer = Vec::new();
+        caller.read_to_end(&mut answer).expect("caller read");
+        assert_eq!(answer, b"answer");
+        proxy.join().expect("proxy thread").expect("pipe");
+    }
 
     #[test]
     fn the_jvm_gets_the_configured_heap_and_the_linux_loader_tunable() {
