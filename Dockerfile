@@ -168,8 +168,8 @@ RUN if [ ! -d apps/ui/src/lib/host ]; then \
 RUN pnpm --filter @raiopdf/help-content build \
  && pnpm --filter @raiopdf/ui sync:pdfjs-assets \
  && pnpm --filter @raiopdf/ui exec vite build --mode togavsu \
- && test -f apps/ui/dist/index.html \
- && mkdir -p /out && cp -a apps/ui/dist /out/ui
+ && test -f apps/ui/dist-togavsu/index.html \
+ && mkdir -p /out && cp -a apps/ui/dist-togavsu /out/ui
 
 # --------------------------------------------------------------------------------------
 # raio-serverd (slice 2): the Rust server over engine-sidecar-core.

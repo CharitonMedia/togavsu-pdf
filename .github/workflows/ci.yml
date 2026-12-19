@@ -35,6 +35,7 @@ jobs:
       go: ${{ steps.parts.outputs.go }}
       serverd: ${{ steps.parts.outputs.serverd }}
       ui_host: ${{ steps.parts.outputs.ui_host }}
+      agent: ${{ steps.parts.outputs.agent }}
       all: ${{ steps.parts.outputs.all }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -50,13 +51,14 @@ jobs:
       - id: parts
         run: |
           set -euo pipefail
-          go=false; serverd=false; ui_host=false
+          go=false; serverd=false; ui_host=false; agent=false
           if [ -f go.mod ] && [ -d cmd/pdf ] && [ -f package/togavsu-module.yaml ]; then go=true; else echo "::notice::Go server (slice 1: go.mod, cmd/pdf, package/) not on this branch yet; Go job skipped."; fi
           if [ -f raio/apps/serverd/Cargo.toml ]; then serverd=true; else echo "::notice::raio-serverd (slice 2: raio/apps/serverd) not on this branch yet; its cargo test is skipped."; fi
           if [ -d raio/apps/ui/src/lib/host ]; then ui_host=true; else echo "::notice::Web host adapter (slice 3: raio/apps/ui/src/lib/host) not on this branch yet; the togavsu UI build is skipped."; fi
+          if [ -f internal/server/agent.go ]; then agent=true; else echo "::notice::Agent API (slice 6: internal/server/agent.go) not on this branch yet; the container smoke, which runs OCR, Bates and redaction through /api/tools, is skipped."; fi
           all=false
           if [ "$go$serverd$ui_host" = truetruetrue ]; then all=true; else echo "::notice::Full module image and container smoke wait for slices 1, 2 and 3."; fi
-          printf 'go=%s\nserverd=%s\nui_host=%s\nall=%s\n' "$go" "$serverd" "$ui_host" "$all" >> "$GITHUB_OUTPUT"
+          printf 'go=%s\nserverd=%s\nui_host=%s\nagent=%s\nall=%s\n' "$go" "$serverd" "$ui_host" "$agent" "$all" >> "$GITHUB_OUTPUT"
 
   go:
     name: Go server
@@ -229,10 +231,10 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Start the test Postgres
-        if: needs.parts.outputs.all == 'true'
+        if: needs.parts.outputs.all == 'true' && needs.parts.outputs.agent == 'true'
         run: bash scripts/ci/start-postgres.sh
       - name: Container smoke test
-        if: needs.parts.outputs.all == 'true'
+        if: needs.parts.outputs.all == 'true' && needs.parts.outputs.agent == 'true'
         run: bash scripts/ci/container-smoke.sh claude-pdf-module:ci
       - name: Trivy on the module image (fixable HIGH and CRITICAL, report)
         if: needs.parts.outputs.all == 'true'
