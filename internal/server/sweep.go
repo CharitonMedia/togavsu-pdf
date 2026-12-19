@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"time"
@@ -49,7 +50,9 @@ func (s *Server) Sweep(ctx context.Context) error {
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
+	if err := closeRows(rows); err != nil {
+		return err
+	}
 	if s.docsExpiring != nil {
 		s.docsExpiring(ids)
 	}
@@ -64,11 +67,15 @@ func (s *Server) Sweep(ctx context.Context) error {
 	}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err == nil {
-			_ = os.Remove(s.partPath(id))
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
 		}
+		_ = os.Remove(s.partPath(id))
 	}
-	rows.Close()
+	if err := closeRows(rows); err != nil {
+		return err
+	}
 	if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM jobs WHERE finished_at IS NOT NULL AND finished_at < $1`, cutoff); err != nil {
 		return err
 	}
@@ -92,11 +99,15 @@ func (s *Server) Sweep(ctx context.Context) error {
 	}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err == nil {
-			live[id+".part"] = true
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
 		}
+		live[id+".part"] = true
 	}
-	rows.Close()
+	if err := closeRows(rows); err != nil {
+		return err
+	}
 	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, tmpDir)); err == nil {
 		for _, e := range entries {
 			info, err := e.Info()
@@ -120,13 +131,22 @@ func (s *Server) sweepOrphanDocs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if s.docsListed != nil {
+		s.docsListed(rows)
+	}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err == nil {
-			known[id] = true
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
 		}
+		known[id] = true
 	}
-	rows.Close()
+	// A list cut short (a lost connection, a cancelled sweep) is not every document:
+	// deleting by it would take live documents' folders.
+	if err := closeRows(rows); err != nil {
+		return err
+	}
 	if entries, err := os.ReadDir(filepath.Join(s.c.WorkRoot, docsDir)); err == nil {
 		for _, e := range entries {
 			if !known[e.Name()] {
@@ -148,4 +168,13 @@ func (s *Server) jobLive(id string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.status == jobQueued || j.status == jobRunning
+}
+
+// closeRows closes rows and returns the error that ended their iteration, if any.
+func closeRows(rows *sql.Rows) error {
+	err := rows.Err()
+	if cerr := rows.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }

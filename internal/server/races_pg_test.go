@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -14,6 +15,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -292,7 +296,7 @@ func TestOverlappingChunksForOneUploadAppendOnce(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("next chunk: %d %s", w.Code, w.Body)
 	}
-	if s.uploads[up.ID] != nil {
+	if s.uploads.m[up.ID] != nil {
 		t.Fatal("the upload's lock outlived its requests")
 	}
 }
@@ -429,4 +433,162 @@ func TestAChunkIsRecordedOrTakenOffAgain(t *testing.T) {
 	if got, received := state(); got != "%PDF-1.7" || received != 8 {
 		t.Fatalf("after the retry: %q with %d recorded", got, received)
 	}
+}
+
+// fakeCore answers the core calls Save and Save As make, as the core would: a file
+// f-1 on matter m-1, staged uploads, new versions and new files. A version or file
+// whose bytes hash to fail is refused.
+type fakeCore struct {
+	fail string
+	mu   sync.Mutex
+	sums map[string]string
+	n    int
+}
+
+func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sums == nil {
+		c.sums = map[string]string{}
+	}
+	upload := func(body map[string]any) string { return c.sums[body["upload_id"].(string)] }
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1":
+		writeJSON(w, http.StatusOK, map[string]any{"id": "f-1", "name": "sample.pdf", "matter_id": "m-1"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/matters/m-1":
+		writeJSON(w, http.StatusOK, map[string]any{"id": "m-1", "name": "Sample v. Placeholder"})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/file-uploads":
+		c.n++
+		id := "up-" + strconv.Itoa(c.n)
+		c.sums[id] = body["sha256"].(string)
+		writeJSON(w, http.StatusOK, map[string]any{"id": id})
+	case r.Method == http.MethodPut || strings.HasSuffix(r.URL.Path, "/complete"):
+		writeJSON(w, http.StatusOK, map[string]any{})
+	case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/files/f-1/versions" || r.URL.Path == "/api/v1/files"):
+		if upload(body) == c.fail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		c.n++
+		writeJSON(w, http.StatusOK, map[string]any{"id": "v-" + strconv.Itoa(c.n), "current_version_id": "v-" + strconv.Itoa(c.n)})
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// Two saves of one document take turns: a Save whose publishing overlaps another
+// Save's or Save As's leaves the document saved only when its working copy holds the
+// bytes that were published.
+func TestSavesOfOneDocumentTakeTurns(t *testing.T) {
+	for _, second := range []string{"save", "save-as"} {
+		t.Run(second, func(t *testing.T) {
+			s := testServer(t)
+			ctx := context.Background()
+			core := &fakeCore{}
+			srv := httptest.NewServer(core)
+			t.Cleanup(srv.Close)
+			s.c.Core = srv.URL
+			d, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "sample.pdf", Origin: "file",
+				FileID: sql.NullString{String: "f-1", Valid: true}, MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "opened"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := viewer{UserID: "user-1", Token: "tok"}
+			first, later := []byte(pdfMagic+" first"), []byte(pdfMagic+" second")
+			_, core.fail, _ = sumOf(later)
+			save := func(path string, body []byte) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+				r.SetPathValue("id", d.ID)
+				w := httptest.NewRecorder()
+				if strings.Contains(path, "matter_id") {
+					s.saveDocumentAs(w, r, v)
+				} else {
+					s.saveDocument(w, r, v)
+				}
+				return w
+			}
+			secondPath := "/api/documents/" + d.ID + "/save"
+			if second == "save-as" {
+				secondPath = "/api/documents/" + d.ID + "/save-as?matter_id=m-1"
+			}
+			// The first save has published its bytes; the second one starts then and
+			// either finishes (failing to publish) or waits for the first.
+			secondDone := make(chan *httptest.ResponseRecorder, 1)
+			waiting := make(chan struct{}, 1)
+			s.docWaiting = func(string) { waiting <- struct{}{} }
+			var once sync.Once
+			s.docPublished = func(string) {
+				once.Do(func() {
+					go func() { secondDone <- save(secondPath, later) }()
+					select {
+					case w := <-secondDone:
+						secondDone <- w
+					case <-waiting:
+					}
+				})
+			}
+			if w := save("/api/documents/"+d.ID+"/save", first); w.Code != http.StatusOK {
+				t.Fatalf("first save: %d %s", w.Code, w.Body)
+			}
+			if w := <-secondDone; w.Code == http.StatusOK {
+				t.Fatalf("second save: %d %s, want it refused", w.Code, w.Body)
+			}
+			var dirty bool
+			if err := s.c.DB.QueryRowContext(ctx, `SELECT dirty FROM workspace_documents WHERE id = $1`, d.ID).Scan(&dirty); err != nil {
+				t.Fatal(err)
+			}
+			working, err := os.ReadFile(s.docPath(d.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(working, later) || !dirty {
+				t.Fatalf("working copy %q, dirty %v: want the unpublished second bytes, marked unsaved", working, dirty)
+			}
+		})
+	}
+}
+
+// The orphan pass removes no folder when the document list it read was cut short.
+func TestOrphanPassKeepsDocumentsWhenTheListIsCutShort(t *testing.T) {
+	s := testServer(t)
+	d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "live.pdf", Origin: "upload"}, writePDF(t, s, "live"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.docsListed = func(rows *sql.Rows) {
+		cancel()
+		for rows.Err() == nil {
+			runtime.Gosched()
+		}
+	}
+	if err := s.sweepOrphanDocs(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("orphan pass: %v, want the cancellation", err)
+	}
+	if _, err := os.Stat(s.docPath(d.ID)); err != nil {
+		t.Fatalf("the live document's working copy: %v", err)
+	}
+	// Failure path: a full list still removes a folder with no record.
+	s.docsListed = nil
+	stray := filepath.Join(s.c.WorkRoot, docsDir, "stray")
+	if err := os.MkdirAll(stray, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.sweepOrphanDocs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stray); !os.IsNotExist(err) {
+		t.Fatalf("stray folder: %v, want it removed", err)
+	}
+	if _, err := os.Stat(s.docPath(d.ID)); err != nil {
+		t.Fatalf("the live document's working copy: %v", err)
+	}
+}
+
+func sumOf(b []byte) (int64, string, error) {
+	h := sha256.Sum256(b)
+	return int64(len(b)), hex.EncodeToString(h[:]), nil
 }

@@ -430,8 +430,10 @@ func (s *Server) replaceWorking(ctx context.Context, d docRow, src string) (docR
 
 // saveDocument writes the working copy (with the body's new bytes, if any) as a new
 // version of the document's core file. The version the viewer opened never changes.
+// It holds the document's lock throughout, as Save As does.
 func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
+	defer s.docLocks.lock(r.PathValue("id"), s.docWaiting)()
 	d, err := s.docFor(ctx, v, r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -462,6 +464,9 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
+	if s.docPublished != nil {
+		s.docPublished(d.ID)
+	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET version_id = $2, dirty = false WHERE id = $1`, d.ID, ver.ID); err != nil {
 		s.fail(w, r, err)
 		return
@@ -474,6 +479,7 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 // source was. The document then stands for the new file.
 func (s *Server) saveDocumentAs(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
+	defer s.docLocks.lock(r.PathValue("id"), s.docWaiting)()
 	d, err := s.docFor(ctx, v, r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -503,6 +509,9 @@ func (s *Server) saveDocumentAs(w http.ResponseWriter, r *http.Request, v viewer
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	if s.docPublished != nil {
+		s.docPublished(d.ID)
 	}
 	ver := ""
 	if f.CurrentVersionID != nil {

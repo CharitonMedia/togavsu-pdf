@@ -78,8 +78,17 @@ type Server struct {
 	limitsInstance string
 
 	// uploads serializes the requests on one chunked upload (lockUpload).
-	uploadsMu sync.Mutex
-	uploads   map[string]*uploadLock
+	uploads keyLocks
+	// docLocks serializes the requests that put new bytes in one document's working
+	// copy and publish it (Save, Save As), so one can't mark the document saved while
+	// its working copy holds the other's bytes.
+	docLocks keyLocks
+	// docWaiting, when set (tests only), runs when a request finds a document's lock
+	// held and is about to wait for it.
+	docWaiting func(id string)
+	// docPublished, when set (tests only), runs in Save and Save As after the working
+	// copy is published and before the document is marked saved.
+	docPublished func(id string)
 
 	// docMu keeps the retention sweep's orphan pass from seeing a document folder that
 	// newDoc has made but not yet recorded: newDoc holds it shared from making the folder
@@ -91,6 +100,9 @@ type Server struct {
 	// docsExpiring, when set (tests only), runs in the retention sweep between choosing
 	// the expired documents and removing them.
 	docsExpiring func(ids []string)
+	// docsListed, when set (tests only), runs in the orphan pass after the document
+	// records are queried and before they are read.
+	docsListed func(rows *sql.Rows)
 
 	stop chan struct{}
 	wg   sync.WaitGroup
@@ -251,4 +263,47 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	}
 	_, _ = w.Write(b)
+}
+
+// keyLocks hands out one lock per key (an upload, a document), kept while a request
+// holds or waits for it.
+type keyLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyLock
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lock holds the key's lock until the returned func is called. waiting, when set, runs
+// before it waits for a lock another request holds.
+func (k *keyLocks) lock(key string, waiting func(string)) func() {
+	k.mu.Lock()
+	if k.m == nil {
+		k.m = map[string]*keyLock{}
+	}
+	l := k.m[key]
+	if l == nil {
+		l = &keyLock{}
+		k.m[key] = l
+	}
+	l.refs++
+	k.mu.Unlock()
+	if !l.mu.TryLock() {
+		if waiting != nil {
+			waiting(key)
+		}
+		l.mu.Lock()
+	}
+	return func() {
+		l.mu.Unlock()
+		k.mu.Lock()
+		l.refs--
+		if l.refs == zero {
+			delete(k.m, key)
+		}
+		k.mu.Unlock()
+	}
 }

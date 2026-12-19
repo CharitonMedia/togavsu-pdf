@@ -10,43 +10,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // Chunked uploads of a local PDF (drag and drop in the app): the chunks go to
 // tmp/<upload id>.part, and finishing makes an unsaved document with no source file.
 
-// uploadLock serializes the requests on one upload: a chunk's offset check, append and
-// counter update, and finish and abort, so a retried chunk that overlaps the original
-// can't append the same bytes twice.
-type uploadLock struct {
-	mu   sync.Mutex
-	refs int
-}
-
-// lockUpload holds the upload's lock until the returned func is called.
+// lockUpload holds the upload's lock until the returned func is called. It serializes
+// the requests on one upload: a chunk's offset check, append and counter update, and
+// finish and abort, so a retried chunk that overlaps the original can't append the same
+// bytes twice.
 func (s *Server) lockUpload(id string) func() {
-	s.uploadsMu.Lock()
-	if s.uploads == nil {
-		s.uploads = map[string]*uploadLock{}
-	}
-	l := s.uploads[id]
-	if l == nil {
-		l = &uploadLock{}
-		s.uploads[id] = l
-	}
-	l.refs++
-	s.uploadsMu.Unlock()
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		s.uploadsMu.Lock()
-		l.refs--
-		if l.refs == zero {
-			delete(s.uploads, id)
-		}
-		s.uploadsMu.Unlock()
-	}
+	return s.uploads.lock(id, nil)
 }
 
 func (s *Server) partPath(id string) string {
