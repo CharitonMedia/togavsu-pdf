@@ -33,6 +33,7 @@ import (
 	"syscall"
 
 	pdf "github.com/CharitonMedia/togavsu-pdf"
+	"github.com/CharitonMedia/togavsu-pdf/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu-pdf/internal/server"
 	"github.com/CharitonMedia/togavsu-pdf/internal/serverd"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
@@ -40,8 +41,31 @@ import (
 )
 
 // DefaultPayloadDir is where the image puts the engine payload (java, stirling.jar, qpdf,
-// gs, ocrmypdf, node, the MCP bundle, typst and formbook).
-const DefaultPayloadDir = "/opt/togavsu-pdf/payload"
+// gs, ocrmypdf, node, the MCP bundle, typst, formbook and the bundled court packs under
+// rules/data). The image also names it in RAIO_SERVERD_PAYLOAD_DIR, which wins.
+const DefaultPayloadDir = "/usr/lib/togavsu-pdf/payload"
+
+// payloadDir is the payload folder: the image's RAIO_SERVERD_PAYLOAD_DIR when it names
+// one, else DefaultPayloadDir. A relative path is refused: raio-serverd resolves every
+// tool under it.
+func payloadDir(env string) (string, error) {
+	if env == "" {
+		return DefaultPayloadDir, nil
+	}
+	if !filepath.IsAbs(env) {
+		return "", fmt.Errorf("RAIO_SERVERD_PAYLOAD_DIR must be an absolute path, not %q", env)
+	}
+	return filepath.Clean(env), nil
+}
+
+// packsDir is the bundled court packs folder: the -packs flag, else rules/data in the
+// payload, where the image puts raio/packages/rules/data.
+func packsDir(flagValue, payload string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return filepath.Join(payload, "rules", "data")
+}
 
 var (
 	zero = int(0)
@@ -88,9 +112,13 @@ func serve(args []string) {
 	host := fs.String("db-host", "postgres:5432", "Postgres host:port")
 	name := fs.String("db-name", "togavsu", "database name")
 	work := fs.String("work", server.DefaultWorkRoot, "the work folder (the manifest's container.data_dir)")
-	payload := fs.String("payload", DefaultPayloadDir, "the engine payload folder raio-serverd reads")
+	defaultPayload, err := payloadDir(bootstrap.PayloadDirEnv())
+	if err != nil {
+		log.Fatal(err)
+	}
+	payload := fs.String("payload", defaultPayload, "the engine payload folder raio-serverd reads (default: RAIO_SERVERD_PAYLOAD_DIR, else "+DefaultPayloadDir+")")
 	bin := fs.String("serverd", serverd.DefaultBinary, "the raio-serverd executable")
-	packs := fs.String("packs", server.DefaultPacksDir, "the bundled court packs and packs.manifest.json")
+	packs := fs.String("packs", "", "the bundled court packs and packs.manifest.json (default: rules/data in the payload)")
 	ui := fs.String("ui", server.DefaultUIDir, "the built RaioPDF app")
 	_ = fs.Parse(args)
 	schema := optional(*dir, "togavsu_db_schema", "mod_"+pdf.ID)
@@ -103,7 +131,7 @@ func serve(args []string) {
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	sup := serverd.Start(serverd.Options{Binary: *bin, WorkRoot: *work, PayloadDir: *payload, Limits: server.EngineEnv(), Log: logger})
 	srv, err := server.New(server.Config{Core: *core, Token: secret(*dir, "togavsu_api_token"), WebhookSecret: secret(*dir, "togavsu_webhook_secret"),
-		DB: db, Serverd: sup.Client(), WorkRoot: *work, PacksDir: *packs, UIDir: *ui, Log: logger})
+		DB: db, Serverd: sup.Client(), WorkRoot: *work, PacksDir: packsDir(*packs, *payload), UIDir: *ui, Log: logger})
 	if err != nil {
 		sup.Stop()
 		log.Fatal(err)

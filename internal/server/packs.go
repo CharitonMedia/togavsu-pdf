@@ -25,8 +25,8 @@ import (
 // rule. Which values are stored after a change or a reset follows firmSettings.ts
 // (firmvalues.go).
 
-// DefaultPacksDir is where the image puts the bundled packs.
-const DefaultPacksDir = "/opt/togavsu-pdf/payload/rules/data"
+// DefaultPacksDir is where the image puts the bundled packs (rules/data in the payload).
+const DefaultPacksDir = "/usr/lib/togavsu-pdf/payload/rules/data"
 
 var (
 	packID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)

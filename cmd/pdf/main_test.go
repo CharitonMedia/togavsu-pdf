@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -69,5 +70,59 @@ func TestServeUntilWaitsForRequestsInFlight(t *testing.T) {
 	stop2 <- syscall.SIGTERM
 	if err := serveUntil(idle, ln2, stop2); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// pdf serve reads the payload folder the module image names in RAIO_SERVERD_PAYLOAD_DIR
+// (the Dockerfile sets /usr/lib/togavsu-pdf/payload) and finds the bundled court packs
+// under it; a relative folder is refused.
+func TestPayloadAndPacksFolders(t *testing.T) {
+	if got, err := payloadDir(""); err != nil || got != "/usr/lib/togavsu-pdf/payload" {
+		t.Fatalf("no env: %q %v", got, err)
+	}
+	if got, err := payloadDir("/srv/payload/"); err != nil || got != "/srv/payload" {
+		t.Fatalf("env: %q %v", got, err)
+	}
+	if _, err := payloadDir("payload"); err == nil {
+		t.Fatal("a relative payload folder was accepted")
+	}
+	if got := packsDir("", "/usr/lib/togavsu-pdf/payload"); got != "/usr/lib/togavsu-pdf/payload/rules/data" {
+		t.Fatalf("packs default: %q", got)
+	}
+	if got := packsDir("/elsewhere", "/usr/lib/togavsu-pdf/payload"); got != "/elsewhere" {
+		t.Fatalf("packs flag: %q", got)
+	}
+}
+
+// The flags, port and health endpoint pdf serve has are the ones the Dockerfile and the
+// container smoke test use (scripts/ci/container-smoke.sh, acceptance/containersmoke).
+func TestServeMatchesTheImageAndSmokeTest(t *testing.T) {
+	read := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	docker := read("../../Dockerfile")
+	smoke := read("../../acceptance/containersmoke/smoke_test.go")
+	self := read("main.go")
+	for _, want := range []string{`ARG PAYLOAD=/usr/lib/togavsu-pdf/payload`, `RAIO_SERVERD_PAYLOAD_DIR=${PAYLOAD}`, `${PAYLOAD}/rules/data/`,
+		`ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pdf", "serve"]`, `EXPOSE 8080`, `/usr/local/bin/raio-serverd`, `/usr/share/togavsu-pdf/ui`} {
+		if !strings.Contains(docker, want) {
+			t.Errorf("the Dockerfile has no %s", want)
+		}
+	}
+	for _, flag := range []string{"listen", "core", "secrets", "db-host", "db-name"} {
+		if !strings.Contains(smoke, `"-`+flag+`"`) {
+			t.Errorf("the smoke test doesn't pass -%s", flag)
+		}
+		if !strings.Contains(self, `fs.String("`+flag+`"`) {
+			t.Errorf("pdf serve has no -%s flag", flag)
+		}
+	}
+	if !strings.Contains(smoke, `"/healthz"`) || !strings.Contains(read("../../internal/server/server.go"), `"GET /healthz"`) || !strings.Contains(self, `":8080"`) {
+		t.Error("the health endpoint or the port differ")
 	}
 }

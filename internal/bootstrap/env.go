@@ -26,3 +26,7 @@ func ChildEnv(extra map[string]string) []string {
 	}
 	return out
 }
+
+// PayloadDirEnv is RAIO_SERVERD_PAYLOAD_DIR, which the module image sets to where it put
+// the engine payload (docs/contracts/serverd.md); empty when unset.
+func PayloadDirEnv() string { return os.Getenv("RAIO_SERVERD_PAYLOAD_DIR") }

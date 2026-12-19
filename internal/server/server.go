@@ -137,6 +137,9 @@ func New(c Config) (*Server, error) {
 	if c.UIDir == "" {
 		c.UIDir = DefaultUIDir
 	}
+	if c.PacksDir == "" {
+		c.PacksDir = DefaultPacksDir
+	}
 	root, err := filepath.Abs(c.WorkRoot)
 	if err != nil {
 		return nil, err
