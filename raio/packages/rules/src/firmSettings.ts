@@ -451,6 +451,16 @@ function mergeOverrides(base: JurisdictionPack, overrides: readonly FirmOverride
     // be reset one at a time.
     const markPointer = appendedId === null ? override.pointer : formatJsonPointer(["constraints", appendedId]);
     marksByPointer.delete(markPointer);
+    // Togavsu: a value written over a whole object replaces the earlier firm values
+    // inside it, so their marks go too (they would show and cite values no longer in
+    // effect).
+    const markTokens = safeTokens(markPointer);
+    for (const earlier of [...marksByPointer.keys()]) {
+      const earlierTokens = safeTokens(earlier);
+      if (earlierTokens.length > markTokens.length && markTokens.every((token, at) => earlierTokens[at] === token)) {
+        marksByPointer.delete(earlier);
+      }
+    }
     marksByPointer.set(markPointer, {
       pointer: markPointer,
       value: cloneJson(override.value),

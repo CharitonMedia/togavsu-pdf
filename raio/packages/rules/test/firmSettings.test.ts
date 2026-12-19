@@ -269,6 +269,28 @@ describe("applyFirmOverrides", () => {
     expect(result.pack.firmSettings[0]?.citation).toBe(CITATION);
   });
 
+  it("drops the marks of earlier values inside an object a later value replaces", () => {
+    const result = applyFirmOverrides(base, [
+      change("/ocr/stance", "required", "2026-12-01"),
+      change("/maxFileBytes", 6 * MB, "2026-12-01"),
+      change("/ocr", { ...base.ocr, stance: "accepted" }),
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.pack.ocr.stance).toBe("accepted");
+    expect(result.pack.firmSettings.map((mark) => mark.pointer)).toEqual(["/maxFileBytes", "/ocr"]);
+
+    // Failure path: a later value inside an earlier one refines it, and both stay marked.
+    const refined = applyFirmOverrides(base, [
+      change("/ocr", { ...base.ocr, stance: "accepted" }, "2026-12-01"),
+      change("/ocr/stance", "required"),
+    ]);
+    expect(refined.ok).toBe(true);
+    if (!refined.ok) return;
+    expect(refined.pack.ocr.stance).toBe("required");
+    expect(refined.pack.firmSettings.map((mark) => mark.pointer)).toEqual(["/ocr", "/ocr/stance"]);
+  });
+
   it.each([
     ["an empty pointer", change("", 1), /whole pack/u],
     ["a pointer without a leading slash", change("maxFileBytes", 1), /start with/u],
