@@ -71,11 +71,16 @@ export function AboutMacrifySection({ focused = false, onFocusHandled }: AboutMa
         does for a living.
       </p>
 
-      {/* Togavsu: one added line naming the module, Chariton Media and formbook. */}
+      {/* Togavsu: credit the module, both upstream projects and the RaioPDF fork. */}
       {isTogavsuHost() ? (
         <p className="settings-section__lede about-macrify__togavsu" data-testid="togavsu-credit">
-          RaioPDF in Togavsu: the Togavsu PDF module by Chariton Media, built on RaioPDF and on
-          formbook by David Awad.{" "}
+          Togavsu PDF by Chariton Media uses{" "}
+          <a href="https://github.com/Macrify-LLC/raiopdf" target="_blank" rel="noreferrer">RaioPDF</a>
+          {" "}by Macrify LLC through the{" "}
+          <a href="https://github.com/CharitonMedia/raiopdf" target="_blank" rel="noreferrer">Chariton Media fork</a>
+          {" "}and{" "}
+          <a href="https://github.com/davidawad/formbook" target="_blank" rel="noreferrer">formbook</a>
+          {" "}by David Awad.{" "}
           <a href={TOGAVSU_PDF_SOURCE_URL} target="_blank" rel="noreferrer">
             Module source and credits
           </a>

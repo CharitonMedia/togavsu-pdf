@@ -135,6 +135,8 @@ jobs:
         run: pnpm -r test
       - name: Platform packaging contract tests
         run: pnpm test:platforms
+      - name: RaioPDF release asset tests
+        run: pnpm test:release-assets
       # The module build lands in apps/ui/dist-togavsu/, where the browser smoke serves it.
       - name: UI build in togavsu mode
         if: needs.parts.outputs.ui_host == 'true'
@@ -142,8 +144,9 @@ jobs:
       # PRD section 12 "Browser smoke" (MOD-PDF-15): the module UI in a frame sandboxed like
       # Togavsu's module frame opens, renders, annotates and saves through a stand-in module API.
       - name: Install Chromium for the browser smoke
-        if: needs.parts.outputs.ui_host == 'true'
         run: pnpm --filter @raiopdf/ui exec playwright install --with-deps chromium
+      - name: RaioPDF desktop UI smoke
+        run: pnpm --filter @raiopdf/ui test:smoke
       - name: Browser smoke (togavsu module frame)
         if: needs.parts.outputs.ui_host == 'true'
         run: pnpm --filter @raiopdf/ui exec playwright test -c playwright.togavsu.config.ts
@@ -151,7 +154,7 @@ jobs:
         run: RAIOPDF_PAYLOAD_DIR="$RUNNER_TEMP/payload" node installer/build-mcp-runtime.mjs --platform linux-x64
 
   rust:
-    name: Rust (engine-sidecar-core, diagnostics-core, serverd)
+    name: Rust (RaioPDF workspace)
     needs: parts
     runs-on: ubuntu-latest
     defaults:
@@ -164,14 +167,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      # raio/Cargo.lock is current (slice 2), so these run --locked like the image build.
-      - name: cargo test (engine-sidecar-core, diagnostics-core)
-        run: cargo test --locked -p engine-sidecar-core -p diagnostics-core
+      - name: Install Linux Tauri build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libayatana-appindicator3-dev libgtk-3-dev librsvg2-dev libwebkit2gtk-4.1-dev patchelf
+      - name: Prepare desktop build stubs
+        run: node installer/prepare-external-bins.mjs --stub
       # Tests whose payload or programs aren't on this runner say SKIPPED and pass here;
       # the serverd-payload job runs them strict, with every prerequisite.
-      - name: cargo test (serverd)
-        if: needs.parts.outputs.serverd == 'true'
-        run: cargo test --locked --manifest-path apps/serverd/Cargo.toml
+      - name: cargo test (workspace)
+        run: cargo test --locked --workspace
 
   # raio-serverd's tests inside the runtime base, with its real payload: the Node lane and
   # MCP bundle, the Stirling engine and JRE, qpdf, Ghostscript, OCRmyPDF with RaioPDF's

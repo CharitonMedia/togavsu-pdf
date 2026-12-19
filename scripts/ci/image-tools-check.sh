@@ -25,13 +25,18 @@ touch /var/lib/togavsu-pdf/.claude-check && rm /var/lib/togavsu-pdf/.claude-chec
 [ -x /usr/bin/tini ] || fail "tini is missing"
 if touch "$P/.write-test" 2>/dev/null; then fail "the payload is writable by the module user"; fi
 
-echo "== notices"
+echo "== MOD-PDF-17 notices"
 d=/usr/share/togavsu-pdf
 for f in NOTICE LICENSE SOURCE.md RAIOPDF-LICENSE-NOTICES.txt licenses/raiopdf/LICENSE \
   licenses/raiopdf/THIRD-PARTY.md licenses/raiopdf/AGPL-3.0.txt licenses/formbook/LICENSE licenses/cmarker-LICENSE; do
   [ -s "$d/$f" ] || fail "$d/$f is missing or empty"
 done
-grep -q "Macrify" "$d/NOTICE" && grep -q "github.com/davidawad/formbook" "$d/NOTICE" || fail "NOTICE does not credit RaioPDF and formbook"
+for f in NOTICE SOURCE.md; do
+  for credit in RaioPDF 'Macrify LLC' 'github.com/Macrify-LLC/raiopdf' \
+    'github.com/CharitonMedia/raiopdf' formbook 'David Awad' 'github.com/davidawad/formbook'; do
+    grep -Fq "$credit" "$d/$f" || fail "$f does not credit $credit"
+  done
+done
 grep -Eq '^- Commit: [0-9a-f]{40}$' "$d/SOURCE.md" || fail "SOURCE.md does not name the commit"
 grep -q 'Ghostscript is licensed under the GNU Affero' "$d/SOURCE.md" || fail "SOURCE.md has no Ghostscript source offer"
 grep -q '| ghostscript |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
