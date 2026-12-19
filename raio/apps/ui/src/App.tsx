@@ -3790,7 +3790,7 @@ export function App() {
   }, [runOcrWorkflow]);
 
   const openOpenedFile = useCallback(
-    (file: OpenedFile, options: { openInNewTab?: boolean; stageTempBacking?: boolean } = {}) => {
+    (file: OpenedFile, options: { openInNewTab?: boolean; stageTempBacking?: boolean; markDirty?: boolean } = {}) => {
       const opensNewTab = Boolean(options.openInNewTab && document.source);
       if (opensNewTab && longProcessRunning) {
         // Opening into a new tab implicitly switches tabs, which would
@@ -3812,6 +3812,8 @@ export function App() {
       return (async () => {
       const openOptions: OpenFileOptions = {
         openMode: options.openInNewTab && document.source ? "new-tab" : "replace-active",
+        // Togavsu: a dropped file opens unsaved.
+        ...(options.markDirty ? { markDirty: true } : {}),
       };
       // A derived/imported in-memory doc (extracted range, exhibit binder, Word
       // import, …) has no file on disk. Stage its bytes to a temp file so it
@@ -4120,7 +4122,7 @@ export function App() {
   const openFileSourceRef = useRef<(source: OpenedFileSource) => Promise<boolean>>(() => Promise.resolve(false));
   const afterCommitRef = useRef<Array<() => void>>([]);
   const openFileSource = useCallback(
-    (source: OpenedFileSource): Promise<boolean> => {
+    (source: OpenedFileSource, options: { markDirty?: boolean } = {}): Promise<boolean> => {
       // Togavsu: a file opened again while its unsaved work is kept comes back
       // as the same workspace document; show the tab that has it, so two tabs
       // never share (and overwrite) one document's autosaved work.
@@ -4135,10 +4137,11 @@ export function App() {
           return Promise.resolve(false);
         }
       }
+      const markDirty = options.markDirty ? { markDirty: true } : {};
       if (source.kind === "memory") {
-        return openOpenedFile(source, { openInNewTab: true }) ?? Promise.resolve(false);
+        return openOpenedFile(source, { openInNewTab: true, ...markDirty }) ?? Promise.resolve(false);
       }
-      return openStreamedSource(source, { openInNewTab: true }).then((result) => result.status === "opened");
+      return openStreamedSource(source, { openInNewTab: true, ...markDirty }).then((result) => result.status === "opened");
     },
     [documentTabs, handleTabSelected, openOpenedFile, openStreamedSource],
   );
@@ -4575,7 +4578,9 @@ export function App() {
         })
         : readBrowserFileSource(file);
       void opened
-        .then(openFileSource)
+        // Togavsu: a dropped file opens unsaved, so Save asks for its matter and
+        // autosave keeps it until then.
+        .then((source) => openFileSource(source, { markDirty: isTogavsuHost() }))
         .catch((error: unknown) => {
           setErrorWithDiagnostic(
             "file.drop-open-failed",
@@ -5384,9 +5389,30 @@ export function App() {
       return;
     }
 
-    // Togavsu: an in-memory document with no working copy prints its bytes.
+    // Togavsu: an in-memory document with no working copy prints its bytes,
+    // with pending annotations flattened into the copy that prints.
     if (isTogavsuHost()) {
-      printInModuleTab({ bytes: document.bytes, name: document.fileName ?? "Document.pdf" });
+      const name = document.fileName ?? "Document.pdf";
+      const pendingApply = editing.hasUnsavedEdits ? editing.collectAnnotationSavePlan() : null;
+      if (!pendingApply) {
+        printInModuleTab({ bytes: document.bytes, name });
+        return;
+      }
+      const sourceGeneration = document.generation;
+      printInModuleTab({
+        prepare: async () => {
+          const bytes = await serializeAnnotationSavePlan(pendingApply.plan, {
+            flatten: true,
+            printMarkupAnnotations,
+            expectedGeneration: sourceGeneration,
+          });
+          if (!bytes) {
+            setError("The document changed before it could be printed. Try Print again.");
+            return null;
+          }
+          return { bytes, name };
+        },
+      });
       return;
     }
 
@@ -5403,10 +5429,13 @@ export function App() {
     document.dirty,
     document.fileName, // Togavsu: used by the module's print tab
     document.filePath,
+    document.generation, // Togavsu: the flattened print copy's document
     document.source,
-    editing.hasUnsavedEdits,
+    editing,
     pathOpsGrant,
     printInModuleTab, // Togavsu
+    printMarkupAnnotations, // Togavsu
+    serializeAnnotationSavePlan, // Togavsu
     setError,
     streamedDocument,
   ]);

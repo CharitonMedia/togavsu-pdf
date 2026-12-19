@@ -695,7 +695,12 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       // at the one-time print URL once the module has made it.
       const tab = openBlankTab();
       try {
-        const url = new URL(await api.printUrl(source), baseUri()).href;
+        const ready = "prepare" in source ? await source.prepare() : source;
+        if (!ready) {
+          tab?.close();
+          return;
+        }
+        const url = new URL(await api.printUrl(ready), baseUri()).href;
         if (tab) {
           tab.location.href = url;
         } else {

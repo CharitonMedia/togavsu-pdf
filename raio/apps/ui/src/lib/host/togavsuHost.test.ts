@@ -399,6 +399,27 @@ describe("togavsu host: files and pickers", () => {
     // The name travels in the query, never in an x-raio header.
     expect(fake.requests[1]!.url).toBe("/m/pdf/api/print?name=a.pdf");
     expect(fake.requests[1]!.headers.get("x-raio-file-name")).toBeNull();
+    // A copy made after the tab opened (pending annotations flattened into it).
+    await host.printInNewTab!({ prepare: async () => ({ bytes: new Uint8Array([2]), name: "b.pdf" }) });
+    expect(fake.requests[2]!.url).toBe("/m/pdf/api/print?name=b.pdf");
+    expect(Array.from(fake.requests[2]!.body!)).toEqual([2]);
+  });
+
+  it("closes the print tab when there is nothing to print", async () => {
+    const tab = { location: { href: "about:blank" }, close: vi.fn() };
+    const fake = createFakeFetch({});
+    allRequests = fake.requests;
+    const host = createTogavsuHost({
+      contextToken: TOKEN,
+      pickers: pickers(),
+      apiBase: "/m/pdf/api",
+      fetch: fake.fetch,
+      baseUri: "http://module.test/m/pdf/app/",
+      openBlankTab: () => tab,
+    });
+    await host.printInNewTab!({ prepare: async () => null });
+    expect(tab.close).toHaveBeenCalled();
+    expect(fake.requests).toHaveLength(0);
   });
 
   it("limits the engine fetch to the module's engine path", async () => {

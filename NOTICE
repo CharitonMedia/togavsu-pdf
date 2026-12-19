@@ -76,7 +76,7 @@ What we changed
                flags replace the scattered Tauri runtime checks; localStorage/sessionStorage reads
                and writes go through the host storage; pdf.js starts from a blob-URL worker in the
                module (main-thread fallback); engine bridge takes the module's engine base URL;
-               Print opens a new tab in the module; desktop-only features (new windows, Word,
+               Print opens a new tab in the module (pending annotations flattened into the copy); desktop-only features (new windows, Word,
                updater, crash reports, MCP toggle, show in folder, native menus) hidden there;
                About screen adds the module credit line; new picker dialog, module tests and a
                sandboxed-frame Playwright smoke (smoke-togavsu/, playwright.togavsu.config.ts).
@@ -107,7 +107,8 @@ What we changed
                workspace copy of its own (hooks/useDocument.ts keeps its autosaveKey, separate
                from filePath) and opens again at startup; Save As publishes the workspace copy
                that holds the work (lib/filePort.ts passes its key); failed autosaves are tried
-               again until they go through.
+               again until they go through; a dropped file opens unsaved; a file opened again
+               while its work is kept shows the tab that has it.
   raio/engine/  New dependency-overrides.gradle, which build.sh passes to Stirling-PDF's Gradle
              build: it raises the 13 bundled Java libraries with fixable HIGH or CRITICAL CVEs,
              and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2

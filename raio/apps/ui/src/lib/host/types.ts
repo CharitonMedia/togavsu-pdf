@@ -62,7 +62,12 @@ export interface HostCapabilities {
   readonly revealInFolder: boolean;
 }
 
-export type PrintSource = { documentId: string } | { bytes: Uint8Array; name: string };
+export type PrintSource =
+  | { documentId: string }
+  | { bytes: Uint8Array; name: string }
+  // Togavsu: bytes made after the tab opens (a copy with pending annotations
+  // flattened); null when there is nothing to print.
+  | { prepare: () => Promise<{ bytes: Uint8Array; name: string } | null> };
 
 export type HostKind = "tauri" | "browser" | "togavsu";
 
