@@ -72,20 +72,29 @@ func (s *Server) Sweep(ctx context.Context) error {
 			return err
 		}
 	}
-	rows, err = s.c.DB.QueryContext(ctx, `DELETE FROM uploads WHERE updated_at < $1 RETURNING id`, cutoff)
+	rows, err = s.c.DB.QueryContext(ctx, `SELECT id FROM uploads WHERE updated_at < $1`, cutoff)
 	if err != nil {
 		return err
 	}
+	var uploads []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return err
 		}
-		_ = os.Remove(s.partPath(id))
+		uploads = append(uploads, id)
 	}
 	if err := closeRows(rows); err != nil {
 		return err
+	}
+	if s.uploadsExpiring != nil {
+		s.uploadsExpiring(uploads)
+	}
+	for _, id := range uploads {
+		if err := s.removeExpiredUpload(ctx, id, cutoff); err != nil {
+			return err
+		}
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `DELETE FROM jobs WHERE finished_at IS NOT NULL AND finished_at < $1`, cutoff); err != nil {
 		return err
@@ -188,4 +197,19 @@ func closeRows(rows *sql.Rows) error {
 		err = cerr
 	}
 	return err
+}
+
+// removeExpiredUpload removes an upload the sweep chose, under the upload's own lock,
+// and only if it still hasn't been used since the cutoff: a chunk that was being
+// written when it was chosen holds the lock and records itself first.
+func (s *Server) removeExpiredUpload(ctx context.Context, id string, cutoff time.Time) error {
+	defer s.lockUpload(id)()
+	res, err := s.c.DB.ExecContext(ctx, `DELETE FROM uploads WHERE id = $1 AND updated_at < $2`, id, cutoff)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n > zero64 {
+		_ = os.Remove(s.partPath(id))
+	}
+	return nil
 }

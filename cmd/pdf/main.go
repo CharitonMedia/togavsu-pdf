@@ -23,6 +23,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -110,17 +111,34 @@ func serve(args []string) {
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler()}
 	stop := make(chan os.Signal, one)
 	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
-	go func() {
-		<-stop
-		_ = hs.Shutdown(context.Background())
-	}()
-	logger.Printf("pdf listening on %s", *listen)
-	err = hs.ListenAndServe()
-	srv.Close()
-	sup.Stop()
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		srv.Close()
+		sup.Stop()
 		log.Fatal(err)
 	}
+	logger.Printf("pdf listening on %s", *listen)
+	err = serveUntil(hs, ln, stop)
+	srv.Close()
+	sup.Stop()
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// serveUntil serves on ln until stop fires, then returns only once the requests in
+// flight have finished (http.Server.Shutdown), so the caller stops the services they
+// use (the server, raio-serverd) after them, not under them.
+func serveUntil(hs *http.Server, ln net.Listener, stop <-chan os.Signal) error {
+	shut := make(chan error, one)
+	go func() {
+		<-stop
+		shut <- hs.Shutdown(context.Background())
+	}()
+	if err := hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return <-shut
 }
 
 func pack(args []string) {

@@ -855,3 +855,75 @@ func TestSweepKeepsTheDocumentsAJobStillReads(t *testing.T) {
 		t.Fatal("the document was kept after its job ended")
 	}
 }
+
+// An upload the sweep chooses as expired while a chunk is being written to it is
+// kept: the sweep waits for the chunk, which records the upload as used, and then
+// finds it no longer expired. An upload nobody writes to goes.
+func TestSweepWaitsForAChunkBeingWritten(t *testing.T) {
+	s := testServer(t)
+	v := viewer{UserID: "user-1"}
+	begin := func() string {
+		w := httptest.NewRecorder()
+		s.startUpload(w, httptest.NewRequest(http.MethodPost, "/api/uploads", bytes.NewReader([]byte(`{"name":"sample.pdf","size":8}`))), v)
+		var up struct {
+			ID string `json:"upload_id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &up); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.c.DB.Exec(`UPDATE uploads SET updated_at = $2 WHERE id = $1`, up.ID, s.now().Add(-48*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return up.ID
+	}
+	written, idle := begin(), begin()
+	exists := func(id string) bool {
+		var n int
+		if err := s.c.DB.QueryRow(`SELECT count(*) FROM uploads WHERE id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		_, statErr := os.Stat(s.partPath(id))
+		return n == 1 && statErr == nil
+	}
+
+	chosen := make(chan struct{})
+	waiting := make(chan struct{}, 1)
+	s.uploadsExpiring = func([]string) { close(chosen) }
+	s.uploadWaiting = func(id string) {
+		if id == written {
+			waiting <- struct{}{}
+		}
+	}
+	swept := make(chan error, 1)
+	// Once the chunk's bytes are on disk, the sweep runs; the chunk goes on when the
+	// sweep has finished or is waiting for it.
+	body := &eofHook{r: bytes.NewReader([]byte("%PDF")), at: func() {
+		go func() { swept <- s.Sweep(context.Background()) }()
+		<-chosen
+		select {
+		case err := <-swept:
+			swept <- err
+		case <-waiting:
+		}
+	}}
+	r := httptest.NewRequest(http.MethodPut, "/api/uploads/"+written+"?offset=0", body)
+	r.SetPathValue("upload_id", written)
+	w := httptest.NewRecorder()
+	s.putUploadChunk(w, r, v)
+	if w.Code != http.StatusOK {
+		t.Fatalf("chunk: %d %s", w.Code, w.Body)
+	}
+	if err := <-swept; err != nil {
+		t.Fatal(err)
+	}
+	if !exists(written) {
+		t.Fatal("the upload a chunk was written to was removed under it")
+	}
+	got, err := os.ReadFile(s.partPath(written))
+	if err != nil || string(got) != "%PDF" {
+		t.Fatalf("part file %q, %v", got, err)
+	}
+	if exists(idle) {
+		t.Fatal("an expired upload nobody wrote to was kept")
+	}
+}

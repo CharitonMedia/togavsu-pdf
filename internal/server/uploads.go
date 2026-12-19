@@ -20,7 +20,7 @@ import (
 // finish and abort, so a retried chunk that overlaps the original can't append the same
 // bytes twice.
 func (s *Server) lockUpload(id string) func() {
-	return s.uploads.lock(id, nil)
+	return s.uploads.lock(id, s.uploadWaiting)
 }
 
 func (s *Server) partPath(id string) string {

@@ -77,8 +77,12 @@ type Server struct {
 	// per-start token).
 	limitsInstance string
 
-	// uploads serializes the requests on one chunked upload (lockUpload).
+	// uploads serializes the requests on one chunked upload, and its removal by the
+	// retention sweep (lockUpload).
 	uploads keyLocks
+	// uploadWaiting, when set (tests only), runs when a request or the sweep finds an
+	// upload's lock held and is about to wait for it.
+	uploadWaiting func(id string)
 	// docLocks serializes the requests that put new bytes in one document's working
 	// copy and publish it (Save, Save As), so one can't mark the document saved while
 	// its working copy holds the other's bytes.
@@ -104,6 +108,9 @@ type Server struct {
 	// docsExpiring, when set (tests only), runs in the retention sweep between choosing
 	// the expired documents and removing them.
 	docsExpiring func(ids []string)
+	// uploadsExpiring, when set (tests only), runs in the retention sweep between
+	// choosing the expired uploads and removing them.
+	uploadsExpiring func(ids []string)
 	// docsListed, when set (tests only), runs in the orphan pass after the document
 	// records are queried and before they are read.
 	docsListed func(rows *sql.Rows)
