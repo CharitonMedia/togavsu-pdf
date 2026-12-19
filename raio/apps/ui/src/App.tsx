@@ -217,6 +217,7 @@ import {
   autosaveDraftFrom,
   currentAutosaveKey,
   resolveAutosaveKey,
+  tabShowingDocument,
   editingFromDraft,
   togavsuHostOrNull,
 } from "./lib/host/togavsuRestore";
@@ -3807,7 +3808,8 @@ export function App() {
       resetLegalState();
       setSelectedPageIndexes(new Set());
       setPasswordPrompt(null);
-      void (async () => {
+      // Togavsu: the open's promise, so startup can open documents one by one.
+      return (async () => {
       const openOptions: OpenFileOptions = {
         openMode: options.openInNewTab && document.source ? "new-tab" : "replace-active",
       };
@@ -3832,7 +3834,7 @@ export function App() {
           openOptions.markDirty = true;
         }
       }
-      await openDocumentFile(file, openOptions).then((result) => {
+      return openDocumentFile(file, openOptions).then((result) => {
         if (result.status === "opened") {
           setRepairCandidate(null);
           setSelectedPageIndexes(new Set([0]));
@@ -3860,6 +3862,7 @@ export function App() {
           setActiveLegalTool(null);
           setActiveOrganizeTool("repair");
         }
+        return result.status === "opened";
       });
       })();
     },
@@ -4112,16 +4115,39 @@ export function App() {
     [confirmDecryptSignatureFactsInvalidation, confirmDecryptSignatureInvalidation, document.generation, engineBridge, getOpenToken, isCurrentDocument, openDocumentFile, openPathOpOutput, passwordPrompt, setError],
   );
 
+  // Togavsu: startup opens documents through the latest openFileSource, and
+  // waits for each open to be committed before the next one.
+  const openFileSourceRef = useRef<(source: OpenedFileSource) => Promise<boolean>>(() => Promise.resolve(false));
+  const afterCommitRef = useRef<Array<() => void>>([]);
   const openFileSource = useCallback(
-    (source: OpenedFileSource) => {
-      if (source.kind === "memory") {
-        openOpenedFile(source, { openInNewTab: true });
-      } else {
-        void openStreamedSource(source, { openInNewTab: true });
+    (source: OpenedFileSource): Promise<boolean> => {
+      // Togavsu: a file opened again while its unsaved work is kept comes back
+      // as the same workspace document; show the tab that has it, so two tabs
+      // never share (and overwrite) one document's autosaved work.
+      const host = togavsuHostOrNull();
+      if (host) {
+        const grant = source.kind === "memory" ? source.path : source.kind === "rangeGrant" ? source.grant : null;
+        const open = tabShowingDocument(documentTabs, grant);
+        if (open && grant) {
+          // The tab holds the work already; what the open found on the server isn't put over it.
+          host.autosave.takeRestore(grant);
+          handleTabSelected(open.id);
+          return Promise.resolve(false);
+        }
       }
+      if (source.kind === "memory") {
+        return openOpenedFile(source, { openInNewTab: true }) ?? Promise.resolve(false);
+      }
+      return openStreamedSource(source, { openInNewTab: true }).then((result) => result.status === "opened");
     },
-    [openOpenedFile, openStreamedSource],
+    [documentTabs, handleTabSelected, openOpenedFile, openStreamedSource],
   );
+  useEffect(() => {
+    openFileSourceRef.current = openFileSource;
+    for (const resolve of afterCommitRef.current.splice(0)) {
+      resolve();
+    }
+  });
 
   const requestTabClose = useCallback((tabId: string) => {
     const tab = documentTabs.find((candidate) => candidate.id === tabId);
@@ -4209,12 +4235,40 @@ export function App() {
       });
     };
 
-    // Togavsu: only the desktop gets OS "open this file" events; the module
-    // drains its one startup document (`?doc=`) and stops.
+    // Togavsu: only the desktop gets OS "open this file" events. The module
+    // opens its startup document (`?doc=`) and then the documents autosave
+    // brought back, one at a time, each once the one before is on screen, so
+    // each gets its own tab and none replaces another.
     if (!hostCapabilities().windows) {
-      drainPendingFiles();
+      drainChain = drainChain.then(async () => {
+        while (!disposed) {
+          const source = await takeStartupFile();
+          if (!source || disposed) {
+            break;
+          }
+          const before = openFileSourceRef.current;
+          const opened = await before(source);
+          // An open that went through changes the visible document, so a
+          // commit follows; the next document opens once it is in.
+          if (opened && openFileSourceRef.current === before) {
+            await new Promise<void>((resolve) => {
+              afterCommitRef.current.push(resolve);
+            });
+          }
+        }
+      }).catch((error: unknown) => {
+        setErrorWithDiagnostic(
+          "file.startup-open-failed",
+          error,
+          "This startup PDF could not be opened. The file may be corrupt or unsupported.",
+        );
+      });
       return () => {
         disposed = true;
+        // Nothing waits for a commit after unmount.
+        for (const resolve of afterCommitRef.current.splice(0)) {
+          resolve();
+        }
       };
     }
 

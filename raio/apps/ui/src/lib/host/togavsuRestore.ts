@@ -85,6 +85,20 @@ export function currentAutosaveKey(document: {
   return recorded && recorded.startsWith(AUTOSAVE_COPY_PREFIX) ? recorded : null;
 }
 
+/**
+ * The tab that already shows a workspace document. The module answers a file
+ * opened again while it holds unsaved work with the same document, and two
+ * tabs on one document would overwrite each other's autosaved work.
+ */
+export function tabShowingDocument<Tab extends {
+  document: { source: { kind: string; grant?: string } | null; filePath: string | null };
+}>(tabs: readonly Tab[], documentId: string | null): Tab | null {
+  if (!documentId) {
+    return null;
+  }
+  return tabs.find((tab) => autosaveDocumentId(tab.document) === documentId) ?? null;
+}
+
 /** The draft autosave keeps for a document. */
 export interface AutosaveDraft<Redaction = unknown> {
   editing: {

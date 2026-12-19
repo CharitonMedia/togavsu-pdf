@@ -259,20 +259,28 @@ test("keeps a document made in the app when the frame goes away, until it is dis
     expect(server.state.saves).toHaveLength(savesBefore);
   });
 
-  await test.step("the frame comes back and the extracted document opens again", async () => {
+  await test.step("the frame comes back and the extracted document opens again in a tab of its own", async () => {
     await page.reload();
     await moduleFrame(page);
+    // The startup document, then the one autosave brought back: neither replaces the other.
+    await expect(app.getByRole("tab", { name: /Complaint\.pdf/ })).toBeVisible();
     await expect(extractedTab).toBeVisible();
     await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
   });
 
-  await test.step("discarding it removes it from the server, so it doesn't come back", async () => {
+  await test.step("discard the extracted document", async () => {
     await extractedTab.click();
     await app.getByRole("button", { name: "Close Extracted Pages.pdf" }).click();
     await app.getByRole("button", { name: "Discard and close" }).click();
     await expect(extractedTab).toHaveCount(0);
+  });
+
+  await test.step("discarding removed it from the server", async () => {
     await expect.poll(() => server.state.staged.size).toBe(0);
     expect(server.state.closed).toHaveLength(1);
+  });
+
+  await test.step("it doesn't come back with the frame", async () => {
     await page.reload();
     await moduleFrame(page);
     await expect(canvas).toBeVisible();

@@ -1,7 +1,14 @@
 // Togavsu: new file. What a restored autosave draft puts back into the editor.
 import { describe, expect, it, vi } from "vitest";
 import { newEditId } from "../../hooks/useEditing";
-import { autosaveDocumentId, autosaveDraftFrom, currentAutosaveKey, editingFromDraft, resolveAutosaveKey } from "./togavsuRestore";
+import {
+  autosaveDocumentId,
+  autosaveDraftFrom,
+  currentAutosaveKey,
+  editingFromDraft,
+  resolveAutosaveKey,
+  tabShowingDocument,
+} from "./togavsuRestore";
 
 describe("togavsu autosave restore", () => {
   it("names the workspace document a tab stands for", () => {
@@ -45,6 +52,18 @@ describe("togavsu autosave restore", () => {
     // A key left from the document this one was made from is not this one's.
     expect(currentAutosaveKey({ source: memory, filePath: null, autosaveKey: "doc-1" })).toBeNull();
     expect(currentAutosaveKey({ source: { kind: "rangeGrant", grant: "doc-2" }, filePath: null })).toBe("doc-2");
+  });
+
+  it("finds the tab that already shows a workspace document", () => {
+    const tabs = [
+      { id: "tab-1", document: { source: { kind: "memory" }, filePath: "doc-1" } },
+      { id: "tab-2", document: { source: { kind: "rangeGrant", grant: "doc-2" }, filePath: "doc-2" } },
+      { id: "tab-3", document: { source: { kind: "memory" }, filePath: null } },
+    ];
+    expect(tabShowingDocument(tabs, "doc-1")?.id).toBe("tab-1");
+    expect(tabShowingDocument(tabs, "doc-2")?.id).toBe("tab-2");
+    expect(tabShowingDocument(tabs, "doc-9")).toBeNull();
+    expect(tabShowingDocument(tabs, null)).toBeNull();
   });
 
   it("puts the editing state back with new edit ids", () => {
