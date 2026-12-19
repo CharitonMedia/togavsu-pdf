@@ -3,11 +3,13 @@ package acceptance
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"net/http"
 	"os"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	pdf "github.com/CharitonMedia/togavsu-pdf"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
@@ -151,11 +153,23 @@ func TestMODPDF05EveryToolRunsWithFileIDs(t *testing.T) {
 			if !ids[asStr(res["output"])] {
 				t.Errorf("%s: output %v isn't a published file id", name, res["output"])
 			}
-		case "files", "package":
+		case "files":
 			outs, _ := res["outputs"].([]any)
 			for _, o := range outs {
 				if !ids[asStr(o)] {
 					t.Errorf("%s: output %v isn't a published file id", name, o)
+				}
+			}
+		case "package":
+			// RaioPDF names a package's files relative to the package; every one of them
+			// comes back as a published file id.
+			refs := packageRefs(res)
+			if len(refs) == 0 {
+				t.Errorf("%s: no package outputs in %v", name, res)
+			}
+			for field, ref := range refs {
+				if !ids[ref] {
+					t.Errorf("%s: %s %q isn't a published file id", name, field, ref)
 				}
 			}
 		}
@@ -172,6 +186,56 @@ func TestMODPDF05EveryToolRunsWithFileIDs(t *testing.T) {
 }
 
 func asStr(v any) string { s, _ := v.(string); return s }
+
+// packageFileFields are the result fields in which RaioPDF's package builders name a
+// file of the package (apps/mcp legal.ts, filing.ts and batchCleanup.ts, and the shell
+// commands over them).
+var packageFileFields = map[string]bool{"outputs": true, "indexPdf": true, "indexCsv": true, "indexLocation": true,
+	"combinedPdf": true, "loadFileDat": true, "privilegeLogLocation": true, "manifestPdf": true, "packetJson": true,
+	"reportPdf": true, "reportJson": true}
+
+// packageRefs lists the values of a package result's file fields, at any depth (a batch
+// cleanup's files[].outputs too), by where they are. A value that is an object (the host
+// and op lanes' {document_id, file_id, name}) gives its file_id.
+func packageRefs(x any) map[string]string {
+	out := map[string]string{}
+	var walk func(at string, v any)
+	ref := func(at string, v any) {
+		switch t := v.(type) {
+		case string:
+			out[at] = t
+		case map[string]any:
+			out[at] = asStr(t["file_id"])
+		}
+	}
+	walk = func(at string, v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, val := range t {
+				if k == "published" || k == "package_zip" {
+					continue
+				}
+				if packageFileFields[k] {
+					if list, ok := val.([]any); ok {
+						for i, it := range list {
+							ref(fmt.Sprintf("%s%s[%d]", at, k, i), it)
+						}
+					} else if val != nil {
+						ref(at+k, val)
+					}
+					continue
+				}
+				walk(at+k+".", val)
+			}
+		case []any:
+			for i, it := range t {
+				walk(fmt.Sprintf("%s%d.", at, i), it)
+			}
+		}
+	}
+	walk("", x)
+	return out
+}
 
 // Outputs are named after the source or output_name; a source path in the result comes
 // back as the caller's own reference; the job answers 202 and streams like every job.
@@ -292,8 +356,23 @@ func TestProductionSetToolAndContinuation(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if strings.Join(names, ",") != "SAMPLE0001.pdf,SAMPLE0002.pdf,draft-privilege-log.csv,index.csv,manifest.json" {
+	if strings.Join(names, ",") != "SAMPLE0001.pdf,SAMPLE0002.pdf,draft-privilege-log.csv,manifest.json,production-index.csv,production-index.pdf,production.dat" {
 		t.Fatalf("published %v", names)
+	}
+	// The package-relative fields are the published files' ids, by name.
+	byID := map[string]string{}
+	for _, p := range res["published"].([]any) {
+		m := p.(map[string]any)
+		byID[m["file_id"].(string)] = m["name"].(string)
+	}
+	for field, want := range map[string]string{"indexPdf": "production-index.pdf", "indexCsv": "production-index.csv",
+		"loadFileDat": "production.dat", "privilegeLogLocation": "draft-privilege-log.csv"} {
+		if got := byID[asStr(res[field])]; got != want {
+			t.Errorf("%s is %v (%q), want the id of %s", field, res[field], got, want)
+		}
+	}
+	if outs, _ := res["outputs"].([]any); len(outs) != 2 || byID[asStr(outs[0])] != "SAMPLE0001.pdf" || byID[asStr(outs[1])] != "SAMPLE0002.pdf" {
+		t.Errorf("outputs %v", res["outputs"])
 	}
 	zipID := res["package_zip"].(map[string]any)["file_id"].(string)
 	zf := k.fileOf(zipID)
@@ -310,7 +389,7 @@ func TestProductionSetToolAndContinuation(t *testing.T) {
 		entries = append(entries, f.Name)
 	}
 	sort.Strings(entries)
-	if strings.Join(entries, ",") != "production/VOL001/SAMPLE0001.pdf,production/VOL001/SAMPLE0002.pdf,production/draft-privilege-log.csv,production/index.csv,production/raio-manifest/manifest.json" {
+	if strings.Join(entries, ",") != "production/draft-privilege-log.csv,production/production-index.csv,production/production-index.pdf,production/production.dat,production/raio-manifest/manifest.json,production/upload/VOL001/SAMPLE0001.pdf,production/upload/VOL001/SAMPLE0002.pdf" {
 		t.Fatalf("zip entries %v", entries)
 	}
 	cont := k.want(k.call(attorney, "POST", "/api/tools/build_production_set?wait=true", map[string]any{
@@ -435,6 +514,24 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		if op["matter"] == "required" && res["published"] == nil && res["file_id"] == nil {
 			t.Errorf("%s published nothing: %v", name, res)
 		}
+		switch name {
+		case "build_production_set", "batch_cleanup", "build_filing_packet":
+			// The package's files, named relative to the package, come back as the
+			// published outputs.
+			ids := map[string]bool{}
+			for _, p := range asAnyList(res["published"]) {
+				ids[asStr(p.(map[string]any)["file_id"])] = true
+			}
+			refs := packageRefs(res)
+			if len(refs) < 2 {
+				t.Errorf("%s: package outputs %v", name, refs)
+			}
+			for field, ref := range refs {
+				if !ids[ref] {
+					t.Errorf("%s: %s %q isn't a published output", name, field, ref)
+				}
+			}
+		}
 	}
 	// A path op with no matter answers an unsaved document; with one it publishes.
 	unsaved := k.want(k.call(attorney, "POST", "/api/ops/compress?wait=true", map[string]any{"grant": file}), http.StatusOK).obj(t)
@@ -473,6 +570,8 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		}
 	}
 }
+
+func asAnyList(v any) []any { l, _ := v.([]any); return l }
 
 func asList(v any) []string {
 	var out []string
@@ -518,5 +617,59 @@ func TestMODPDF06ProtectNeverKeepsThePassword(t *testing.T) {
 	}
 	if r := k.call(attorney, "POST", "/api/ops/protect", map[string]any{"inputGrant": file, "openPassword": password}); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("protect with no matter: %d", r.Code)
+	}
+}
+
+// An op that names a core file opens a working copy of it before its job is queued, and
+// render_template writes its document at once: while the module is quiet for a backup,
+// neither writes a file or a row until the backup resumes.
+func TestOpsHoldTheirOwnWritesWhileQuiet(t *testing.T) {
+	k := installed(t)
+	attorney := k.ctx(coretest.Attorney, "")
+	file := k.seedPDF(coretest.Attorney, k.Open, "motion.pdf", synthPDF(2, "Motion"), false)
+	db := k.ModuleDB(pdf.ID)
+	docs := func() int {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM workspace_documents`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	q := k.server().Quiescer()
+	for what, c := range map[string]struct {
+		op   string
+		args map[string]any
+		code int
+	}{
+		"a short op on a core file":   {"page_count", map[string]any{"grant": file}, http.StatusOK},
+		"a job op on a core file":     {"compress", map[string]any{"grant": file}, http.StatusOK},
+		"a builder on a core file":    {"build_binder", map[string]any{"grant": file, "exhibits": []any{map[string]any{"kind": "grant", "grant": file, "label": "Exhibit A"}}, "matter_id": k.Open}, http.StatusOK},
+		"a production on a core file": {"build_production_set", map[string]any{"sources": []any{map[string]any{"grant": file}}, "prefix": "SAMPLE", "matter_id": k.Open}, http.StatusOK},
+		"render_template": {"render_template", map[string]any{"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief",
+			"part": "caption", "fields": map[string]any{"case_number": "2026-0001"}}, http.StatusCreated},
+	} {
+		beforeDocs, beforeFiles := docs(), len(k.workFiles())
+		if err := q.Quiesce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		answered := make(chan resp, 1)
+		go func() { answered <- k.call(attorney, "POST", "/api/ops/"+c.op+"?wait=true", c.args) }()
+		select {
+		case r := <-answered:
+			q.Resume()
+			t.Fatalf("%s answered while quiet: %d %s", what, r.Code, r.Body)
+		case <-time.After(200 * time.Millisecond):
+		}
+		if n, f := docs(), len(k.workFiles()); n != beforeDocs || f != beforeFiles {
+			q.Resume()
+			t.Fatalf("%s wrote while quiet: %d documents (was %d), %d work files (was %d)", what, n, beforeDocs, f, beforeFiles)
+		}
+		q.Resume()
+		if r := <-answered; r.Code != c.code {
+			t.Fatalf("%s after the backup: %d %s", what, r.Code, r.Body)
+		}
+		if docs() <= beforeDocs {
+			t.Fatalf("%s made no document after the backup", what)
+		}
 	}
 }

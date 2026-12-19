@@ -791,6 +791,11 @@ func (s *Server) toolResult(ctx context.Context, v viewer, j *job, c *toolCall, 
 	for _, src := range c.sources {
 		staged[filepath.Clean(src.path)] = src.Ref
 	}
+	if c.tool.Writes == "package" {
+		// The package tools name their outputs relative to the package (RaioPDF's
+		// packageRelativePath); resolve them there so they map to the published files.
+		x = absPackagePaths(x, packageRootIn(x, filepath.Join(out, c.outputFolder())))
+	}
 	root := filepath.Clean(s.c.WorkRoot)
 	mapped, err := mapStrings(x, func(_, str string) (any, string, bool, error) {
 		if !strings.Contains(str, root) {

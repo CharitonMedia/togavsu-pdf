@@ -322,9 +322,55 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 		_ = os.WriteFile(filepath.Join(pkg, "loadfile.dat"), []byte("þBEGBATESþ\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(pkg, "privilege-log.csv"), []byte("entry\n"), 0o600)
 		_ = os.WriteFile(filepath.Join(pkg, "raio-manifest", "manifest.json"), []byte(fmt.Sprintf(`{"prefix":%q,"nextNumber":%d}`, str("prefix"), len(srcs)+1)), 0o600)
-		result(map[string]any{"packageRoot": pkg, "indexLocation": filepath.Join(pkg, "index.csv"), "nextNumber": len(srcs) + 1,
-			"fileCount": len(srcs), "loadFileDat": filepath.Join(pkg, "loadfile.dat"), "privilegeLogLocation": filepath.Join(pkg, "privilege-log.csv"),
+		// The shell's ProductionSetShellOutput: packageRoot absolute, the files in it
+		// relative to it, as RaioPDF's production-set answers them.
+		result(map[string]any{"packageRoot": pkg, "indexLocation": "index.csv", "nextNumber": len(srcs) + 1,
+			"fileCount": len(srcs), "loadFileDat": "loadfile.dat", "privilegeLogLocation": "privilege-log.csv",
 			"duplicateCount": 0, "withheldCount": 0, "redactedCount": 0, "slipSheetCount": 0, "continuation": nil})
+		return
+	case "build_filing_packet", "batch_cleanup":
+		// FilingPacketShellOutput and BatchCleanupShellOutput: packageRoot absolute, every
+		// file in the package relative to it.
+		var srcs []string
+		if list, ok := a["inputGrants"].([]any); ok {
+			for _, it := range list {
+				p, _ := it.(string)
+				srcs = append(srcs, p)
+			}
+		}
+		if list, ok := a["sources"].([]any); ok {
+			for _, it := range list {
+				m, _ := it.(map[string]any)
+				p, _ := m["grant"].(string)
+				srcs = append(srcs, p)
+			}
+		}
+		write := func(rel string, b []byte) string {
+			p := filepath.Join(out, filepath.FromSlash(rel))
+			_ = os.MkdirAll(filepath.Dir(p), 0o700)
+			_ = os.WriteFile(p, b, 0o600)
+			return rel
+		}
+		var outs []string
+		var files []any
+		for _, src := range srcs {
+			b, err := os.ReadFile(src)
+			if err != nil {
+				fail("IO_ERROR", "read")
+				return
+			}
+			o := write("upload/"+strings.TrimSuffix(filepath.Base(src), ".pdf")+"-part1.pdf", b)
+			outs = append(outs, o)
+			files = append(files, map[string]any{"sourceFilename": filepath.Base(src), "status": "cleaned", "reason": nil,
+				"signatureInvalidated": false, "outputs": []any{o}})
+		}
+		if op == "build_filing_packet" {
+			result(map[string]any{"packageRoot": out, "outputs": outs, "manifestPdf": write("filing-packet-manifest.pdf", synthPDF(1, "Manifest")),
+				"packetJson": write("raio-manifest/filing-packet.json", []byte(`{}`)), "combinedPdf": nil})
+		} else {
+			result(map[string]any{"packageRoot": out, "reportPdf": write("batch-report.pdf", synthPDF(1, "Report")),
+				"reportJson": write("raio-manifest/batch-report.json", []byte(`{}`)), "files": files})
+		}
 		return
 	}
 	if op == "split_by_max_bytes" {
@@ -444,6 +490,13 @@ func (f *fakeServerd) tool(name string, a map[string]any, result func(any), fail
 			_ = os.WriteFile(p, b, 0o600)
 			return p
 		}
+		// The package builders (production-set, batch-cleanup, filing-packet) answer
+		// packageRoot as an absolute path and every file in it relative to it
+		// (packageRelativePath), as apps/mcp's legal.ts, batchCleanup.ts and filing.ts do.
+		rel := func(rel string, b []byte) string {
+			write(rel, b)
+			return rel
+		}
 		switch name {
 		case "build_production_set":
 			next := 1
@@ -462,17 +515,34 @@ func (f *fakeServerd) tool(name string, a map[string]any, result func(any), fail
 			for i, s := range srcs {
 				m, _ := s.(map[string]any)
 				b, _ := os.ReadFile(m["path"].(string))
-				outs = append(outs, write(fmt.Sprintf("VOL001/%s%04d.pdf", str("prefix"), next+i), b))
+				outs = append(outs, rel(fmt.Sprintf("upload/VOL001/%s%04d.pdf", str("prefix"), next+i), b))
 			}
-			idx := write("index.csv", []byte("begin,end\n"))
-			write("draft-privilege-log.csv", []byte("entry\n"))
 			write("raio-manifest/manifest.json", []byte(fmt.Sprintf(`{"prefix":%q,"nextNumber":%d}`, str("prefix"), next+len(srcs))))
-			result(map[string]any{"ok": true, "packageRoot": dir, "indexLocation": idx, "outputs": outs, "nextNumber": next + len(srcs)})
-		case "batch_cleanup", "build_filing_packet":
-			var outs []string
-			outs = append(outs, write("upload/"+strings.TrimSuffix(filepath.Base(first), ".pdf")+"-part1.pdf", in))
-			report := write("filing-packet.json", []byte(`{"pack":"`+str("pack")+`"}`))
-			result(map[string]any{"ok": true, "packageRoot": dir, "outputs": outs, "packetJson": report, "pack": str("pack")})
+			result(map[string]any{"ok": true, "packageRoot": dir, "outputs": outs, "nextNumber": next + len(srcs),
+				"indexPdf": rel("production-index.pdf", synthPDF(1, "Production index")), "indexCsv": rel("production-index.csv", []byte("begin,end\n")),
+				"combinedPdf": nil, "loadFileDat": rel("production.dat", []byte("BEGBATES\n")),
+				"privilegeLogLocation": rel("draft-privilege-log.csv", []byte("entry\n")), "withheldCount": 0, "redactedCount": 0,
+				"slipSheetCount": 0, "continuation": nil, "duplicateCount": 0, "duplicateGroups": []any{}, "duplicateGroupsTruncated": false,
+				"summary": "Built a Bates production package with " + fmt.Sprint(len(outs)) + " file(s) at " + dir + "."})
+		case "build_filing_packet":
+			outs := []string{rel("upload/"+strings.TrimSuffix(filepath.Base(first), ".pdf")+"-part1.pdf", in)}
+			result(map[string]any{"ok": true, "packageRoot": dir, "outputs": outs,
+				"manifestPdf": rel("filing-packet-manifest.pdf", synthPDF(1, "Filing packet manifest")),
+				"packetJson":  rel("raio-manifest/filing-packet.json", []byte(`{"pack":"`+str("pack")+`"}`)),
+				"combinedPdf": nil, "selectionWarnings": []any{}})
+		case "batch_cleanup":
+			var files []any
+			inputs, _ := a["inputs"].([]any)
+			for _, it := range inputs {
+				p, _ := it.(string)
+				b, _ := os.ReadFile(p)
+				base := strings.TrimSuffix(filepath.Base(p), ".pdf")
+				files = append(files, map[string]any{"sourceFilename": filepath.Base(p), "status": "cleaned", "reason": nil,
+					"signatureInvalidated": false, "outputs": []any{rel("cleaned/"+base+"-cleaned.pdf", b)}})
+			}
+			result(map[string]any{"ok": true, "packageRoot": dir, "files": files,
+				"reportPdf":  rel("batch-report.pdf", synthPDF(1, "Batch report")),
+				"reportJson": rel("raio-manifest/batch-report.json", []byte(`{"files":[]}`))})
 		default:
 			var outs []string
 			for i := 1; i <= 2; i++ {

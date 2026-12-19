@@ -260,3 +260,35 @@ func TestOutputNames(t *testing.T) {
 		t.Errorf("cover output %q", got)
 	}
 }
+
+// RaioPDF's package builders name the package's files relative to packageRoot; they
+// resolve under it, and nothing else does (a path that leaves the package, an absolute
+// one, a field that isn't a file of the package).
+func TestPackagePathsResolveUnderThePackage(t *testing.T) {
+	work := filepath.Join(string(filepath.Separator), "work", "jobs", "j1", "out")
+	pkg := filepath.Join(work, "production")
+	res := map[string]any{"packageRoot": pkg, "outputs": []any{"upload/VOL001/A0001.pdf", "../escape.pdf"},
+		"indexPdf": "production-index.pdf", "combinedPdf": nil, "reportJson": "/elsewhere/report.json", "sourceFilename": "brief.pdf",
+		"files": []any{map[string]any{"sourceFilename": "brief.pdf", "outputs": []any{"cleaned/brief.pdf"}}}}
+	if got := packageRootIn(res, work); got != pkg {
+		t.Fatalf("package root %q", got)
+	}
+	if got := packageRootIn(map[string]any{"packageRoot": "/other/place"}, work); got != work {
+		t.Fatalf("a package root outside the output folder is used: %q", got)
+	}
+	m := absPackagePaths(res, pkg).(map[string]any)
+	outs := m["outputs"].([]any)
+	if outs[0] != filepath.Join(pkg, "upload", "VOL001", "A0001.pdf") || outs[1] != "../escape.pdf" {
+		t.Errorf("outputs %v", outs)
+	}
+	if m["indexPdf"] != filepath.Join(pkg, "production-index.pdf") || m["combinedPdf"] != nil || m["reportJson"] != "/elsewhere/report.json" {
+		t.Errorf("fields %v", m)
+	}
+	if m["sourceFilename"] != "brief.pdf" || m["packageRoot"] != pkg {
+		t.Errorf("non-file fields changed: %v", m)
+	}
+	f := m["files"].([]any)[0].(map[string]any)
+	if f["outputs"].([]any)[0] != filepath.Join(pkg, "cleaned", "brief.pdf") || f["sourceFilename"] != "brief.pdf" {
+		t.Errorf("files[].outputs %v", f)
+	}
+}

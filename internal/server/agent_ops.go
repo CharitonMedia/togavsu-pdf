@@ -225,7 +225,15 @@ func (s *Server) refsToDocs(ctx context.Context, v viewer, x any) (any, error) {
 		if src.Doc != nil {
 			return src.Doc.ID, nil
 		}
-		d, err := s.openFile(ctx, v, src.FileID, src.VersionID)
+		// The route holds no writes of its own (it may wait for a job that needs its
+		// hold), so opening the working copy, a download and a row, holds here and lets
+		// go before any job is queued or waited on.
+		done, err := s.begin(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer done()
+		d, err := s.openFile(context.WithValue(ctx, heldKey{}, true), v, src.FileID, src.VersionID)
 		if err != nil {
 			return "", err
 		}
@@ -325,7 +333,15 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
 			return
 		}
 		in.MatterID = matter
-		s.renderTemplateWith(w, r, v, in)
+		// Rendering writes a document at once (no job), and the route holds nothing for
+		// it: hold here for the whole render.
+		done, err := s.begin(ctx)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		defer done()
+		s.renderTemplateWith(w, r.WithContext(context.WithValue(ctx, heldKey{}, true)), v, in)
 		return
 	case "read_production_continuation":
 		s.productionContinuation(w, r, v, "", args)
