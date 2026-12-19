@@ -8,7 +8,7 @@
 # https://github.com/davidawad/formbook). The help page "About and credits" says more.
 id: pdf
 name: PDF
-version: "1.0.0"
+version: "1.0.1"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-pdf
 license: GPL-3.0
@@ -113,7 +113,7 @@ help:
 
         Your files stay in Togavsu. The module opens a working copy of a file version and saves back to the matter as a new version or a new file. Working copies are removed after the hours set in **Remove unused working copies**.
 
-        Admins, attorneys and staff use PDF. Matter walls and attorney-only files apply to every file it opens.
+        Admins, attorneys and staff use PDF on every matter. Attorney-only files apply to every file it opens.
     - id: opening-saving
       title: Opening and saving
       keywords: [open, save, save as, version, upload, download, print]
@@ -175,7 +175,7 @@ help:
       keywords: [api, openapi, agent, endpoint, json, tools, ops, mcp]
       covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/matter]
       body: |
-        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role, matter walls and attorney-only files.
+        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role and attorney-only files.
 
         **Files in, files out.** Name a PDF by the id of one of your open documents or by a core file id. Name the matter for outputs with `matter_id`. Outputs are published on that matter as core files, and the answer gives their file ids. Paths are never taken or given back.
 
