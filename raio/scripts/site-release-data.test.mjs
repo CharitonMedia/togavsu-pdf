@@ -5,7 +5,8 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 
 const SCRIPT = readFileSync(new URL("../site/shared/release-data.js", import.meta.url), "utf8");
-const LANDING_PAGE = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+// Togavsu: the script boundary is the same in LF and CRLF checkouts.
+const LANDING_PAGE = readFileSync(new URL("../site/index.html", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const API_BASE = "https://api.github.com/repos/Macrify-LLC/raiopdf";
 const LANDING_PAGE_SCRIPT = extractLandingPageScript(LANDING_PAGE);
 

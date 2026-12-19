@@ -20,6 +20,8 @@ formbook
 
 What we changed
   raio/apps/ui/  The Togavsu About screen links to RaioPDF, its fork and formbook.
+  raio/installer/ and raio/scripts/  The packaging and release tests accept native
+             path separators and checkout line endings.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
