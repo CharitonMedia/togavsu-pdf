@@ -75,7 +75,7 @@ export async function listCourtTemplates(): Promise<CourtTemplateCourt[]> {
 
 /**
  * The courts and document types the Case Caption form can fill: a document
- * type whose first page needs more than the form collects (TemplateFieldShape
+ * type whose header needs more than the form collects (TemplateFieldShape
  * needs) is left out, and a court with none left is dropped.
  */
 export function offeredInCaptionForm(courts: readonly CourtTemplateCourt[]): CourtTemplateCourt[] {
@@ -182,8 +182,9 @@ export type TemplateFieldShape = {
   caseNumber?: "case_number" | "case_numbers" | "numbers" | "case_number_line";
   extras?: readonly ("division" | "judge")[];
   /**
-   * Header keys the template's first page requires that the Case Caption form
-   * doesn't collect (formbook's xdoc stops on a missing one). The Case Caption
+   * Header keys the template requires that the Case Caption form doesn't
+   * collect (formbook's xdoc and the Typst templates' need() stop on a missing
+   * one). The Case Caption
    * tool doesn't offer these templates; agents can still render them with the
    * fields they give.
    */
@@ -197,43 +198,43 @@ export type TemplateFieldShape = {
  * to court and from one document type to another.
  */
 export const COURT_TEMPLATE_SHAPES: Readonly<Record<string, TemplateFieldShape>> = {
-  "eighth-circuit/bankruptcy-appellate-panel/answering-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number" },
-  "eighth-circuit/bankruptcy-appellate-panel/opening-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number" },
-  "eighth-circuit/bankruptcy-appellate-panel/reply-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number" },
-  "eighth-circuit/court-of-appeals/answering-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"] },
-  "eighth-circuit/court-of-appeals/opening-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"] },
-  "eighth-circuit/court-of-appeals/reply-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number" },
+  "eighth-circuit/bankruptcy-appellate-panel/answering-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "email", "interested_parties", "phone", "proceeding", "related_cases", "typeface", "word_processor"] },
+  "eighth-circuit/bankruptcy-appellate-panel/opening-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "email", "interested_parties", "phone", "proceeding", "related_cases", "typeface", "word_processor"] },
+  "eighth-circuit/bankruptcy-appellate-panel/reply-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "email", "interested_parties", "phone", "proceeding", "related_cases", "typeface", "word_processor"] },
+  "eighth-circuit/court-of-appeals/answering-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "date", "phone", "proceeding", "summary", "virus_check"] },
+  "eighth-circuit/court-of-appeals/opening-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "phone", "proceeding", "typeface", "word_processor"] },
+  "eighth-circuit/court-of-appeals/reply-brief": { caption: "list", signature: "signer-lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/federal/bankruptcy-eastern-district/adversary-complaint": { caption: "debtor-parties", signature: "by-lines", title: "title", caseNumber: "case_number", extras: ["judge"] },
   "eighth-circuit/missouri/federal/bankruptcy-eastern-district/motion-brief": { caption: "debtor-parties", signature: "by-lines", title: "title", caseNumber: "case_number", extras: ["judge"] },
-  "eighth-circuit/missouri/federal/bankruptcy-western-district/adversary-complaint": { caption: "bankruptcy", signature: "signer-lines", court: "court", title: "title", caseNumber: "case_number", extras: ["judge"] },
-  "eighth-circuit/missouri/federal/bankruptcy-western-district/motion-brief": { caption: "bankruptcy", signature: "signer-lines", court: "court", title: "title", caseNumber: "case_number", extras: ["division", "judge"] },
+  "eighth-circuit/missouri/federal/bankruptcy-western-district/adversary-complaint": { caption: "bankruptcy", signature: "signer-lines", court: "court", title: "title", caseNumber: "case_number", extras: ["judge"], needs: ["certificate", "chapter", "consent"] },
+  "eighth-circuit/missouri/federal/bankruptcy-western-district/motion-brief": { caption: "bankruptcy", signature: "signer-lines", court: "court", title: "title", caseNumber: "case_number", extras: ["division", "judge"], needs: ["certificate", "chapter"] },
   "eighth-circuit/missouri/federal/eastern-district/complaint": { caption: "parties-name", signature: "list-signer-lines", title: "title", caseNumber: "case_number", extras: ["division"] },
-  "eighth-circuit/missouri/federal/eastern-district/motion-brief": { caption: "parties-name", signature: "list-signer-lines", title: "title", caseNumber: "case_number", extras: ["division"] },
+  "eighth-circuit/missouri/federal/eastern-district/motion-brief": { caption: "parties-name", signature: "list-signer-lines", title: "title", caseNumber: "case_number", extras: ["division"], needs: ["legends", "signature.firm"] },
   "eighth-circuit/missouri/federal/western-district/complaint": { caption: "parties", signature: "signer-blocks", title: "title", caseNumber: "case_number" },
   "eighth-circuit/missouri/federal/western-district/motion-brief": { caption: "parties-between", signature: "signer-lines", title: "title", caseNumber: "case_number", extras: ["division"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals-eastern-district/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-southern-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-southern-district/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-southern-district/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-western-district/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "counsel_role", "proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-western-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["proceeding"] },
-  "eighth-circuit/missouri/state/court-of-appeals-western-district/opening-brief": { caption: "top-parties", signature: "signers", court: "court_lines", title: "brief_title", caseNumber: "case_numbers", needs: ["appeal_from", "counsel"] },
-  "eighth-circuit/missouri/state/court-of-appeals-western-district/petition-for-writ": { caption: "lines-v", signature: "lines", court: "court_line", title: "brief_title", caseNumber: "case_number_line" },
-  "eighth-circuit/missouri/state/court-of-appeals-western-district/reply-brief": { caption: "lines", signature: "signers", court: "court_lines", title: "brief_title", caseNumber: "numbers", needs: ["appeal_from", "brief_title_lines", "counsel", "submitted"] },
-  "eighth-circuit/missouri/state/court-of-appeals/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number" },
-  "eighth-circuit/missouri/state/court-of-appeals/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"] },
-  "eighth-circuit/missouri/state/court-of-appeals/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"] },
+  "eighth-circuit/missouri/state/court-of-appeals-southern-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding", "signature.firm"] },
+  "eighth-circuit/missouri/state/court-of-appeals-southern-district/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding", "signature.firm"] },
+  "eighth-circuit/missouri/state/court-of-appeals-southern-district/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "signature.firm"] },
+  "eighth-circuit/missouri/state/court-of-appeals-western-district/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "counsel_role", "proceeding", "signature.intro"] },
+  "eighth-circuit/missouri/state/court-of-appeals-western-district/answering-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["proceeding", "signature.intro"] },
+  "eighth-circuit/missouri/state/court-of-appeals-western-district/opening-brief": { caption: "top-parties", signature: "signers", court: "court_lines", title: "brief_title", caseNumber: "case_numbers", needs: ["appeal_from", "counsel", "signature.intro"] },
+  "eighth-circuit/missouri/state/court-of-appeals-western-district/petition-for-writ": { caption: "lines-v", signature: "lines", court: "court_line", title: "brief_title", caseNumber: "case_number_line", needs: ["district_line", "signature.firm"] },
+  "eighth-circuit/missouri/state/court-of-appeals-western-district/reply-brief": { caption: "lines", signature: "signers", court: "court_lines", title: "brief_title", caseNumber: "numbers", needs: ["appeal_from", "brief_title_lines", "counsel", "signature.intro", "submitted"] },
+  "eighth-circuit/missouri/state/court-of-appeals/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
+  "eighth-circuit/missouri/state/court-of-appeals/answering-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
+  "eighth-circuit/missouri/state/court-of-appeals/opening-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
   "eighth-circuit/missouri/state/court-of-appeals/petition-for-writ": { caption: "list", signature: "blocks-list", court: "court_line", title: "title" },
-  "eighth-circuit/missouri/state/court-of-appeals/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
+  "eighth-circuit/missouri/state/court-of-appeals/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "signature.firm"] },
   "eighth-circuit/missouri/state/supreme-court/amicus-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "submitted_by"] },
-  "eighth-circuit/missouri/state/supreme-court/answering-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding"] },
-  "eighth-circuit/missouri/state/supreme-court/brief-on-the-merits": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel_left", "counsel_right", "court_name", "proceeding"] },
+  "eighth-circuit/missouri/state/supreme-court/answering-brief": { caption: "list", signature: "signer-lines", court: "court_lines", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "proceeding", "signature.firm"] },
+  "eighth-circuit/missouri/state/supreme-court/brief-on-the-merits": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel_left", "counsel_right", "court_name", "proceeding", "signature.firm"] },
   "eighth-circuit/missouri/state/supreme-court/motion-brief": { caption: "list", signature: "blocks-list", court: "court_line", title: "title", caseNumber: "case_number" },
-  "eighth-circuit/missouri/state/supreme-court/petition-for-writ": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel", "subtitle"] },
-  "eighth-circuit/missouri/state/supreme-court/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding"] },
+  "eighth-circuit/missouri/state/supreme-court/petition-for-writ": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", needs: ["counsel"] },
+  "eighth-circuit/missouri/state/supreme-court/reply-brief": { caption: "list", signature: "signer-lines", court: "court_line", title: "brief_title", caseNumber: "case_number", extras: ["judge"], needs: ["counsel", "proceeding", "signature.firm"] },
 };
 
 const FALLBACK_SHAPE: TemplateFieldShape = {

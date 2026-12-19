@@ -156,44 +156,46 @@ describe("court templates", () => {
     });
   });
 
-  it("offers only templates whose first page the caption form can fill", async () => {
-    const wd = "eighth-circuit/missouri/state/court-of-appeals-western-district";
-    const sd = "eighth-circuit/missouri/state/court-of-appeals-southern-district";
+  it("offers only templates whose header the caption form can fill", async () => {
+    const ca = "eighth-circuit/court-of-appeals";
+    const coa = "eighth-circuit/missouri/state/court-of-appeals";
+    const ed = "eighth-circuit/missouri/federal/eastern-district";
     const courts = [
-      { court: wd, name: "Missouri Court of Appeals, Western District", doctypes: ["opening-brief", "petition-for-writ", "reply-brief"], fields: [] },
-      { court: sd, name: "Missouri Court of Appeals, Southern District", doctypes: ["answering-brief", "opening-brief", "reply-brief"], fields: [] },
+      { court: ed, name: "Eastern District of Missouri", doctypes: ["complaint", "motion-brief"], fields: [] },
+      { court: ca, name: "Eighth Circuit Court of Appeals", doctypes: ["answering-brief", "opening-brief", "reply-brief"], fields: [] },
+      { court: coa, name: "Missouri Court of Appeals", doctypes: ["opening-brief", "petition-for-writ"], fields: [] },
       { court: "eighth-circuit/missouri/state/new-court", name: "New court", doctypes: ["new-brief"], fields: [] },
     ];
-    expect(offeredInCaptionForm(courts)).toEqual([
-      { ...courts[0], doctypes: ["petition-for-writ"] },
-      courts[2],
-    ]);
+    const offered = [
+      { ...courts[0], doctypes: ["complaint"] },
+      { ...courts[2], doctypes: ["petition-for-writ"] },
+      courts[3],
+    ];
+    expect(offeredInCaptionForm(courts)).toEqual(offered);
 
     setCourtTemplateTransport({ listTemplates: async () => courts, renderTemplate: async () => { throw new Error("unused"); } });
-    await expect(listCourtTemplates()).resolves.toEqual([
-      { ...courts[0], doctypes: ["petition-for-writ"] },
-      courts[2],
-    ]);
+    await expect(listCourtTemplates()).resolves.toEqual(offered);
   });
 
-  it("names, for every bundled template, what its first page needs that the caption form doesn't collect", () => {
-    const courtsRoot = fileURLToPath(new URL("../../../../../formbook/courts/", import.meta.url));
-    let checked = 0;
+  it("names, for every bundled template, the header fields it needs that the caption form doesn't collect", () => {
+    const formbookRoot = fileURLToPath(new URL("../../../../../formbook/", import.meta.url));
+    // A bankruptcy caption names the debtor: the party whose role on the form is Debtor.
+    const withDebtor = { ...form, parties: [{ role: "Debtor", names: ["AVERY SAMPLE"] }, ...form.parties.slice(1)] };
+    const found: Record<string, string[]> = {};
+    const declared: Record<string, string[]> = {};
     for (const [path, shape] of Object.entries(COURT_TEMPLATE_SHAPES)) {
-      const layout = join(courtsRoot, path, "typst", "layout.yaml");
-      if (!existsSync(layout)) {
-        // A template written directly in Typst has no layout to read; it stays offered.
-        expect(shape.needs, path).toBeUndefined();
-        continue;
-      }
-      checked += 1;
+      const typst = join(formbookRoot, "courts", path, "typst");
       const court = path.slice(0, path.lastIndexOf("/"));
       const doctype = path.slice(path.lastIndexOf("/") + 1);
-      const supplied = new Set(Object.keys(captionToTemplateFields(form, { court, doctype })));
-      const missing = coverRequirements(readFileSync(layout, "utf8")).filter((key) => !supplied.has(key));
-      expect({ path, needs: missing }).toEqual({ path, needs: [...(shape.needs ?? [])].sort() });
+      const fields = captionToTemplateFields(withDebtor, { court, doctype });
+      const missing = new Set(typstRequirements(typst, fields));
+      if (existsSync(join(typst, "layout.yaml"))) {
+        for (const key of layoutRequirements(formbookRoot, readFileSync(join(typst, "layout.yaml"), "utf8"), fields)) missing.add(key);
+      }
+      found[path] = [...missing].sort();
+      declared[path] = [...(shape.needs ?? [])].sort();
     }
-    expect(checked).toBeGreaterThan(15);
+    expect(found).toEqual(declared);
   });
 
   it("knows the layout of every bundled formbook template, as its sample header lays it out", () => {
@@ -330,36 +332,104 @@ function headerShape(header: string) {
   };
 }
 
+/** The value at a dotted path in a header value, or undefined. */
+function at(value: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((current, key) => (
+    current !== null && typeof current === "object" && !Array.isArray(current)
+      ? (current as Record<string, unknown>)[key]
+      : undefined
+  ), value);
+}
+
 /**
- * The header keys a formbook layout's cover reads without a default: each
- * `{key}` and `each: key` outside an `each` block, unless its block is
- * `optional: true` or the placeholder has a `|default`. Keys inside an `each`
- * block belong to the list's items.
+ * The header fields a formbook layout reads, without a default, that `fields`
+ * doesn't hold: every `{path}` in the cover, front matter, closing and the
+ * part after the body (from the layout, or its `base` where it sets none),
+ * outside blocks marked `optional: true` and `{path|default}`. Inside an
+ * `each: list` block a path is read from the list's first item over the outer
+ * header, as xdoc reads it; a missing list stops the render, an empty one sets
+ * nothing. Inside a `when: path` block paths are read only when that path is
+ * there.
  */
-function coverRequirements(layout: string): string[] {
-  const lines = layout.replace(/\r\n/gu, "\n").split("\n");
-  const start = lines.findIndex((line) => /^cover:/u.test(line));
-  if (start === -1) return [];
-  const required = new Set<string>();
-  const scopes: number[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^[A-Za-z_]/u.test(line)) break;
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
-    const indent = line.length - line.trimStart().length;
-    while (scopes.length > 0 && indent <= scopes[scopes.length - 1]!) scopes.pop();
-    const optional = /optional:\s*true/u.test(line);
-    const each = /each:\s*([A-Za-z_][\w.]*)/u.exec(line);
-    const before = each ? line.slice(0, each.index) : line;
-    if (scopes.length === 0 && !optional) {
-      for (const text of before.matchAll(/"([^"]*)"/gu)) {
-        for (const match of text[1]!.matchAll(/\{([^{}]+)\}/gu)) {
-          const key = match[1]!.trim();
-          if (key !== "." && !key.includes("|") && !key.startsWith("xd.")) required.add(key.split(".")[0]!);
-        }
+function layoutRequirements(formbookRoot: string, layout: string, fields: Record<string, unknown>): string[] {
+  const sectionsOf = (text: string) => {
+    const lines = text.replace(/\r\n/gu, "\n").split("\n");
+    const sections = new Map<string, string[]>();
+    let current: string | null = null;
+    for (const line of lines) {
+      const top = /^([A-Za-z_]+):/u.exec(line);
+      if (top) {
+        current = ["cover", "front", "closing", "after_tail"].includes(top[1]!) ? top[1]! : null;
+        if (current) sections.set(current, [line.slice(top[0].length)]);
+        continue;
       }
-      if (each) required.add(each[1]!.split(".")[0]!);
+      if (current) sections.get(current)!.push(line);
     }
-    if (each) scopes.push(indent);
+    return sections;
+  };
+  const own = sectionsOf(layout);
+  const base = /^base:\s*(\S+)/mu.exec(layout);
+  const inherited = base ? sectionsOf(readFileSync(join(formbookRoot, base[1]!.replace(/^\//u, "")), "utf8")) : new Map<string, string[]>();
+  const missing = new Set<string>();
+  // A context is the values a path is read from, the innermost first; null: the blocks aren't set.
+  type Context = unknown[] | null;
+  const read = (context: unknown[], path: string) => {
+    for (const value of context) {
+      const found = at(value, path);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+
+  for (const name of ["cover", "front", "closing", "after_tail"]) {
+    const lines = own.get(name) ?? inherited.get(name) ?? [];
+    const scopes: Array<{ indent: number; context: Context; label: string }> = [];
+    for (const line of lines) {
+      if (!line.trim() || line.trimStart().startsWith("#")) continue;
+      const indent = line.length - line.trimStart().length;
+      while (scopes.length > 0 && indent <= scopes[scopes.length - 1]!.indent) scopes.pop();
+      const scope = scopes.length > 0 ? scopes[scopes.length - 1]! : { indent: -1, context: [fields] as Context, label: "" };
+      const opener = /(each|when):\s*([A-Za-z_][\w.]*)/u.exec(line);
+      const check = (text: string, context: Context, label: string) => {
+        if (context === null || /optional:\s*true/u.test(text)) return;
+        for (const quoted of text.matchAll(/"([^"]*)"/gu)) {
+          for (const match of quoted[1]!.matchAll(/\{([^{}]+)\}/gu)) {
+            const key = match[1]!.trim();
+            if (key === "." || key === "#" || key.includes("|") || key.startsWith("xd.")) continue;
+            if (read(context, key) === undefined) missing.add(label ? `${label}.${key}` : key);
+          }
+        }
+      };
+      if (!opener) {
+        check(line, scope.context, scope.label);
+        continue;
+      }
+      check(line.slice(0, opener.index), scope.context, scope.label);
+      const [, kind, path] = opener;
+      const value = scope.context === null ? undefined : read(scope.context, path!);
+      let context: Context = null;
+      let label = scope.label;
+      if (kind === "each") {
+        if (scope.context !== null && value === undefined) missing.add(label ? `${label}.${path}` : path!);
+        context = Array.isArray(value) && value.length > 0 && scope.context !== null ? [value[0], ...scope.context] : null;
+        label = label ? `${label}.${path}` : path!;
+      } else if (value !== undefined && value !== false && value !== "" && !(Array.isArray(value) && value.length === 0)) {
+        context = scope.context;
+      }
+      check(line.slice(opener.index + opener[0].length), context, label);
+      scopes.push({ indent, context, label });
+    }
   }
-  return [...required].sort();
+  return [...missing].sort();
+}
+
+/** The header keys a template written in Typst requires (`need(meta, "key")`) that `fields` doesn't hold. */
+function typstRequirements(typstDir: string, fields: Record<string, unknown>): string[] {
+  const missing = new Set<string>();
+  for (const name of readdirSync(typstDir).filter((file) => file.endsWith(".typ"))) {
+    for (const match of readFileSync(join(typstDir, name), "utf8").matchAll(/need\(meta,\s*"([A-Za-z_]+)"\)/gu)) {
+      if (!(match[1]! in fields)) missing.add(match[1]!);
+    }
+  }
+  return [...missing].sort();
 }
