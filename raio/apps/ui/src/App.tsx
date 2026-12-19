@@ -4165,7 +4165,7 @@ export function App() {
       // Togavsu: a failed open must not keep a recovery claim.
       const releaseFailedRecovery = (opened: boolean) => {
         const grant = source.kind === "memory" ? source.path : source.kind === "rangeGrant" ? source.grant : null;
-        if (!opened && grant) host?.autosave.releaseRecovery(grant);
+        if (!opened && grant) void host?.autosave.releaseUnopenedRecovery(grant);
         return opened;
       };
       if (source.kind === "memory") {

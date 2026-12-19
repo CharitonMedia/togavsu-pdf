@@ -23,6 +23,7 @@ What we changed
              The module browser smoke test checks those links.
   raio/apps/ui/  Streamed page-operation outputs reopen from the source file.
              A browser tab claims each recovered document before opening it.
+             A failed initial read releases its claim.
   raio/installer/ and raio/scripts/  The packaging and release tests accept native
              path separators and checkout line endings.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".

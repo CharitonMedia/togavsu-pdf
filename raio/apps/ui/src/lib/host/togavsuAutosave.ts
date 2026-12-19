@@ -104,7 +104,7 @@ export interface TogavsuAutosave {
   noteOpened(doc: WorkspaceDocument): Promise<void>;
   // Togavsu: claim restored workspace documents until their tab closes.
   claimRecovery(id: string, takeOver: boolean): Promise<void>;
-  releaseRecovery(id: string): void;
+  releaseUnopenedRecovery(id: string): Promise<void>;
   /** The autosaved work found when the document was opened, once. */
   takeRestore(documentId: string): AutosaveRestore | null;
   /** Stops listening for page hide and stops waiting sends (tests). */
@@ -168,9 +168,9 @@ export function createTogavsuAutosave(
   // Togavsu: one opaque coordination ID per frame. Claims don't expire.
   const tabId = globalThis.crypto.randomUUID();
   const claims = new Set<string>();
-  function releaseRecovery(id: string) {
+  async function releaseRecovery(id: string) {
     if (claims.delete(id)) {
-      void api.releaseRecovery(id, tabId).catch(() => undefined);
+      await api.releaseRecovery(id, tabId).catch(() => undefined);
     }
   }
   /** The copy that stands in for a workspace document (an op output reopened in memory). */
@@ -436,7 +436,7 @@ export function createTogavsuAutosave(
     void flushAll({ keepalive: true });
     // Togavsu: a page in the back/forward cache still has its open tabs.
     if (!event.persisted) {
-      for (const id of claims) releaseRecovery(id);
+      for (const id of claims) void releaseRecovery(id);
     }
   };
   const target = options.target === undefined
@@ -571,7 +571,7 @@ export function createTogavsuAutosave(
       const next = new Set(keys.map((key) => documentIdFor(key) ?? key));
       // Togavsu: release only claims that belonged to a committed open tab.
       for (const id of openIds) {
-        if (!next.has(id)) releaseRecovery(id);
+        if (!next.has(id)) void releaseRecovery(id);
       }
       openIds = next;
     },
@@ -642,7 +642,12 @@ export function createTogavsuAutosave(
         claims.add(id);
       }
     },
-    releaseRecovery,
+    async releaseUnopenedRecovery(id) {
+      if (!openIds.has(id)) {
+        restores.delete(id);
+        await releaseRecovery(id);
+      }
+    },
     async noteOpened(doc) {
       const dirty = Boolean(doc.dirty);
       if (!dirty && !doc.has_draft) {

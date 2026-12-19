@@ -25,6 +25,19 @@ func TestRecoverReplacementOutput(t *testing.T) {
 			t.Fatalf("recovered output: %v", doc)
 		}
 	}
+	k.Admin.Must(http.StatusOK, "POST", "/api/v1/files/"+file+"/trash", nil)
+	k.want(k.call(staff, "GET", target, nil), http.StatusNotFound)
+	var recent []map[string]any
+	k.want(k.call(staff, "GET", "/api/documents", nil), http.StatusOK).json(t, &recent)
+	for _, doc := range recent {
+		if doc["id"] == out {
+			t.Fatalf("trashed source's recovery output appears in recent documents: %v", doc)
+		}
+	}
+	if page := k.page(coretest.Staff, staff, "/home"); page.Code != http.StatusOK {
+		t.Fatalf("PDF home with a trashed source: %d %s", page.Code, page.Body)
+	}
+	k.Admin.Must(http.StatusOK, "POST", "/api/v1/files/"+file+"/restore", nil)
 	k.want(k.call(staff, "POST", target+"/save-as?matter_id="+k.Open, nil), http.StatusCreated)
 	got := k.want(k.call(staff, "GET", "/api/documents/"+source+"?recover=1", nil), http.StatusOK).obj(t)
 	if got["id"] != source {

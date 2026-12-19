@@ -308,6 +308,20 @@ describe("togavsu host: files and pickers", () => {
     await expect(setup(routes).host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: output.id });
   });
 
+  // Togavsu: a failed byte read happens before the document enters the tab list.
+  it("releases a recovery claim when the initial content read fails", async () => {
+    const { host, requests } = setup({
+      "POST /m/pdf/api/documents": () => jsonResponse({ ...DOC, dirty: true }),
+      "PUT /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ id: DOC.id }),
+      "DELETE /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ released: true }),
+      "GET /m/pdf/api/documents/doc-1/content": () => errorResponse(502, "CONTENT_UNAVAILABLE"),
+    });
+    await expect(host.invoke("open_pdf_dialog")).resolves.toMatchObject({ bytesToken: DOC.id });
+    await expect(host.invoke("read_opened_pdf_bytes", { token: DOC.id })).rejects.toMatchObject({ code: "CONTENT_UNAVAILABLE" });
+    expect(requests.at(-1)).toMatchObject({ method: "DELETE", url: expect.stringContaining("/recovery-claim?tab_id=") });
+    expect(host.autosave.takeRestore(DOC.id)).toBeNull();
+  });
+
   it("reads byte ranges with a Range header and maps 416 to OUT_OF_BOUNDS", async () => {
     const { host, requests } = setup({
       "GET /m/pdf/api/documents/doc-1/content": (request) =>

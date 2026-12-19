@@ -224,7 +224,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     try {
       await autosave.noteOpened(doc);
     } catch (error) {
-      autosave.releaseRecovery(doc.id);
+      await autosave.releaseUnopenedRecovery(doc.id);
       throw error;
     }
     return openedFromDocument(doc);
@@ -354,7 +354,14 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       return null;
     },
     async read_opened_pdf_bytes(args) {
-      return api.readContent(stringArg(args, "token"));
+      const id = stringArg(args, "token");
+      try {
+        return await api.readContent(id);
+      } catch (error) {
+        // Togavsu: the initial read can fail before a workspace tab is created.
+        await autosave.releaseUnopenedRecovery(id);
+        throw error;
+      }
     },
     async read_pdf_range(args) {
       const grant = stringArg(args, "grant");
@@ -697,7 +704,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       try {
         await api.markUnsaved(outputId, { recoveryFrom: sourceId, keepalive: true });
       } catch (error) {
-        autosave.releaseRecovery(outputId);
+        await autosave.releaseUnopenedRecovery(outputId);
         throw error;
       }
     },

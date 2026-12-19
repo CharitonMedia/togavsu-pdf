@@ -405,7 +405,7 @@ func (s *Server) recentDocs(ctx context.Context, v viewer, limit int) ([]docView
 	out := []docView{}
 	for _, d := range docs {
 		if err := s.coreAccess(ctx, v, d); err != nil {
-			if isCoreStatus(err, http.StatusNotFound) || isCoreStatus(err, http.StatusForbidden) {
+			if isNotFound(err) {
 				continue
 			}
 			return nil, err
