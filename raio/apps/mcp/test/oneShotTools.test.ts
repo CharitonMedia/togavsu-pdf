@@ -21,7 +21,8 @@ let dir: string;
 let previousConfigHome: string | undefined;
 
 beforeEach(async () => {
-  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "raiopdf-mcp-oneshot-")));
+  // Scratch folders carry AGENTS.md's claude-pdf- prefix.
+  dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "claude-pdf-mcp-oneshot-")));
   // An empty config home means the MCP enable flag is absent (gate closed).
   previousConfigHome = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = path.join(dir, "config");
@@ -34,6 +35,10 @@ afterEach(async () => {
     process.env.XDG_CONFIG_HOME = previousConfigHome;
   }
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+it("names its scratch folder with the claude-pdf- prefix", () => {
+  expect(path.basename(dir)).toMatch(/^claude-pdf-mcp-oneshot-/u);
 });
 
 async function makePdf(name: string, pages: number): Promise<string> {
