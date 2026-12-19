@@ -32,13 +32,13 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import {
   buildDocumentFacts,
   detectSignatureFacts,
-  getPack,
   getPackIntegrityBanner,
   hasEmbeddedSignatureMarkers,
-  listPacks,
   preflight,
   resolvePrepPlan,
 } from "@raiopdf/rules";
+// Togavsu: packs come from one store (bundled on the desktop, effective firm packs in the module).
+import { defaultCourtPack, findCourtPack, useCourtPacks } from "./lib/courtPacks";
 import type {
   DocumentFactsTextExtractor,
   DocumentFacts,
@@ -379,9 +379,6 @@ import { SearchIcon } from "./icons";
 import "./components/LegalModeBar.css";
 
 const ZOOM_STEP = 0.25;
-/** The registry's default jurisdiction pack — the fallback when no preference is stored. */
-const DEFAULT_PACK: JurisdictionPack = getPack();
-const AVAILABLE_FILING_PACKS: readonly JurisdictionPack[] = listPacks();
 const PACK_INTEGRITY_BANNER = getPackIntegrityBanner();
 const POINTS_PER_INCH = 72;
 const OCR_FAILURE_MESSAGE = "Couldn't make this document searchable.";
@@ -587,6 +584,12 @@ interface DocumentIdentityGuard {
 
 export function App() {
   const engineBridge = useEngineBridge();
+  // Togavsu: the default pack and the offered packs come from the court pack store
+  // (RaioPDF's registry on the desktop; the host's effective packs in the module).
+  const courtPacks = useCourtPacks();
+  /** The default jurisdiction pack: the fallback when no preference is stored. */
+  const DEFAULT_PACK: JurisdictionPack = defaultCourtPack(courtPacks);
+  const AVAILABLE_FILING_PACKS: readonly JurisdictionPack[] = courtPacks.packs;
   const [textEditPdfAPrompt, setTextEditPdfAPrompt] = useState<{
     resolve: (confirmed: boolean) => void;
   } | null>(null);
@@ -1190,13 +1193,8 @@ export function App() {
     message: null,
     result: null,
   });
-  const baseFilingPack = useMemo(() => {
-    try {
-      return getPack(filingPackId);
-    } catch {
-      return DEFAULT_PACK;
-    }
-  }, [filingPackId]);
+  // Togavsu: read the pack from the court pack store (falls back to the default pack).
+  const baseFilingPack = useMemo(() => findCourtPack(filingPackId, courtPacks), [filingPackId, courtPacks]);
   const selectedCourtProfile = useMemo(() => {
     const profileId = filingPreferences.lastCourtProfileByPack[baseFilingPack.id];
 

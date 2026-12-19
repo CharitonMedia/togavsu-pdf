@@ -1,9 +1,21 @@
 {
   "version": 1,
   "packs": {
+    "eighth-circuit-cmecf": {
+      "file": "eighth-circuit-cmecf.json",
+      "sha256": "403bf425d9b866921d1124e890691f6a6bba4b9369837c8be83b28b559786d2b"
+    },
     "federal-cmecf": {
       "file": "federal-cmecf.json",
       "sha256": "b7cff8cbcaf6444fab0f04e61a4658da75fc058bd2009d733bb1a1be9eb27e53"
+    },
+    "federal-moed-cmecf": {
+      "file": "federal-moed-cmecf.json",
+      "sha256": "1e1e4de73fba49a9e7f3bbecebffea1c8a61b2bf6b5e92ba454b1ee1b9b0650e"
+    },
+    "federal-mowd-cmecf": {
+      "file": "federal-mowd-cmecf.json",
+      "sha256": "3d6b1cec2342bec436b5a36782004bfe7af1de42b7d6f50648dd4185d4c539b1"
     },
     "florida": {
       "file": "florida.json",
@@ -20,6 +32,10 @@
     "indiana-iefs": {
       "file": "indiana-iefs.json",
       "sha256": "f37e7f1949c14974c252f786e019c0b13e81acb9115d82e36107a8c6b86a20e8"
+    },
+    "missouri-efiling": {
+      "file": "missouri-efiling.json",
+      "sha256": "fde9dbf9ddf78d697ef54c87fcd7794635196b3d195c5745f01c5e39fd3c1e1f"
     }
   }
 }

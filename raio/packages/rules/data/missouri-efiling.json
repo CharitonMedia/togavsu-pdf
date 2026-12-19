@@ -1,0 +1,249 @@
+{
+  "id": "missouri-efiling",
+  "schemaVersion": 2,
+  "name": "Missouri eFiling",
+  "packVersion": "1.0.0",
+  "jurisdiction": "Missouri",
+  "courtSystem": "Missouri circuit courts, Court of Appeals and Supreme Court",
+  "portal": "Missouri eFiling System",
+  "scopeNote": "Statewide Missouri eFiling System limits and Missouri Supreme Court Rules for circuit and appellate filings. A circuit's local rules or a judge's order may add requirements.",
+  "guidanceNote": "These checks are guidance only, not legal advice. Confirm the court's current rules, local rules and any order in your case before you file.",
+  "constraints": [
+    {
+      "id": "page-size-orientation",
+      "label": "Letter-size pages",
+      "kind": "rule",
+      "authority": "Missouri eFiling Document and Attachment Help; Mo. Sup. Ct. R. 84.03(b)(1) (appellate)",
+      "lastVerified": "2026-12-18",
+      "note": "The eFiling System takes 8.5 x 11 inch pages in portrait or landscape. RaioPDF checks portrait; a landscape page it flags is still accepted by the system.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "searchable-text",
+      "label": "Searchable text",
+      "kind": "rule",
+      "authority": "Mo. Sup. Ct. R. 84.03(c) (appellate); Missouri eFiling PDF FAQ, updated 6/10/14 (circuit)",
+      "lastVerified": "2026-12-18",
+      "note": "Appellate applications, motions, suggestions, briefs, writ petitions and answers and returns to a writ must be text-searchable PDF. For circuit filings no rule requiring it was found; the eFiling FAQ says many judges prefer it.",
+      "applicability": {
+        "scope": "varies",
+        "note": "Required in the appellate courts; preferred in the circuit courts."
+      }
+    },
+    {
+      "id": "file-size",
+      "label": "Document size cap",
+      "kind": "portal",
+      "authority": "Missouri eFiling Document and Attachment Help; Missouri eFiling FAQ E.1",
+      "lastVerified": "2026-12-18",
+      "note": "Each document may be up to 7 MB (the FAQ says 7.0 MB or 7,000 KB). The help page tells filers to split documents into files of 5 MB or less. RaioPDF uses 7,000,000 bytes as the cap and 5,000,000 bytes as the split size.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "envelope-size",
+      "label": "Submission size cap",
+      "kind": "portal",
+      "authority": "Missouri eFiling Document and Attachment Help; Missouri eFiling FAQ E.1",
+      "lastVerified": "2026-12-18",
+      "note": "The help page sets 20 MB for the whole submission; the FAQ says 21.0 MB. RaioPDF uses the lower figure, 20,000,000 bytes.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "document-title",
+      "label": "Document titles in the eFiling System",
+      "kind": "portal",
+      "authority": "Missouri eFiling Document and Attachment Help",
+      "lastVerified": "2026-12-18",
+      "note": "Titles take up to 160 characters; special characters other than commas, hyphens and ampersands are stripped. This is the title typed in the eFiling System, not the PDF filename, so RaioPDF does not check it.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "encryption",
+      "label": "Password protection and security",
+      "kind": "portal",
+      "authority": "Missouri eFiling Document and Attachment Help; Missouri eFiling FAQ E.4; Missouri eFiling PDF FAQ, updated 6/10/14",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "pdfa",
+      "label": "PDF/A",
+      "kind": "portal",
+      "authority": "Missouri eFiling PDF FAQ, updated 6/10/14",
+      "lastVerified": "2026-12-18",
+      "note": "The 2014 FAQ says the eFiling System cannot accept PDF/A documents. No newer court source on PDF/A was found. Ask the eFiling help desk before converting.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "hyperlinks",
+      "label": "Self-contained documents and hyperlinks",
+      "kind": "rule",
+      "authority": "Mo. Sup. Ct. R. 103.04(b)-(c)",
+      "lastVerified": "2026-12-18",
+      "note": "Documents in the official record must be self-contained and may not contain hyperlinks other than those the eFiling System adds. Rule 103.04(c) allows hyperlinks to authorities and record documents in a text-searchable PDF that meets its terms. RaioPDF does not check links.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "signature",
+      "label": "Electronic signature",
+      "kind": "rule",
+      "authority": "Mo. Sup. Ct. R. 103.04(d); Mo. Sup. Ct. R. 55.03",
+      "lastVerified": "2026-12-18",
+      "note": "A document that needs a signature is signed with an original, stamped or graphic signature, or in the form /s/ Name. Rule 55.03 sets what the signature block must include. RaioPDF does not check signatures.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "redaction",
+      "label": "Redaction of confidential information",
+      "kind": "rule",
+      "authority": "Mo. Sup. Ct. R. 55.025 (civil), 19.10 (criminal), 84.015 (appellate); Court Operating Rules 2.03 and 4.24(b), as amended effective July 1, 2026",
+      "lastVerified": "2026-12-18",
+      "note": "Filers redact confidential information as COR 4.24(b) defines it, in a way that shows information was redacted, file a Confidential Redacted Information Filing Sheet with the filing, and certify compliance. Use verified redaction so the text is removed, not covered. RaioPDF does not check this.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "appendix-separate",
+      "label": "Appendix filed as a separate document",
+      "kind": "rule",
+      "authority": "Mo. Sup. Ct. R. 84.04(h)",
+      "lastVerified": "2026-12-18",
+      "note": "A brief's appendix is filed as its own document, with its own table of contents, numbered from A1.",
+      "applicability": {
+        "scope": "varies",
+        "note": "Appellate briefs only."
+      }
+    },
+    {
+      "id": "active-content",
+      "label": "Active content",
+      "kind": "portal",
+      "authority": "Mo. Sup. Ct. R. 103.04(b)",
+      "lastVerified": "2026-12-18",
+      "note": "Rule 103.04(b) requires record documents to be self-contained. No Missouri source read for this build names scripts or actions.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "embedded-files",
+      "label": "Embedded files",
+      "kind": "portal",
+      "authority": "Mo. Sup. Ct. R. 103.04(b)",
+      "lastVerified": "2026-12-18",
+      "note": "Rule 103.04(b) requires record documents to be self-contained. No Missouri source read for this build names embedded files.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "metadata-scrub",
+      "label": "Metadata scrub",
+      "kind": "portal",
+      "authority": "No Missouri source found",
+      "lastVerified": "2026-12-18",
+      "note": "No Missouri rule or eFiling page read for this build addresses document metadata.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "flatten-forms",
+      "label": "Lock fillable form fields",
+      "kind": "portal",
+      "authority": "No Missouri source found",
+      "lastVerified": "2026-12-18",
+      "note": "No Missouri rule or eFiling page read for this build addresses fillable form fields.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    }
+  ],
+  "pageSize": {
+    "w": 8.5,
+    "h": 11,
+    "in": true
+  },
+  "orientation": "portrait",
+  "clerkStampSpace": {
+    "firstPage": {
+      "x": 0,
+      "y": 0,
+      "w": 0.01,
+      "h": 0.01
+    },
+    "laterPages": null
+  },
+  "maxFileBytes": 7000000,
+  "recommendedMaxFileBytes": 5000000,
+  "maxEnvelopeBytes": 20000000,
+  "pdfa": {
+    "stance": "unknown",
+    "prepDefault": "off",
+    "authority": "Missouri eFiling PDF FAQ, updated 6/10/14",
+    "lastVerified": "2026-12-18",
+    "note": "The 2014 FAQ says the eFiling System cannot accept PDF/A. No newer court source was found, so RaioPDF neither converts nor rejects PDF/A here. Ask the eFiling help desk.",
+    "flavor": "pdfa-2b"
+  },
+  "activeContent": {
+    "stance": "unknown",
+    "prepDefault": "on",
+    "authority": "Mo. Sup. Ct. R. 103.04(b)",
+    "lastVerified": "2026-12-18",
+    "note": "Rule 103.04(b) requires self-contained record documents but does not name scripts or actions. Removing them stays on by default as a safe step."
+  },
+  "encryption": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "Missouri eFiling Document and Attachment Help; Missouri eFiling FAQ E.4; Missouri eFiling PDF FAQ, updated 6/10/14",
+    "lastVerified": "2026-12-18",
+    "note": "The eFiling System does not accept a password-protected PDF or one with other protection, security or encryption."
+  },
+  "embeddedFiles": {
+    "stance": "unknown",
+    "prepDefault": "on",
+    "authority": "Mo. Sup. Ct. R. 103.04(b)",
+    "lastVerified": "2026-12-18",
+    "note": "Rule 103.04(b) requires self-contained record documents but does not name embedded files. Removing them stays on by default as a safe step."
+  },
+  "metadataScrub": {
+    "stance": "unknown",
+    "prepDefault": "on",
+    "authority": "No Missouri source found",
+    "lastVerified": "2026-12-18",
+    "note": "No Missouri rule or eFiling page read for this build addresses document metadata. Scrubbing stays on by default."
+  },
+  "ocr": {
+    "stance": "preferred",
+    "prepDefault": "on",
+    "condition": "required for appellate applications, motions, suggestions, briefs, writ petitions and answers and returns to a writ",
+    "authority": "Mo. Sup. Ct. R. 84.03(c) (appellate); Missouri eFiling PDF FAQ, updated 6/10/14 (circuit)",
+    "lastVerified": "2026-12-18",
+    "note": "Required in the appellate courts. For circuit filings the eFiling FAQ says many judges prefer text-searchable documents."
+  },
+  "flattenForms": {
+    "stance": "unknown",
+    "prepDefault": "off",
+    "authority": "No Missouri source found",
+    "lastVerified": "2026-12-18",
+    "note": "No Missouri rule or eFiling page read for this build addresses fillable form fields."
+  },
+  "splitNaming": "{name} - Part {n} of {total}"
+}

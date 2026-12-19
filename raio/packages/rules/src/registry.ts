@@ -3,6 +3,11 @@ import { floridaPack } from "./florida.js";
 import { georgiaEfilegaPack } from "./georgia-efilega.js";
 import { georgiaPeachcourtPack } from "./georgia-peachcourt.js";
 import { indianaIefsPack } from "./indiana-iefs.js";
+// Togavsu: Missouri and federal Missouri packs for the Togavsu PDF module.
+import { eighthCircuitCmecfPack } from "./eighth-circuit-cmecf.js";
+import { federalMoedCmecfPack } from "./federal-moed-cmecf.js";
+import { federalMowdCmecfPack } from "./federal-mowd-cmecf.js";
+import { missouriEfilingPack } from "./missouri-efiling.js";
 import manifestJson from "../data/packs.manifest.json" with { type: "json" };
 import type { PackIntegrityIssue, PackManifest } from "./packIntegrity.js";
 import { verifyBundledPackIntegrity } from "./packIntegrity.js";
@@ -10,6 +15,11 @@ import type { JurisdictionPack, JurisdictionPackId } from "./types.js";
 
 export const DEFAULT_PACK_ID = "florida";
 export const UNKNOWN_PACK_ID = "unknown";
+
+// Togavsu: the desktop build keeps DEFAULT_PACK_ID. A host (the Togavsu module,
+// whose module setting default_pack is missouri-efiling) sets its own default
+// at startup with setDefaultPackId before it reads packs.
+let defaultPackId: JurisdictionPackId = DEFAULT_PACK_ID;
 
 export const unknownPack: JurisdictionPack = {
   id: UNKNOWN_PACK_ID,
@@ -67,12 +77,18 @@ registerBundledPack(federalCmecfPack);
 registerBundledPack(georgiaEfilegaPack);
 registerBundledPack(georgiaPeachcourtPack);
 registerBundledPack(indianaIefsPack);
+// Togavsu: the four Missouri and federal Missouri packs.
+registerBundledPack(missouriEfilingPack);
+registerBundledPack(federalMoedCmecfPack);
+registerBundledPack(federalMowdCmecfPack);
+registerBundledPack(eighthCircuitCmecfPack);
 
-export function getPack(id: JurisdictionPackId = DEFAULT_PACK_ID): JurisdictionPack {
+// Togavsu: getPack() with no id reads the host's default (DEFAULT_PACK_ID unless set).
+export function getPack(id: JurisdictionPackId = defaultPackId): JurisdictionPack {
   const pack = packs.get(id);
 
   if (!pack) {
-    if (id === DEFAULT_PACK_ID && packIntegrityIssues.length > 0) {
+    if (id === defaultPackId && packIntegrityIssues.length > 0) {
       return unknownPack;
     }
 
@@ -80,6 +96,25 @@ export function getPack(id: JurisdictionPackId = DEFAULT_PACK_ID): JurisdictionP
   }
 
   return pack;
+}
+
+// Togavsu: host-set default pack id.
+/** The pack getPack() returns when no id is given. */
+export function getDefaultPackId(): JurisdictionPackId {
+  return defaultPackId;
+}
+
+/**
+ * Set the default pack for this process (a host calls this once at startup).
+ * Refused for an id no bundled pack has; pass DEFAULT_PACK_ID to go back to
+ * RaioPDF's own default.
+ */
+export function setDefaultPackId(id: JurisdictionPackId): void {
+  if (id !== DEFAULT_PACK_ID && !packs.has(id)) {
+    throw new Error(`Unknown jurisdiction pack: ${id}`);
+  }
+
+  defaultPackId = id;
 }
 
 export function listPacks(): readonly JurisdictionPack[] {
