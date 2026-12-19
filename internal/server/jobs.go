@@ -309,6 +309,27 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, v viewer, id, 
 	_, _ = w.Write(res)
 }
 
+// runJobCall runs a job's raio-serverd call. raio-serverd acknowledges a cancel for a
+// call it isn't running without keeping it, so a cancel that came before the call
+// started, or while it was starting, is honored here: a job cancelled before its call
+// doesn't start it, and one cancelled during it ends cancelled (its outputs, in the job
+// folder, go with it).
+func (s *Server) runJobCall(ctx context.Context, j *job, path string, args map[string]any) (json.RawMessage, error) {
+	cancelled := func() bool {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		return j.cancelRequested
+	}
+	if cancelled() {
+		return nil, cancelledError
+	}
+	res, err := s.c.Serverd.Run(ctx, path, j.ID, args, j.progress)
+	if err == nil && cancelled() {
+		return nil, cancelledError
+	}
+	return res, err
+}
+
 // cancelJob asks a job to stop. A waiting job ends at once; a running one is cancelled
 // in raio-serverd (RaioPDF's cancel flags) and ends with PATH_OP_CANCELLED.
 func (s *Server) cancelJobByID(ctx context.Context, v viewer, id string) error {

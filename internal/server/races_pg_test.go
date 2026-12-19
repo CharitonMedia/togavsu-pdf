@@ -592,3 +592,143 @@ func sumOf(b []byte) (int64, string, error) {
 	h := sha256.Sum256(b)
 	return int64(len(b)), hex.EncodeToString(h[:]), nil
 }
+
+// The documents list leaves out a document whose core file the viewer no longer
+// reaches, as opening it would, and marks none of them used.
+func TestTheDocumentListLeavesOutDocumentsTheViewerNoLongerReaches(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	srv := httptest.NewServer(&fakeCore{})
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	add := func(name, fileID string) docRow {
+		d := docRow{UserID: "user-1", Name: name, Origin: "upload"}
+		if fileID != "" {
+			d.Origin = "file"
+			d.FileID = sql.NullString{String: fileID, Valid: true}
+		}
+		d, err := s.newDoc(ctx, d, writePDF(t, s, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	open := add("open.pdf", "f-1")
+	walled := add("walled.pdf", "f-walled")
+	local := add("local.pdf", "")
+	used := func(id string) time.Time {
+		var at time.Time
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT last_used_at FROM workspace_documents WHERE id = $1`, id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	before := used(walled.ID)
+	docs, err := s.recentDocs(ctx, viewer{UserID: "user-1", Token: "tok"}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, d := range docs {
+		listed[d.ID] = true
+	}
+	if !listed[open.ID] || !listed[local.ID] || listed[walled.ID] || len(docs) != 2 {
+		t.Fatalf("listed %v: want the open and local documents only", listed)
+	}
+	if !used(walled.ID).Equal(before) {
+		t.Fatal("listing marked a document used")
+	}
+	// Failure path: a core that can't answer fails the list rather than hide documents.
+	srv.Close()
+	if _, err := s.recentDocs(ctx, viewer{UserID: "user-1", Token: "tok"}, 10); err == nil {
+		t.Fatal("listing with the core down: no error")
+	}
+}
+
+// A cancel raio-serverd acknowledges without keeping (it isn't running the call yet)
+// still ends the job cancelled: one cancelled before its call never starts it, one
+// cancelled while the call starts ends cancelled, and one nobody cancels succeeds.
+func TestACancelBeforeOrDuringTheServerdCallIsKept(t *testing.T) {
+	for _, when := range []string{"before", "during", "never"} {
+		t.Run(when, func(t *testing.T) {
+			s := testServer(t)
+			v := viewer{UserID: "user-1", Token: "tok"}
+			d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "sample.pdf", Origin: "upload"}, writePDF(t, s, "sample"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var mu sync.Mutex
+			opsCalled := false
+			configuring := make(chan struct{})
+			release := make(chan struct{})
+			fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/config":
+					if when == "before" {
+						close(configuring)
+						<-release
+					}
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				case strings.HasPrefix(r.URL.Path, "/cancel/"):
+					// Acknowledged, not kept: no call of that id is running here.
+					_, _ = w.Write([]byte(`{"ok":true}`))
+				case r.URL.Path == "/ops/compress":
+					mu.Lock()
+					opsCalled = true
+					mu.Unlock()
+					var call struct {
+						JobID string `json:"job_id"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&call)
+					if when == "during" {
+						if err := s.cancelJobByID(context.Background(), v, call.JobID); err != nil {
+							t.Error(err)
+						}
+					}
+					w.Header().Set("Content-Type", "application/x-ndjson")
+					_, _ = w.Write([]byte(`{"result":{"ok":true}}` + "\n"))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			t.Cleanup(fake.Close)
+			s.c.Serverd = &serverd.Client{Endpoint: func(context.Context) (string, string, error) { return fake.URL, "token", nil }}
+			r := httptest.NewRequest(http.MethodPost, "/host/path_op_compress", nil)
+			w := httptest.NewRecorder()
+			s.pathOpJob(w, r, v, "compress", "", map[string]any{"grant": d.ID})
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("start: %d %s", w.Code, w.Body)
+			}
+			var started struct {
+				JobID string `json:"job_id"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &started); err != nil {
+				t.Fatal(err)
+			}
+			s.jobs.mu.Lock()
+			j := s.jobs.byID[started.JobID]
+			s.jobs.mu.Unlock()
+			if when == "before" {
+				<-configuring
+				if err := s.cancelJobByID(context.Background(), v, started.JobID); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+			}
+			<-j.finished
+			j.mu.Lock()
+			status := j.status
+			j.mu.Unlock()
+			mu.Lock()
+			called := opsCalled
+			mu.Unlock()
+			want, wantCalled := jobCancelled, when == "during"
+			if when == "never" {
+				want, wantCalled = jobSucceeded, true
+			}
+			if status != want || called != wantCalled {
+				t.Fatalf("job %s, raio-serverd call made %v: want %s, %v", status, called, want, wantCalled)
+			}
+		})
+	}
+}

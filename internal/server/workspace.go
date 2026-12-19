@@ -90,15 +90,8 @@ func (s *Server) docFor(ctx context.Context, v viewer, id string) (docRow, error
 	if err != nil {
 		return docRow{}, err
 	}
-	switch {
-	case d.FileID.Valid:
-		if _, err := s.getFile(ctx, v.Token, d.FileID.String); err != nil {
-			return docRow{}, err
-		}
-	case d.MatterID.Valid:
-		if _, err := s.getMatter(ctx, v.Token, d.MatterID.String); err != nil {
-			return docRow{}, err
-		}
+	if err := s.coreAccess(ctx, v, d); err != nil {
+		return docRow{}, err
 	}
 	if _, err := os.Stat(s.docPath(d.ID)); err != nil {
 		return docRow{}, notFound()
@@ -107,6 +100,19 @@ func (s *Server) docFor(ctx context.Context, v viewer, id string) (docRow, error
 		return docRow{}, err
 	}
 	return d, nil
+}
+
+// coreAccess checks that the viewer still reaches the document's core file, or its
+// matter when it has no file yet.
+func (s *Server) coreAccess(ctx context.Context, v viewer, d docRow) error {
+	var err error
+	switch {
+	case d.FileID.Valid:
+		_, err = s.getFile(ctx, v.Token, d.FileID.String)
+	case d.MatterID.Valid:
+		_, err = s.getMatter(ctx, v.Token, d.MatterID.String)
+	}
+	return err
 }
 
 // touch marks a document used now, so retention counts from its last use. While the
@@ -345,16 +351,31 @@ func (s *Server) recentDocs(ctx context.Context, v viewer, limit int) ([]docView
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []docView{}
+	var docs []docRow
 	for rows.Next() {
 		d, err := scanDoc(rows)
 		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		docs = append(docs, d)
+	}
+	if err := closeRows(rows); err != nil {
+		return nil, err
+	}
+	// A document whose file or matter the viewer no longer reaches (a wall put up since
+	// it was opened) is left out, as docFor refuses it; listing marks nothing used.
+	out := []docView{}
+	for _, d := range docs {
+		if err := s.coreAccess(ctx, v, d); err != nil {
+			if isCoreStatus(err, http.StatusNotFound) || isCoreStatus(err, http.StatusForbidden) {
+				continue
+			}
 			return nil, err
 		}
 		out = append(out, d.view())
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Server) getDocument(w http.ResponseWriter, r *http.Request, v viewer) {

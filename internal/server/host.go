@@ -457,7 +457,7 @@ func (s *Server) pathOpJob(w http.ResponseWriter, r *http.Request, v viewer, op,
 			return nil, err
 		}
 		s.pushLimits(ctx, s.settings(ctx))
-		res, err := s.c.Serverd.Run(ctx, "/ops/"+op, j.ID, m, j.progress)
+		res, err := s.runJobCall(ctx, j, "/ops/"+op, m)
 		if err != nil {
 			return nil, err
 		}
@@ -502,7 +502,7 @@ func (s *Server) protectToTarget(w http.ResponseWriter, r *http.Request, v viewe
 		if err := os.MkdirAll(s.jobOut(j.ID), dirMode); err != nil {
 			return nil, err
 		}
-		res, err := s.c.Serverd.Run(ctx, "/ops/protect", j.ID, m, j.progress)
+		res, err := s.runJobCall(ctx, j, "/ops/protect", m)
 		if err != nil {
 			return nil, err
 		}
@@ -587,7 +587,7 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 		m := in.(map[string]any)
 		m["output_dir"] = out
 		s.pushLimits(ctx, s.settings(ctx))
-		res, err := s.c.Serverd.Run(ctx, "/ops/"+cmd, j.ID, m, j.progress)
+		res, err := s.runJobCall(ctx, j, "/ops/"+cmd, m)
 		if err != nil {
 			return nil, err
 		}
@@ -772,7 +772,7 @@ func (s *Server) productionContinuation(w http.ResponseWriter, r *http.Request, 
 				return nil, err
 			}
 		}
-		res, err := s.c.Serverd.Run(ctx, "/ops/read_production_continuation", j.ID, map[string]any{"directoryGrant": packageRoot(pkg)}, j.progress)
+		res, err := s.runJobCall(ctx, j, "/ops/read_production_continuation", map[string]any{"directoryGrant": packageRoot(pkg)})
 		if err != nil {
 			return nil, err
 		}
