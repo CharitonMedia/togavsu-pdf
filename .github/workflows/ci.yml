@@ -208,9 +208,10 @@ jobs:
         run: bash scripts/ci/image-tools-check.sh claude-pdf-base:ci
       # PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed before a
       # release; findings with no fix yet are listed in docs/SCAN.md. This step reports the
-      # fixable ones on every run (as a warning, so one stale library doesn't block the
-      # other slices' PRs); the release gate is docs/SCAN.md's count being zero.
-      - name: Trivy (fixable HIGH and CRITICAL, report)
+      # fixable ones on every run and fails on any in a Java library (the Stirling-PDF JAR,
+      # whose versions raio/engine/dependency-overrides.gradle sets); the others warn, and
+      # the release gate for them is docs/SCAN.md's count being zero.
+      - name: Trivy (fixable HIGH and CRITICAL; fails on Java libraries)
         run: bash scripts/ci/trivy-fixable.sh claude-pdf-base:ci
       - name: Build the module image
         if: needs.parts.outputs.all == 'true'
@@ -225,6 +226,6 @@ jobs:
       - name: Container smoke test
         if: needs.parts.outputs.all == 'true'
         run: bash scripts/ci/container-smoke.sh claude-pdf-module:ci
-      - name: Trivy on the module image (fixable HIGH and CRITICAL, report)
+      - name: Trivy on the module image (fixable HIGH and CRITICAL; fails on Java libraries)
         if: needs.parts.outputs.all == 'true'
         run: bash scripts/ci/trivy-fixable.sh claude-pdf-module:ci
