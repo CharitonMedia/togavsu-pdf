@@ -182,7 +182,8 @@ test("keeps unsaved edits when the frame goes away and restores them", async ({ 
   await test.step("add a comment", async () => {
     const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
     await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
-    await clickAt(page, canvas, 0.3, 0.6);
+    // High on the page, so the point is inside the viewport.
+    await clickAt(page, canvas, 0.3, 0.3);
     await app.getByLabel("Comment text").fill("Ask Avery Sample about page 2");
     await app.getByRole("button", { name: "Save Note" }).click();
     await expect(pins).toHaveCount(before + 1);
