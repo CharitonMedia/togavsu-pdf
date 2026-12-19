@@ -306,6 +306,31 @@ describe("togavsu autosave", () => {
     expect(second.sent().at(-1)).toBe("DELETE /m/pdf/api/documents/copy-doc");
   });
 
+  it("passes the work an op output carried on to the copy that stands in for it", async () => {
+    const { autosave, sent } = setup({
+      "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-1" }),
+      "PUT /m/pdf/api/uploads/u-1": () => jsonResponse({ upload_id: "u-1" }),
+      "POST /m/pdf/api/uploads/u-1/finish": () => jsonResponse({ ...DOC, id: "copy-doc", file_id: null }),
+      "PUT /m/pdf/api/documents/copy-doc/working": () => jsonResponse({ ...DOC, id: "copy-doc", dirty: true }),
+      "DELETE /m/pdf/api/documents/copy-doc": () => jsonResponse({ id: "copy-doc", closed: true }),
+    });
+    // The source's pending annotations were autosaved, then applied into an op output.
+    autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+    await vi.runAllTimersAsync();
+    autosave.carryOver("doc-1", "out-1");
+    // The output reopened in memory: its copy carries the source's work on,
+    // whichever of the two the app records first.
+    const key = autosave.newCopy("Edited.pdf", [], "out-1");
+    autosave.carryOver("doc-2", "out-1");
+    autosave.update(key, { draft: null, bytes: new Uint8Array([37, 80, 68, 70]), unsaved: true });
+    await vi.runAllTimersAsync();
+    await autosave.discard(key);
+    expect(sent()).toContain("DELETE /m/pdf/api/documents/doc-1/draft");
+    expect(sent()).toContain("DELETE /m/pdf/api/documents/copy-doc");
+    // doc-2 had no autosaved work here, so the module was asked what it holds.
+    expect(sent()).toContain("GET /m/pdf/api/documents/doc-2");
+  });
+
   it("keeps trying to remove discarded work until it goes", async () => {
     let failures = 2;
     const { autosave, sent } = setup({

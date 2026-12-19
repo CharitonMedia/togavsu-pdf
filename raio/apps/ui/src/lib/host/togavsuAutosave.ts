@@ -70,9 +70,11 @@ export interface TogavsuAutosave {
    * A key for a document made in the app, with no workspace document yet. Its
    * first update must carry its bytes. `takenFrom` names the documents whose
    * unsaved work it carries on: their autosaved work is removed once this one
-   * is saved or discarded.
+   * is saved or discarded. `carriedBy` is a workspace document the copy
+   * stands in for (an op output reopened in memory): the work it carried on
+   * passes to the copy.
    */
-  newCopy(name: string, takenFrom?: readonly string[]): string;
+  newCopy(name: string, takenFrom?: readonly string[], carriedBy?: string | null): string;
   /**
    * The document `toKey` now carries on the unsaved work of `fromKey` (an op
    * output opened in its place): that work is removed once `toKey` is saved
@@ -153,6 +155,8 @@ export function createTogavsuAutosave(
   /** Where an earlier key went: a copy to its staged document, a saved document to the one it was saved as. */
   const aliases = new Map<string, string>();
   const restores = new Map<string, AutosaveRestore>();
+  /** The copy that stands in for a workspace document (an op output reopened in memory). */
+  const standIns = new Map<string, string>();
   /** Removals that failed and wait to be tried again. */
   const retryTimers = new Set<ReturnType<typeof setTimeout>>();
   let copyCounter = 0;
@@ -462,17 +466,27 @@ export function createTogavsuAutosave(
       schedule(doc, delayMs);
     },
     flushAll,
-    newCopy(name, takenFrom = []) {
+    newCopy(name, takenFrom = [], carriedBy = null) {
       copyCounter += 1;
       const key = `${COPY_PREFIX}${copyCounter}`;
       const doc = blank(key, null, name, true);
-      doc.takenFrom = takenFrom.filter((from) => from !== key);
+      const carrier = carriedBy ? lookup(carriedBy) : undefined;
+      const carried = carrier ? carrier.takenFrom : [];
+      if (carrier) {
+        carrier.takenFrom = [];
+      }
+      if (carriedBy) {
+        // Work handed to the output later goes to this copy too.
+        standIns.set(carriedBy, key);
+      }
+      doc.takenFrom = [...new Set([...takenFrom, ...carried])].filter((from) => from !== key);
       docs.set(key, doc);
       return key;
     },
     carryOver(fromKey, toKey) {
-      const to = toKey.startsWith(COPY_PREFIX) ? lookup(toKey) : entry(toKey);
-      if (!to || resolveKey(fromKey) === resolveKey(toKey) || to.takenFrom.includes(fromKey)) {
+      const target = standIns.get(toKey) ?? toKey;
+      const to = target.startsWith(COPY_PREFIX) ? lookup(target) : entry(target);
+      if (!to || resolveKey(fromKey) === resolveKey(target) || to.takenFrom.includes(fromKey)) {
         return;
       }
       to.takenFrom.push(fromKey);

@@ -48,6 +48,8 @@ export function resolveAutosaveKey(
     filePath: string | null;
     fileName: string | null;
     autosaveKey?: string | null | undefined;
+    /** The op output a document reopened in memory stands in for. */
+    tempBackingGrant?: string | null | undefined;
   },
 ): string | null {
   if (!document.source) {
@@ -65,7 +67,7 @@ export function resolveAutosaveKey(
     // Later edits of the same document, staged or not yet.
     return recorded;
   }
-  return autosave.newCopy(document.fileName ?? "Document.pdf", recorded ? [recorded] : []);
+  return autosave.newCopy(document.fileName ?? "Document.pdf", recorded ? [recorded] : [], document.tempBackingGrant ?? null);
 }
 
 /**

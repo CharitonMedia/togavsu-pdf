@@ -2653,6 +2653,7 @@ export function App() {
       filePath: document.filePath,
       fileName: document.fileName,
       autosaveKey: document.autosaveKey,
+      tempBackingGrant: document.tempBackingGrant,
     });
     if (!key) {
       return;
@@ -2685,6 +2686,7 @@ export function App() {
     document.filePath,
     document.generation,
     document.source,
+    document.tempBackingGrant,
     editingHasUnsavedEdits,
     editingSyncedSource,
     pendingRedactions,

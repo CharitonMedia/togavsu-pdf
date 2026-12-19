@@ -21,7 +21,7 @@ describe("togavsu autosave restore", () => {
   it("gives a document made in the app an autosave copy of its own, apart from its Save destination", () => {
     let counter = 0;
     const autosave = {
-      newCopy: vi.fn((_name: string, _takenFrom?: readonly string[]) => `copy:${++counter}`),
+      newCopy: vi.fn((_name: string, _takenFrom?: readonly string[], _carriedBy?: string | null) => `copy:${++counter}`),
       isCopyKey: (key: string) => key.startsWith("copy:"),
     };
     const memory = { kind: "memory" };
@@ -30,19 +30,22 @@ describe("togavsu autosave restore", () => {
     // A merge cleared filePath so Save can't overwrite the source: a new copy
     // that carries on the source's work.
     expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Merged.pdf", autosaveKey: "doc-1" })).toBe("copy:1");
-    expect(autosave.newCopy).toHaveBeenLastCalledWith("Merged.pdf", ["doc-1"]);
+    expect(autosave.newCopy).toHaveBeenLastCalledWith("Merged.pdf", ["doc-1"], null);
     // Later edits of that document keep its copy.
     expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Merged.pdf", autosaveKey: "copy:1" })).toBe("copy:1");
     // An OCR result or Word import opened with no file: a copy with nothing to carry on.
     expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Scan.pdf" })).toBe("copy:2");
-    expect(autosave.newCopy).toHaveBeenLastCalledWith("Scan.pdf", []);
+    expect(autosave.newCopy).toHaveBeenLastCalledWith("Scan.pdf", [], null);
     // Once saved, the document's own id again.
     expect(resolveAutosaveKey(autosave, { source: memory, filePath: "copy-doc", fileName: "Merged.pdf", autosaveKey: "copy:1" })).toBe("copy-doc");
     // A streamed document is always backed by its grant; a browser file has nothing to autosave to.
     expect(resolveAutosaveKey(autosave, { source: { kind: "rangeGrant", grant: "doc-3" }, filePath: null, fileName: null })).toBe("doc-3");
     expect(resolveAutosaveKey(autosave, { source: { kind: "rangeFile" }, filePath: null, fileName: null })).toBeNull();
     expect(resolveAutosaveKey(autosave, { source: null, filePath: null, fileName: null })).toBeNull();
-    expect(autosave.newCopy).toHaveBeenCalledTimes(2);
+    // An op output reopened in memory: the copy stands in for the output grant.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Edited.pdf", tempBackingGrant: "out-1" })).toBe("copy:3");
+    expect(autosave.newCopy).toHaveBeenLastCalledWith("Edited.pdf", [], "out-1");
+    expect(autosave.newCopy).toHaveBeenCalledTimes(3);
   });
 
   it("names the autosave key Save As and Discard act on", () => {
