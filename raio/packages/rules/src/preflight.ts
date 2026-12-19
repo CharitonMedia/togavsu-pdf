@@ -721,12 +721,23 @@ function buildCheck(
 
   return {
     checkId,
-    label: result.label ?? constraint.label,
+    // Togavsu: a label the firm set on the constraint (a firm setting) names the row,
+    // in place of the check's own wording.
+    label: (firmSetLabel(pack, checkId) ? constraint.label : undefined) ?? result.label ?? constraint.label,
     authority: result.authority ?? constraint.authority,
     detail: result.detail,
     kind: constraint.kind,
     status: result.status,
   };
+}
+
+/**
+ * Togavsu: whether a firm setting changed this check's constraint label (the label
+ * itself, or the whole constraint) on an effective pack.
+ */
+function firmSetLabel(pack: JurisdictionPack, checkId: string): boolean {
+  const marks = (pack as { firmSettings?: readonly { pointer: string; checkIds: readonly string[] }[] }).firmSettings ?? [];
+  return marks.some((mark) => mark.checkIds.includes(checkId) && /^\/constraints\/[^/]+(\/label)?$/u.test(mark.pointer));
 }
 
 function findConstraint(

@@ -200,6 +200,28 @@ describe("applyFirmOverrides", () => {
     ]);
   });
 
+  it("names a policy-backed check by the label the firm set on its constraint", () => {
+    const moed = getPack("federal-moed-cmecf");
+    const labels = {
+      "active-content": "Scripts and actions",
+      encryption: "Passwords",
+      "embedded-files": "Attachments inside the PDF",
+      "metadata-scrub": "Hidden metadata",
+      "flatten-forms": "Form fields",
+    } as const;
+    const result = applyFirmOverrides(moed, Object.entries(labels).map(([id, label]) => change(`/constraints/${id}/label`, label)));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const firm = preflight(facts, result.pack);
+    const bundled = preflight(facts, moed);
+    for (const [id, label] of Object.entries(labels)) {
+      expect(firm.checks.find((check) => check.checkId === id)?.label).toBe(label);
+      // Failure path: with no firm label the check keeps its own wording.
+      expect(bundled.checks.find((check) => check.checkId === id)?.label).not.toBe(label);
+    }
+    expect(bundled.checks.find((check) => check.checkId === "active-content")?.label).toBe("Active content");
+  });
+
   it("uses a firm authority on a policy-backed constraint in preflight and Prepare for Filing", () => {
     const moed = getPack("federal-moed-cmecf");
     const index = moed.constraints.findIndex((constraint) => constraint.id === "encryption");

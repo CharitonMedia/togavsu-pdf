@@ -30,7 +30,8 @@ What we changed
       marks of earlier firm values inside it; a constraint's value set by index or by
       id is one firm value for marks and reset);
       a host-set default pack id (registry.ts); the clerk stamp check now names each
-      pack's own reserved area (preflight.ts); tests extended for the new packs.
+      pack's own reserved area, and a check whose constraint label the firm set shows that
+      label (preflight.ts); tests extended for the new packs.
     apps/ui: packs read from one store a host can fill with effective firm packs and
       its default (lib/courtPacks.ts, App.tsx); Prepare for Filing lists firm settings,
       cites them on checks and names a firm pack by its own name; the Case Caption tool offers formbook court templates
