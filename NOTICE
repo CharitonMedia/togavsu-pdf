@@ -36,7 +36,8 @@ What we changed
       lib/captionActions.ts), with formbook's not-reviewed notice and credit, filling
       each template's header the way that court and document type lay it out, offering
       only templates whose header (every field its layout or Typst code requires)
-      the form can fill, and dropping a preview whose
+      the form can fill, giving each field the kind of value (text or list) the template
+      reads, and dropping a preview whose
       inputs changed while it rendered.
     skills/raiopdf/SKILL.md: lists the four new packs.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.

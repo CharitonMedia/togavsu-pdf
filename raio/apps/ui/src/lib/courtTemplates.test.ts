@@ -159,17 +159,17 @@ describe("court templates", () => {
   it("offers only templates whose header the caption form can fill", async () => {
     const ca = "eighth-circuit/court-of-appeals";
     const coa = "eighth-circuit/missouri/state/court-of-appeals";
-    const ed = "eighth-circuit/missouri/federal/eastern-district";
+    const wd = "eighth-circuit/missouri/federal/western-district";
     const courts = [
-      { court: ed, name: "Eastern District of Missouri", doctypes: ["complaint", "motion-brief"], fields: [] },
       { court: ca, name: "Eighth Circuit Court of Appeals", doctypes: ["answering-brief", "opening-brief", "reply-brief"], fields: [] },
       { court: coa, name: "Missouri Court of Appeals", doctypes: ["opening-brief", "petition-for-writ"], fields: [] },
       { court: "eighth-circuit/missouri/state/new-court", name: "New court", doctypes: ["new-brief"], fields: [] },
+      { court: wd, name: "Western District of Missouri", doctypes: ["complaint", "motion-brief"], fields: [] },
     ];
     const offered = [
-      { ...courts[0], doctypes: ["complaint"] },
-      { ...courts[2], doctypes: ["petition-for-writ"] },
-      courts[3],
+      { ...courts[1], doctypes: ["petition-for-writ"] },
+      courts[2],
+      { ...courts[3], doctypes: ["motion-brief"] },
     ];
     expect(offeredInCaptionForm(courts)).toEqual(offered);
 
@@ -231,6 +231,23 @@ describe("court templates", () => {
         extras: [...(shape.extras ?? [])],
       });
     }
+  });
+
+  it("gives every header field the kind of value (text, list or map) its template's sample has", () => {
+    const courtsRoot = fileURLToPath(new URL("../../../../../formbook/courts/", import.meta.url));
+    const kindOf = (value: unknown) => Array.isArray(value) ? "list" : typeof value === "object" && value !== null ? "map" : "text";
+    const found: Record<string, Record<string, string>> = {};
+    const wanted: Record<string, Record<string, string>> = {};
+    for (const path of Object.keys(COURT_TEMPLATE_SHAPES)) {
+      const usage = join(courtsRoot, path, "usage");
+      const sample = readdirSync(usage).filter((name) => name.startsWith("INPUT-") && name.endsWith(".md")).sort()[0]!;
+      const kinds = headerKinds(readFileSync(join(usage, sample), "utf8").replace(/\r\n/gu, "\n").split("\n---", 1)[0]!);
+      const court = path.slice(0, path.lastIndexOf("/"));
+      const fields = captionToTemplateFields(form, { court, doctype: path.slice(path.lastIndexOf("/") + 1) });
+      found[path] = Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, kindOf(value)]));
+      wanted[path] = Object.fromEntries(Object.keys(fields).map((key) => [key, kinds[key] ?? "absent"]));
+    }
+    expect(found).toEqual(wanted);
   });
 
   it("renders through the module API and returns the rendered bytes", async () => {
@@ -332,6 +349,23 @@ function headerShape(header: string) {
   };
 }
 
+/** The kind of each top-level value in a sample's YAML header: text, list or map. */
+function headerKinds(header: string): Record<string, string> {
+  const lines = header.split("\n").slice(1).filter((line) => line.trim() && !line.trimStart().startsWith("#"));
+  const kinds: Record<string, string> = {};
+  lines.forEach((line, index) => {
+    const top = /^([A-Za-z_][\w]*):\s*(.*)$/u.exec(line);
+    if (!top) return;
+    const value = top[2]!;
+    const next = lines[index + 1] ?? "";
+    if (value.startsWith("[")) kinds[top[1]!] = "list";
+    else if (value.startsWith("{")) kinds[top[1]!] = "map";
+    else if (value && !value.startsWith("#")) kinds[top[1]!] = "text";
+    else kinds[top[1]!] = /^\s*-(\s|$)/u.test(next) ? "list" : "map";
+  });
+  return kinds;
+}
+
 /** The value at a dotted path in a header value, or undefined. */
 function at(value: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((current, key) => (
@@ -423,12 +457,69 @@ function layoutRequirements(formbookRoot: string, layout: string, fields: Record
   return [...missing].sort();
 }
 
-/** The header keys a template written in Typst requires (`need(meta, "key")`) that `fields` doesn't hold. */
+/**
+ * The header fields a template's Typst code reads that `fields` doesn't hold:
+ * `need(meta, "key")`, `meta.at("key")` with no default, an `assert` that a key
+ * is there, and direct reads (`meta.a.b`, and through `let x = meta.a` or
+ * `for x in meta.a`), unless the code checks for that key (`"key" in x`,
+ * `x.at("key", default: ...)`). Through a list the first item is read.
+ */
 function typstRequirements(typstDir: string, fields: Record<string, unknown>): string[] {
+  const METHODS = new Set(["at", "enumerate", "len", "map", "filter", "keys", "values", "pairs", "join", "slice", "contains", "starts-with", "ends-with", "find", "position", "trim", "split", "first", "last", "rev", "sorted", "insert", "remove", "push", "any", "all", "flatten", "replace", "matches", "match", "sum", "fold", "zip"]);
   const missing = new Set<string>();
+  const resolve = (path: string[]) => {
+    let value: unknown = fields;
+    for (const key of path) {
+      if (Array.isArray(value)) {
+        if (value.length === 0) return true;
+        value = value[0];
+      }
+      value = at(value, key);
+      if (value === undefined) return false;
+    }
+    return true;
+  };
   for (const name of readdirSync(typstDir).filter((file) => file.endsWith(".typ"))) {
-    for (const match of readFileSync(join(typstDir, name), "utf8").matchAll(/need\(meta,\s*"([A-Za-z_]+)"\)/gu)) {
-      if (!(match[1]! in fields)) missing.add(match[1]!);
+    const code = readFileSync(join(typstDir, name), "utf8").replace(/(^|\s)\/\/.*$/gmu, "$1");
+    // Names that stand for a part of the header: meta itself, and lets and loop items over it.
+    const aliases = new Map<string, string[]>([["meta", []]]);
+    for (const match of code.matchAll(/\blet\s+([a-z_][\w-]*)\s*=\s*meta((?:\.[a-z_][\w]*)+)\s*(?:$|\n)/gmu)) {
+      aliases.set(match[1]!, match[2]!.slice(1).split("."));
+    }
+    for (const match of code.matchAll(/\bfor\s+(?:\(\s*\w+\s*,\s*)?([a-z_][\w-]*)\)?\s+in\s+meta((?:\.[a-z_][\w]*)+?)(?:\.enumerate\(\))?\s*\{/gu)) {
+      aliases.set(match[1]!, match[2]!.slice(1).split("."));
+    }
+    const guarded = new Set<string>();
+    // Reads the code makes whatever it checks first (need, at with no default, assert), and reads a check can skip.
+    const always: string[][] = [];
+    const required: string[][] = [];
+    const withoutAsserts = code.replace(/assert\(\s*"([\w]+)"\s+in\s+meta/gu, (_all, key: string) => {
+      always.push([key]);
+      return "";
+    });
+    for (const [alias, base] of aliases) {
+      const name = alias;
+      for (const match of withoutAsserts.matchAll(new RegExp(`"([\\w]+)"\\s+in\\s+${name}\\b`, "gu"))) guarded.add([...base, match[1]].join("."));
+      for (const match of withoutAsserts.matchAll(new RegExp(`\\b${name}\\.at\\(\\s*"([\\w]+)"\\s*,\\s*default`, "gu"))) guarded.add([...base, match[1]].join("."));
+      for (const match of withoutAsserts.matchAll(new RegExp(`\\b${name}\\.at\\(\\s*"([\\w]+)"\\s*\\)`, "gu"))) always.push([...base, match[1]!]);
+      for (const match of withoutAsserts.matchAll(new RegExp(`(?<![\\w.-])${name}((?:\\.[a-z_][\\w-]*)+)(\\()?`, "gu"))) {
+        const parts = match[1]!.slice(1).split(".");
+        if (match[2]) parts.pop();
+        const path: string[] = [];
+        for (const part of parts) {
+          if (METHODS.has(part)) break;
+          path.push(part);
+        }
+        if (path.length > 0) required.push([...base, ...path]);
+      }
+    }
+    for (const match of withoutAsserts.matchAll(/need\(meta,\s*"([A-Za-z_]+)"\)/gu)) always.push([match[1]!]);
+    for (const path of always) {
+      if (!resolve(path)) missing.add(path.join("."));
+    }
+    for (const path of required) {
+      const isGuarded = path.some((_, index) => guarded.has(path.slice(0, index + 1).join(".")));
+      if (!isGuarded && !resolve(path)) missing.add(path.join("."));
     }
   }
   return [...missing].sort();
