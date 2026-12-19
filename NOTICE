@@ -62,4 +62,10 @@ What we changed
              - packages/help-content: optional `moduleNote` and `desktopOnly` front matter, set on
                13 articles; the desktop app ignores both.
              - eslint.config.js and .gitignore: ignore dist-togavsu/.
+             - apps/ui module startup (lib/host/togavsuBoot.ts): loads the firm's effective court
+               packs and the module's default pack (/config, /packs) into lib/courtPacks.ts, and
+               routes Case Caption's court templates through the module API; the matter file
+               picker can list every file, so "Continue from prior production" finds package
+               ZIPs and manifests; main.tsx declares its error-logging flag before the desktop
+               installs logging.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.

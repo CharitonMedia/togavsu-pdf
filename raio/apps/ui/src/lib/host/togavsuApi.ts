@@ -67,6 +67,11 @@ export interface TogavsuApi {
   readonly apiBase: string;
   /** Raw request with the context header; throws `TogavsuApiError` on 4xx/5xx. */
   request(path: string, init?: RequestInit): Promise<Response>;
+  /**
+   * Like `request`, but a 4xx/5xx answer comes back as the response for the
+   * caller to read (it still throws when the module can't be reached).
+   */
+  rawRequest(path: string, init?: RequestInit): Promise<Response>;
   json<T>(path: string, init?: RequestInit): Promise<T>;
   /**
    * Fetch for an absolute URL under this API's `/engine` path, with the
@@ -116,7 +121,7 @@ export function createTogavsuApi(options: {
   const doFetch: FetchLike = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const token = options.contextToken;
 
-  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+  async function rawRequest(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
     if (token) {
       headers.set(CONTEXT_HEADER, token);
@@ -134,6 +139,11 @@ export function createTogavsuApi(options: {
         0,
       );
     }
+    return response;
+  }
+
+  async function request(path: string, init: RequestInit = {}): Promise<Response> {
+    const response = await rawRequest(path, init);
     if (!response.ok) {
       throw await toApiError(response);
     }
@@ -216,6 +226,7 @@ export function createTogavsuApi(options: {
   const api: TogavsuApi = {
     apiBase,
     request,
+    rawRequest,
     json,
     engineFetch,
     followJob,

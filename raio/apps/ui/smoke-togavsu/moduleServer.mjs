@@ -7,12 +7,43 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const CONTEXT_TOKEN = "smoke-context-token";
 export const SANDBOX =
   "allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation";
 
 const MATTER = { id: "matter-0001", number: "2026-0001", name: "Sample v. Placeholder" };
+
+/** The module's default pack setting (`default_pack`), served by GET /config. */
+export const DEFAULT_PACK_ID = "testcounty-circuit";
+
+/**
+ * Effective packs as the module serves them: the bundled Missouri pack with one
+ * firm value, and a firm pack copied from it for the fixture county.
+ */
+async function effectivePacks() {
+  const bundled = JSON.parse(await readFile(
+    fileURLToPath(new URL("../../../packages/rules/data/missouri-efiling.json", import.meta.url)),
+    "utf8",
+  ));
+  const citation = "Firm setting (changed by Jordan Testwell on 2026-12-18)";
+  const missouri = {
+    ...bundled,
+    maxFileBytes: 6_000_000,
+    firmSettings: [{
+      pointer: "/maxFileBytes",
+      value: 6_000_000,
+      bundledValue: bundled.maxFileBytes,
+      changedBy: "Jordan Testwell",
+      changedAt: "2026-12-18",
+      citation,
+      checkIds: [],
+    }],
+  };
+  const county = { ...bundled, id: DEFAULT_PACK_ID, name: "Testcounty Circuit", portal: "Testcounty Circuit Clerk" };
+  return new Map([[missouri.id, missouri], [county.id, county]]);
+}
 
 const CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -41,6 +72,7 @@ export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Co
     prefs: new Map(),
     prefWrites: [],
   };
+  const packs = await effectivePacks();
 
   const doc = {
     id: "doc-1",
@@ -191,6 +223,29 @@ export async function startModuleServer({ distDir, fixturePdf, fixtureName = "Co
         response.end();
         return;
       }
+    }
+
+    if (method === "GET" && route === "/config") {
+      json(response, 200, { default_pack: DEFAULT_PACK_ID });
+      return;
+    }
+    if (method === "GET" && route === "/packs") {
+      json(response, 200, [...packs.values()].map((pack) => ({ id: pack.id, name: pack.name })));
+      return;
+    }
+    const packMatch = /^\/packs\/([^/]+)$/.exec(route);
+    if (method === "GET" && packMatch) {
+      const pack = packs.get(decodeURIComponent(packMatch[1]));
+      if (pack) {
+        json(response, 200, pack);
+      } else {
+        apiError(response, 404, "NOT_FOUND");
+      }
+      return;
+    }
+    if (method === "GET" && route === "/templates") {
+      json(response, 200, []);
+      return;
     }
 
     if (method === "GET" && route === "/matters") {

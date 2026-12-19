@@ -104,6 +104,13 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
   await settings.getByRole("switch", { name: "Enable experimental features" }).click();
   await expect.poll(() => server.state.prefWrites).toContain("raiopdf.uiPreferences.v1");
   expect(server.state.prefs.get("raiopdf.uiPreferences.v1")).toContain("experimentalFeaturesEnabled");
+  // The firm's effective packs and the module's default pack came from the host.
+  const jurisdiction = settings.getByRole("combobox", { name: /Default jurisdiction/ });
+  await expect(jurisdiction).toHaveValue("testcounty-circuit");
+  await expect(jurisdiction.locator("option")).toHaveText([
+    "Missouri - Missouri eFiling System",
+    "Missouri - Testcounty Circuit Clerk",
+  ]);
   // Desktop-only settings are hidden in the module.
   await expect(settings.getByText("Update checks")).toHaveCount(0);
   await expect(settings.getByText("Word integration")).toHaveCount(0);
@@ -113,6 +120,10 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
   expect(server.state.missingToken).toEqual([]);
   expect(server.state.apiRequests).toEqual(expect.arrayContaining([
     "GET /prefs",
+    "GET /config",
+    "GET /packs",
+    "GET /packs/missouri-efiling",
+    "GET /packs/testcounty-circuit",
     "GET /documents/doc-1",
     "POST /documents/doc-1/save",
   ]));
