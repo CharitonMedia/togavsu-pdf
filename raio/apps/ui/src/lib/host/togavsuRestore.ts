@@ -6,6 +6,7 @@ import type { PdfFormFieldValue } from "@raiopdf/engine-api";
 import { newEditId, type EditingDocumentSnapshot } from "../../hooks/useEditing";
 import type { PendingEdit } from "../edits";
 import { getHost } from "./index";
+import { AUTOSAVE_COPY_PREFIX, type TogavsuAutosave } from "./togavsuAutosave";
 import type { TogavsuHost } from "./togavsuHost";
 
 /** The Togavsu host, or null in the desktop and browser builds. */
@@ -29,6 +30,59 @@ export function autosaveDocumentId(document: {
     return document.source.grant;
   }
   return document.source.kind === "memory" ? document.filePath : null;
+}
+
+/**
+ * The key a document's unsaved work autosaves under. A document backed by a
+ * workspace document uses its id. A document made in the app (a merge,
+ * extracted pages, an OCR result: held in memory with no file to save back
+ * to) gets a copy of its own, which carries on the work of the document it
+ * was made from, so that work is cleared once the new one is saved or
+ * discarded. Save never writes the source, so the copy is kept apart from
+ * `filePath`.
+ */
+export function resolveAutosaveKey(
+  autosave: Pick<TogavsuAutosave, "newCopy" | "isCopyKey">,
+  document: {
+    source: { kind: string; grant?: string } | null;
+    filePath: string | null;
+    fileName: string | null;
+    autosaveKey?: string | null | undefined;
+  },
+): string | null {
+  if (!document.source) {
+    return null;
+  }
+  const id = autosaveDocumentId(document);
+  const recorded = document.autosaveKey ?? null;
+  if (id) {
+    return id;
+  }
+  if (document.source.kind !== "memory") {
+    return null;
+  }
+  if (recorded && autosave.isCopyKey(recorded)) {
+    // Later edits of the same document, staged or not yet.
+    return recorded;
+  }
+  return autosave.newCopy(document.fileName ?? "Document.pdf", recorded ? [recorded] : []);
+}
+
+/**
+ * The key a document's autosaved work is under now, for Save As and Discard:
+ * its workspace document, or its copy. Null when it has neither yet.
+ */
+export function currentAutosaveKey(document: {
+  source: { kind: string; grant?: string } | null;
+  filePath: string | null;
+  autosaveKey?: string | null | undefined;
+}): string | null {
+  const id = autosaveDocumentId(document);
+  if (id) {
+    return id;
+  }
+  const recorded = document.autosaveKey ?? null;
+  return recorded && recorded.startsWith(AUTOSAVE_COPY_PREFIX) ? recorded : null;
 }
 
 /** The draft autosave keeps for a document. */

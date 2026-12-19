@@ -104,6 +104,11 @@ export interface FilePort {
     suggestedName: string,
     currentPath: string | null,
     excludedSourceGrants?: readonly FileGrant[],
+    /**
+     * Togavsu: the autosave key of the document being saved, so Save As
+     * publishes the workspace document that holds its autosaved work.
+     */
+    autosaveKey?: string | null,
   ) => Promise<SavedFile | null>;
   saveFileIntoDirectory: (
     bytes: Uint8Array,
@@ -117,6 +122,8 @@ const HEADER_DIRECTORY_GRANT = "x-raio-directory-grant";
 const HEADER_SUGGESTED_NAME = "x-raio-suggested-name";
 const HEADER_FILE_NAME = "x-raio-file-name";
 const HEADER_EXCLUDED_FILE_GRANTS = "x-raio-excluded-file-grants";
+// Togavsu: read by the module host only (lib/host/togavsuHost.ts).
+const HEADER_AUTOSAVE_KEY = "x-togavsu-autosave-key";
 
 /**
  * The UI-side threshold lives in `largeDocThreshold.ts` (single source of
@@ -541,7 +548,7 @@ function createTauriFilePort(): FilePort {
         }
         : null;
     },
-    async saveFile(bytes, suggestedName, currentPath, excludedSourceGrants = []) {
+    async saveFile(bytes, suggestedName, currentPath, excludedSourceGrants = [], autosaveKey = null) {
       const invoke = await getTauriInvoke();
 
       if (currentPath) {
@@ -558,6 +565,7 @@ function createTauriFilePort(): FilePort {
       const saved = await invoke<TauriSavedPdf | null>("save_pdf_dialog", bytes, {
         headers: {
           [HEADER_SUGGESTED_NAME]: encodeURIComponent(suggestedName),
+          ...(autosaveKey ? { [HEADER_AUTOSAVE_KEY]: encodeURIComponent(autosaveKey) } : {}),
           ...(excludedSourceGrants.length
             ? {
               [HEADER_EXCLUDED_FILE_GRANTS]: encodeURIComponent(

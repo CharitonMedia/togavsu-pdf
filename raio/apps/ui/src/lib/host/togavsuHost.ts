@@ -16,12 +16,13 @@ import {
   type FetchLike,
   type MatterFile,
   type MatterSummary,
+  type SavedDocument,
   type TogavsuApi,
   type WorkspaceDocument,
 } from "./togavsuApi";
-import { createTogavsuAutosave, type TogavsuAutosave } from "./togavsuAutosave";
+import { createTogavsuAutosave, type AutosaveSaved, type TogavsuAutosave } from "./togavsuAutosave";
 import { EMPTY_MODULE_CONFIG, type ModuleConfig } from "./togavsuConfig";
-import { matterLabel, type TogavsuPickers } from "./togavsuPickers";
+import { matterLabel, type PickedSaveTarget as SaveTarget, type TogavsuPickers } from "./togavsuPickers";
 import type { Host, HostCapabilities, HostEvent, HostInvoke, HostListen, PrintSource } from "./types";
 
 /** Thrown for a failed command; carries `code` like the shell's error payloads. */
@@ -97,6 +98,8 @@ const HEADER_SUGGESTED_NAME = "x-raio-suggested-name";
 const HEADER_FILE_NAME = "x-raio-file-name";
 const HEADER_DROPPED_PDF_SIZE = "x-raio-dropped-pdf-size";
 const HEADER_DROPPED_PDF_TOKEN = "x-raio-dropped-pdf-token";
+/** Togavsu: the autosave key of the document being saved (lib/host/togavsuAutosave.ts). */
+export const HEADER_AUTOSAVE_KEY = "x-togavsu-autosave-key";
 
 const BUILDER_COMMANDS = new Set(["build_production_set", "batch_cleanup", "build_filing_packet"]);
 
@@ -137,6 +140,7 @@ export interface TogavsuHost extends Host {
 }
 
 type Handler = (event: HostEvent<unknown>) => void;
+type SavedAnswer = { fileGrant: string; name: string };
 type LocalCommand = (args: InvokeArgs | undefined, options: InvokeOptions | undefined) => Promise<unknown>;
 
 /** Field value for a matter chosen as the output target. */
@@ -154,6 +158,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
   const listeners = new Map<string, Set<Handler>>();
   let eventId = 0;
   let startupDocumentId = options.startupDocumentId ?? null;
+  let startupOpened: string | null = null;
 
   // Local state that stands in for the shell's one-use tokens.
   const outputTargets = new Map<string, MatterSummary>();
@@ -242,23 +247,67 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     return { files: opened, thresholdBytes: getLargeDocThresholdBytes(), skipped };
   }
 
-  async function saveBytesAs(bytes: Uint8Array, suggestedName: string) {
+  /** Publishes bytes as a new file on the target matter through a fresh upload. */
+  async function publishUpload(bytes: Uint8Array, target: SaveTarget): Promise<AutosaveSaved<SavedAnswer>> {
+    checkInputSize(bytes.byteLength);
+    const staged = await api.uploadBytes(target.name, bytes);
+    const saved = await api.saveDocumentAs(staged.id, { matterId: target.matter.id, name: target.name });
+    return { result: { fileGrant: saved.id, name: target.name }, documentId: saved.id };
+  }
+
+  /**
+   * Save As of a document's bytes. The workspace document that holds its
+   * autosaved work is the one published, so that work is saved with it and
+   * never comes back on the original (with no autosave key, or a copy not
+   * staged yet, the bytes go up as a new upload).
+   */
+  async function saveBytesAs(bytes: Uint8Array, suggestedName: string, autosaveKey: string | null) {
     const target = await pickers.pickSaveTarget({ title: "Save to a matter", suggestedName });
     if (!target) {
       return null;
     }
     checkInputSize(bytes.byteLength);
-    const staged = await api.uploadBytes(target.name, bytes);
-    const saved = await api.saveDocumentAs(staged.id, { matterId: target.matter.id, name: target.name });
-    return { fileGrant: saved.id, name: target.name };
+    if (!autosaveKey) {
+      return (await publishUpload(bytes, target)).result;
+    }
+    return autosave.saving(autosaveKey, async (documentId) => {
+      if (documentId) {
+        try {
+          const saved = await api.saveDocumentAs(documentId, { matterId: target.matter.id, name: target.name }, bytes);
+          return { result: { fileGrant: saved.id, name: target.name }, documentId: saved.id };
+        } catch (error) {
+          if (!(error instanceof TogavsuApiError && error.status === 404)) {
+            throw error;
+          }
+          // The working copy is gone (retention): publish the bytes as a new file.
+        }
+      }
+      return publishUpload(bytes, target);
+    });
   }
 
   /** A Save or Save As of a document: autosave settles first and starts clean after. */
-  async function savingDocument<T>(documentId: string, save: () => Promise<T>): Promise<T> {
-    await autosave.beforeSave(documentId);
-    const result = await save();
-    autosave.afterSave(documentId);
-    return result;
+  async function savingDocument(documentId: string, save: () => Promise<SavedDocument>) {
+    return autosave.saving(documentId, async () => {
+      const saved = await save();
+      return { result: saved, documentId: saved.id };
+    });
+  }
+
+  /** Startup: documents with unsaved work that no matter file leads back to, opened after `?doc=`. */
+  let recovery: WorkspaceDocument[] | null = null;
+  async function nextRecovered(skip: string | null): Promise<WorkspaceDocument | null> {
+    if (!recovery) {
+      try {
+        const listed = await api.listDocuments();
+        recovery = (Array.isArray(listed) ? listed : []).filter((doc) =>
+          !doc.file_id && (doc.dirty || doc.has_draft) && doc.id !== skip);
+      } catch {
+        // Not listed, so nothing comes back now; the documents stay on the PDF home page.
+        recovery = [];
+      }
+    }
+    return recovery.shift() ?? null;
   }
 
   const local: Record<string, LocalCommand> = {
@@ -273,10 +322,14 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     async take_startup_pdf() {
       const id = startupDocumentId;
       startupDocumentId = null;
-      if (!id) {
-        return null;
+      if (id) {
+        startupOpened = id;
+        return openedWithAutosave(await api.getDocument(id));
       }
-      return openedWithAutosave(await api.getDocument(id));
+      // Then every document made in the app whose unsaved work was autosaved:
+      // the frame lost it, and no matter file opens it again.
+      const recovered = await nextRecovered(startupOpened);
+      return recovered ? openedWithAutosave(recovered) : null;
     },
     async read_opened_pdf_bytes(args) {
       return api.readContent(stringArg(args, "token"));
@@ -348,12 +401,17 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       }
       try {
         const saved = await savingDocument(grant, () => api.saveDocument(grant, bytes));
+        if (!saved) {
+          return null;
+        }
         const doc = await api.getDocument(saved.id).catch(() => null);
         return { fileGrant: saved.id, name: doc?.name ?? "" };
       } catch (error) {
         if (error instanceof TogavsuApiError && error.code === "SAVE_AS_REQUIRED") {
+          // No matter file yet (an upload or a document made in the app):
+          // publish this document on the matter the person picks.
           const doc = await api.getDocument(grant).catch(() => null);
-          return saveBytesAs(bytes, doc?.name ?? "Document.pdf");
+          return saveBytesAs(bytes, doc?.name ?? "Document.pdf", grant);
         }
         throw error;
       }
@@ -361,7 +419,7 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     async save_pdf_dialog(args, invokeOptions) {
       const bytes = bytesArg(args);
       const suggestedName = headerValue(invokeOptions, HEADER_SUGGESTED_NAME) ?? "Document.pdf";
-      return saveBytesAs(bytes, suggestedName);
+      return saveBytesAs(bytes, suggestedName, headerValue(invokeOptions, HEADER_AUTOSAVE_KEY));
     },
     async save_pdf_into_dir(args, invokeOptions) {
       const bytes = bytesArg(args);
@@ -383,13 +441,16 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
         sourceGrant,
         () => api.saveDocumentAs(sourceGrant, { matterId: target.matter.id, name: target.name }),
       );
-      return { fileGrant: saved.id, name: target.name };
+      return saved ? { fileGrant: saved.id, name: target.name } : null;
     },
     async save_pdf_copy_into_dir(args) {
       const sourceGrant = stringArg(args, "sourceGrant");
       const matterId = matterIdFromTarget(stringArg(args, "directoryGrant"));
       const name = optionalString(args, "fileName") ?? "Document.pdf";
       const saved = await savingDocument(sourceGrant, () => api.saveDocumentAs(sourceGrant, { matterId, name }));
+      if (!saved) {
+        throw new HostCommandError("SAVE_FAILED", "The copy could not be saved.");
+      }
       return { fileGrant: saved.id, name };
     },
     async dropped_pdf_begin(_args, invokeOptions) {

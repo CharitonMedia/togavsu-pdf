@@ -1,7 +1,7 @@
 // Togavsu: new file. What a restored autosave draft puts back into the editor.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { newEditId } from "../../hooks/useEditing";
-import { autosaveDocumentId, autosaveDraftFrom, editingFromDraft } from "./togavsuRestore";
+import { autosaveDocumentId, autosaveDraftFrom, currentAutosaveKey, editingFromDraft, resolveAutosaveKey } from "./togavsuRestore";
 
 describe("togavsu autosave restore", () => {
   it("names the workspace document a tab stands for", () => {
@@ -9,6 +9,42 @@ describe("togavsu autosave restore", () => {
     expect(autosaveDocumentId({ source: { kind: "rangeGrant", grant: "doc-2" }, filePath: null })).toBe("doc-2");
     expect(autosaveDocumentId({ source: null, filePath: "doc-1" })).toBeNull();
     expect(autosaveDocumentId({ source: { kind: "rangeFile" }, filePath: null })).toBeNull();
+  });
+
+  it("gives a document made in the app an autosave copy of its own, apart from its Save destination", () => {
+    let counter = 0;
+    const autosave = {
+      newCopy: vi.fn((_name: string, _takenFrom?: readonly string[]) => `copy:${++counter}`),
+      isCopyKey: (key: string) => key.startsWith("copy:"),
+    };
+    const memory = { kind: "memory" };
+    // Backed by a workspace document: its id.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: "doc-1", fileName: "Motion.pdf" })).toBe("doc-1");
+    // A merge cleared filePath so Save can't overwrite the source: a new copy
+    // that carries on the source's work.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Merged.pdf", autosaveKey: "doc-1" })).toBe("copy:1");
+    expect(autosave.newCopy).toHaveBeenLastCalledWith("Merged.pdf", ["doc-1"]);
+    // Later edits of that document keep its copy.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Merged.pdf", autosaveKey: "copy:1" })).toBe("copy:1");
+    // An OCR result or Word import opened with no file: a copy with nothing to carry on.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: null, fileName: "Scan.pdf" })).toBe("copy:2");
+    expect(autosave.newCopy).toHaveBeenLastCalledWith("Scan.pdf", []);
+    // Once saved, the document's own id again.
+    expect(resolveAutosaveKey(autosave, { source: memory, filePath: "copy-doc", fileName: "Merged.pdf", autosaveKey: "copy:1" })).toBe("copy-doc");
+    // A streamed document is always backed by its grant; a browser file has nothing to autosave to.
+    expect(resolveAutosaveKey(autosave, { source: { kind: "rangeGrant", grant: "doc-3" }, filePath: null, fileName: null })).toBe("doc-3");
+    expect(resolveAutosaveKey(autosave, { source: { kind: "rangeFile" }, filePath: null, fileName: null })).toBeNull();
+    expect(resolveAutosaveKey(autosave, { source: null, filePath: null, fileName: null })).toBeNull();
+    expect(autosave.newCopy).toHaveBeenCalledTimes(2);
+  });
+
+  it("names the autosave key Save As and Discard act on", () => {
+    const memory = { kind: "memory" };
+    expect(currentAutosaveKey({ source: memory, filePath: "doc-1", autosaveKey: "copy:3" })).toBe("doc-1");
+    expect(currentAutosaveKey({ source: memory, filePath: null, autosaveKey: "copy:3" })).toBe("copy:3");
+    // A key left from the document this one was made from is not this one's.
+    expect(currentAutosaveKey({ source: memory, filePath: null, autosaveKey: "doc-1" })).toBeNull();
+    expect(currentAutosaveKey({ source: { kind: "rangeGrant", grant: "doc-2" }, filePath: null })).toBe("doc-2");
   });
 
   it("puts the editing state back with new edit ids", () => {

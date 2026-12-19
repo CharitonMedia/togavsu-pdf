@@ -216,9 +216,35 @@ describe("togavsu host: files and pickers", () => {
   });
 
   it("opens the startup document once", async () => {
-    const { host } = setup({ "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC) }, {}, "doc-1");
+    const { host } = setup({
+      "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
+      "GET /m/pdf/api/documents": () => jsonResponse([{ ...DOC, dirty: true }]),
+    }, {}, "doc-1");
     await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "doc-1" });
     await expect(host.invoke("take_startup_pdf")).resolves.toBeNull();
+  });
+
+  it("opens again, after the startup document, every document made in the app with autosaved work", async () => {
+    const draft = { version: 1, value: { editing: { pendingEdits: [], importedAnnotIds: [], formValues: {} }, pendingRedactions: [] } };
+    const { host } = setup({
+      "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
+      "GET /m/pdf/api/documents": () => jsonResponse([
+        { ...DOC, id: "merged", name: "Merged.pdf", file_id: null, dirty: true, has_draft: false },
+        // A matter file opens from the matter, and a clean upload has nothing to bring back.
+        { ...DOC, id: "doc-2", dirty: true, has_draft: true },
+        { ...DOC, id: "dropped", name: "Dropped.pdf", file_id: null, dirty: false, has_draft: false },
+        { ...DOC, id: "extract", name: "Extracted Pages.pdf", file_id: null, dirty: false, has_draft: true },
+        // The startup document isn't opened twice.
+        { ...DOC, id: "doc-1", file_id: null, dirty: true },
+      ]),
+      "GET /m/pdf/api/documents/extract/draft": () => jsonResponse({ draft, updated_at: "2026-12-19T00:00:00Z" }),
+    }, {}, "doc-1");
+    await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "doc-1" });
+    await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "merged", name: "Merged.pdf" });
+    await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "extract", name: "Extracted Pages.pdf" });
+    await expect(host.invoke("take_startup_pdf")).resolves.toBeNull();
+    expect(host.autosave.takeRestore("merged")).toEqual({ documentId: "merged", dirty: true, draft: null });
+    expect(host.autosave.takeRestore("extract")).toMatchObject({ documentId: "extract", dirty: false });
   });
 
   it("reads byte ranges with a Range header and maps 416 to OUT_OF_BOUNDS", async () => {
@@ -241,10 +267,8 @@ describe("togavsu host: files and pickers", () => {
       "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
       "POST /m/pdf/api/documents/up-doc/save": () => errorResponse(409, "SAVE_AS_REQUIRED"),
       "GET /m/pdf/api/documents/up-doc": () => jsonResponse({ ...DOC, id: "up-doc", name: "Dropped.pdf", file_id: null }),
-      "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-1" }),
-      "PUT /m/pdf/api/uploads/u-1": () => new Response(null, { status: 204 }),
-      "POST /m/pdf/api/uploads/u-1/finish": () => jsonResponse({ ...DOC, id: "staged", file_id: null }),
-      "POST /m/pdf/api/documents/staged/save-as": () => jsonResponse({ id: "doc-9", file_id: "f-9", version_id: "v-1" }),
+      // The upload itself is published, so its autosaved work goes with it.
+      "POST /m/pdf/api/documents/up-doc/save-as": () => jsonResponse({ id: "up-doc", file_id: "f-9", version_id: "v-1" }),
     });
     await expect(host.invoke("save_pdf_to_path", new Uint8Array([1, 2]), {
       headers: { "x-raio-file-grant": encodeURIComponent("doc-1") },
@@ -252,11 +276,13 @@ describe("togavsu host: files and pickers", () => {
 
     await expect(host.invoke("save_pdf_to_path", new Uint8Array([1, 2, 3]), {
       headers: { "x-raio-file-grant": "up-doc" },
-    })).resolves.toEqual({ fileGrant: "doc-9", name: "Dropped.pdf" });
+    })).resolves.toEqual({ fileGrant: "up-doc", name: "Dropped.pdf" });
     expect(picker.pickSaveTarget).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: "Dropped.pdf" }));
-    const saveAs = requests.find((request) => request.url.includes("/staged/save-as"))!;
+    const saveAs = requests.find((request) => request.url.includes("/up-doc/save-as"))!;
     expect(saveAs.url).toContain("matter_id=m-1");
     expect(saveAs.url).toContain("name=Dropped.pdf");
+    expect(Array.from(saveAs.body!)).toEqual([1, 2, 3]);
+    expect(requests.some((request) => request.url.includes("/uploads"))).toBe(false);
   });
 
   it("stages a dropped file through /uploads with running offsets", async () => {
@@ -479,6 +505,107 @@ describe("togavsu host: autosave", () => {
         "POST /m/pdf/api/documents/doc-1/save",
         "GET /m/pdf/api/documents/doc-1",
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("togavsu host: Save As and autosave", () => {
+  const paths = (requests: readonly RecordedRequest[]) =>
+    requests.map((request) => `${request.method} ${new URL(request.url, "http://module.test/").pathname}`);
+
+  it("publishes the source document itself on Save As, so its autosaved work never comes back on it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, requests } = setup({
+        "PUT /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: true }),
+        "POST /m/pdf/api/documents/doc-1/save-as": () => jsonResponse({ id: "doc-1", file_id: "f-2", version_id: "v-1" }),
+      });
+      host.autosave.update("doc-1", { draft: { n: 1 }, bytes: null, unsaved: true });
+      await vi.runAllTimersAsync();
+      host.autosave.update("doc-1", { draft: { n: 2 }, bytes: null, unsaved: true });
+      await expect(host.invoke("save_pdf_dialog", new Uint8Array([37, 80, 68, 70]), {
+        headers: { "x-raio-suggested-name": "Motion%20copy.pdf", "x-togavsu-autosave-key": "doc-1" },
+      })).resolves.toEqual({ fileGrant: "doc-1", name: "Motion copy.pdf" });
+      await vi.runAllTimersAsync();
+      // The waiting draft was moot: the Save As published those edits, and the
+      // module dropped the draft with it. No upload of a second document.
+      expect(paths(requests)).toEqual([
+        "PUT /m/pdf/api/documents/doc-1/draft",
+        "POST /m/pdf/api/documents/doc-1/save-as",
+      ]);
+      expect(requests[1]!.url).toContain("name=Motion%20copy.pdf");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes a document made in the app from its staged copy, and clears the work it carried on", async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, requests } = setup({
+        "PUT /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: true }),
+        "DELETE /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: false }),
+        "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-1" }),
+        "PUT /m/pdf/api/uploads/u-1": () => jsonResponse({ upload_id: "u-1" }),
+        "POST /m/pdf/api/uploads/u-1/finish": () => jsonResponse({ ...DOC, id: "copy-doc", name: "Merged.pdf", file_id: null }),
+        "PUT /m/pdf/api/documents/copy-doc/working": () => jsonResponse({ ...DOC, id: "copy-doc", dirty: true }),
+        "POST /m/pdf/api/documents/copy-doc/save-as": () => jsonResponse({ id: "copy-doc", file_id: "f-3", version_id: "v-1" }),
+      });
+      host.autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+      await vi.runAllTimersAsync();
+      const key = host.autosave.newCopy("Merged.pdf", ["doc-1"]);
+      host.autosave.update(key, { draft: null, bytes: new Uint8Array([37, 80, 68, 70, 1]), unsaved: true });
+      await vi.runAllTimersAsync();
+      await expect(host.invoke("save_pdf_dialog", new Uint8Array([37, 80, 68, 70, 2]), {
+        headers: { "x-raio-suggested-name": "Merged.pdf", "x-togavsu-autosave-key": encodeURIComponent(key) },
+      })).resolves.toEqual({ fileGrant: "copy-doc", name: "Merged.pdf" });
+      await vi.runAllTimersAsync();
+      expect(paths(requests).slice(-2)).toEqual([
+        "POST /m/pdf/api/documents/copy-doc/save-as",
+        "DELETE /m/pdf/api/documents/doc-1/draft",
+      ]);
+      expect(Array.from(requests.at(-2)!.body!)).toEqual([37, 80, 68, 70, 2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes a fresh upload when the copy isn't staged yet or its working copy is gone", async () => {
+    const { host, requests } = setup({
+      "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-2" }),
+      "PUT /m/pdf/api/uploads/u-2": () => jsonResponse({ upload_id: "u-2" }),
+      "POST /m/pdf/api/uploads/u-2/finish": () => jsonResponse({ ...DOC, id: "fresh", file_id: null }),
+      "POST /m/pdf/api/documents/fresh/save-as": () => jsonResponse({ id: "fresh", file_id: "f-4", version_id: "v-1" }),
+      "POST /m/pdf/api/documents/gone/save-as": () => errorResponse(404, "NOT_FOUND"),
+    });
+    const key = host.autosave.newCopy("Extracted Pages.pdf");
+    await expect(host.invoke("save_pdf_dialog", new Uint8Array([37, 80, 68, 70]), {
+      headers: { "x-raio-suggested-name": "Extracted%20Pages.pdf", "x-togavsu-autosave-key": key },
+    })).resolves.toEqual({ fileGrant: "fresh", name: "Extracted Pages.pdf" });
+    await expect(host.invoke("save_pdf_dialog", new Uint8Array([37, 80, 68, 70]), {
+      headers: { "x-raio-suggested-name": "Old.pdf", "x-togavsu-autosave-key": "gone" },
+    })).resolves.toEqual({ fileGrant: "fresh", name: "Old.pdf" });
+    expect(paths(requests).filter((path) => path.endsWith("/save-as"))).toEqual([
+      "POST /m/pdf/api/documents/fresh/save-as",
+      "POST /m/pdf/api/documents/gone/save-as",
+      "POST /m/pdf/api/documents/fresh/save-as",
+    ]);
+  });
+
+  it("keeps the work when the person cancels the matter pick", async () => {
+    vi.useFakeTimers();
+    try {
+      const { host, requests } = setup({
+        "PUT /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: true }),
+      }, { pickSaveTarget: vi.fn(async () => null) });
+      host.autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+      await expect(host.invoke("save_pdf_dialog", new Uint8Array([37, 80, 68, 70]), {
+        headers: { "x-togavsu-autosave-key": "doc-1" },
+      })).resolves.toBeNull();
+      await vi.runAllTimersAsync();
+      expect(paths(requests)).toEqual(["PUT /m/pdf/api/documents/doc-1/draft"]);
     } finally {
       vi.useRealTimers();
     }

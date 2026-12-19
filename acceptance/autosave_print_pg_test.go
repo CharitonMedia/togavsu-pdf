@@ -59,9 +59,6 @@ func TestAutosaveKeepsUnsavedWorkUntilSave(t *testing.T) {
 	if n := len(k.versionsOf(file)); n != 1 {
 		t.Fatalf("autosave wrote a version: %d versions", n)
 	}
-	if r := k.call(staff, "PUT", "/api/documents/"+id+"/working", nil); r.Code != http.StatusUnprocessableEntity {
-		t.Errorf("an empty working copy: %d %s", r.Code, r.Body)
-	}
 	if r := k.call(staff, "PUT", "/api/documents/"+id+"/working", []byte("plain text")); r.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a working copy that isn't a PDF: %d %s", r.Code, r.Body)
 	}
@@ -113,6 +110,69 @@ func TestAutosaveKeepsUnsavedWorkUntilSave(t *testing.T) {
 	k.want(k.call(staff, "DELETE", "/api/documents/"+id+"/draft", nil), http.StatusOK)
 	if got := k.want(k.call(staff, "GET", "/api/documents/"+id+"/draft", nil), http.StatusOK).obj(t); got["draft"] != nil {
 		t.Fatalf("after delete: %v", got)
+	}
+}
+
+// A document made in the app (a merge, extracted pages) has no matter file: the app stages
+// it as an upload, marks it unsaved with an empty PUT /working, and finds it again in
+// GET /documents at startup. Save As publishes that same document and clears it.
+func TestAutosaveKeepsDocumentsMadeInTheApp(t *testing.T) {
+	k := installed(t)
+	staff := k.ctx(coretest.Staff, "")
+	data := synthPDF(2, "Extracted pages for Avery Sample")
+	up := k.want(k.call(staff, "POST", "/api/uploads", map[string]any{"name": "Extracted Pages.pdf", "size": len(data)}), http.StatusCreated).obj(t)
+	uid := up["upload_id"].(string)
+	k.want(k.call(staff, "PUT", "/api/uploads/"+uid+"?offset=0", data), http.StatusOK)
+	doc := k.want(k.call(staff, "POST", "/api/uploads/"+uid+"/finish", nil), http.StatusCreated).obj(t)
+	id := doc["id"].(string)
+	if doc["file_id"] != nil || doc["dirty"] != false {
+		t.Fatalf("a staged copy: %v", doc)
+	}
+
+	// An empty body marks the working copy as unsaved work and keeps its bytes.
+	marked := k.want(k.call(staff, "PUT", "/api/documents/"+id+"/working", nil), http.StatusOK).obj(t)
+	if marked["dirty"] != true || int(marked["size"].(float64)) != len(data) {
+		t.Fatalf("marked unsaved: %v", marked)
+	}
+	if r := k.want(k.call(staff, "GET", "/api/documents/"+id+"/content", nil), http.StatusOK); !bytes.Equal(r.Body, data) {
+		t.Fatal("marking it unsaved changed the bytes")
+	}
+	// Another user can't mark it.
+	if r := k.call(k.ctx(coretest.Attorney, ""), "PUT", "/api/documents/"+id+"/working", nil); r.Code != http.StatusNotFound {
+		t.Errorf("another user marking it: %d", r.Code)
+	}
+
+	// Startup finds it in the viewer's documents: no file, unsaved.
+	var listed []map[string]any
+	k.want(k.call(staff, "GET", "/api/documents", nil), http.StatusOK).json(t, &listed)
+	found := false
+	for _, d := range listed {
+		if d["id"] == id {
+			found = d["file_id"] == nil && d["dirty"] == true
+		}
+	}
+	if !found {
+		t.Fatalf("the unsaved copy isn't listed as unsaved: %v", listed)
+	}
+	// The PDF home page says so.
+	if r := k.page(coretest.Staff, staff, "/home"); !strings.Contains(r.Body, "Extracted Pages.pdf</a> (unsaved changes)") {
+		t.Errorf("home page doesn't mark the unsaved copy:\n%s", r.Body)
+	}
+
+	// Edits autosaved on it, then Save As of that same document: published, clean, no draft.
+	k.want(k.call(staff, "PUT", "/api/documents/"+id+"/draft", map[string]any{"version": 1, "value": map[string]any{"n": 1}}), http.StatusOK)
+	final := synthPDF(3, "Extracted pages for Avery Sample, stamped")
+	saved := k.want(k.call(staff, "POST", "/api/documents/"+id+"/save-as?matter_id="+k.Open+"&name=Exhibits.pdf", final), http.StatusCreated).obj(t)
+	if saved["id"] != id {
+		t.Fatalf("save as answered another document: %v", saved)
+	}
+	d := k.want(k.call(staff, "GET", "/api/documents/"+id, nil), http.StatusOK).obj(t)
+	if d["dirty"] != false || d["has_draft"] != false || d["file_id"] == nil {
+		t.Fatalf("after save as: %v", d)
+	}
+	vs := k.versionsOf(d["file_id"].(string))
+	if len(vs) != 1 || !bytes.Equal(k.download(d["file_id"].(string), vs[0]["id"].(string)), final) {
+		t.Fatalf("published file: %d versions", len(vs))
 	}
 }
 

@@ -52,7 +52,8 @@ func (s *Server) dropDraft(id string) error {
 }
 
 // putWorking puts the body's PDF bytes in the document's working copy and marks it dirty.
-// No version of the core file is written; Save does that.
+// No version of the core file is written; Save does that. An empty body only marks it
+// dirty.
 func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
 	defer s.docLocks.lock(r.PathValue("id"), s.docWaiting)()
@@ -67,7 +68,13 @@ func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	if src == "" {
-		s.fail(w, r, invalid("Send the PDF bytes to keep in the working copy."))
+		// An empty body marks the working copy as it is as unsaved work: a document made
+		// in the app, or an op output, whose bytes are already here.
+		if d, err = s.markUnsaved(ctx, d); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.withDraft(d).view())
 		return
 	}
 	if d, err = s.replaceWorking(ctx, d, src); err != nil {
@@ -76,6 +83,15 @@ func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.withDraft(d).view())
+}
+
+// markUnsaved marks a document's working copy as holding unsaved work, bytes unchanged.
+func (s *Server) markUnsaved(ctx context.Context, d docRow) (docRow, error) {
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET dirty = true, last_used_at = $2 WHERE id = $1`, d.ID, s.now()); err != nil {
+		return docRow{}, err
+	}
+	d.Dirty = true
+	return d, nil
 }
 
 // getDraft answers the document's draft, or null when it has none.

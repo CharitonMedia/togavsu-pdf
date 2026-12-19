@@ -77,7 +77,17 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     draft: null,
     draftWrites: 0,
     working: null,
+    /**
+     * Documents made in the app (staged through /uploads), by id: name,
+     * bytes, whether they hold unsaved work, their draft, and whether Save As
+     * published them.
+     */
+    staged: new Map(),
+    /** Ids of staged documents closed with DELETE /documents/{id}. */
+    closed: [],
   };
+  const uploads = new Map();
+  let stagedCounter = 0;
   const packs = await modulePacks();
 
   const doc = {
@@ -291,6 +301,86 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       json(response, 200, docView());
       return;
     }
+    if (method === "GET" && route === "/documents") {
+      json(response, 200, [docView(), ...[...state.staged.values()].map(stagedView)]);
+      return;
+    }
+    if (method === "POST" && route === "/uploads") {
+      const { name, size } = JSON.parse((await readBody(request)).toString("utf8") || "{}");
+      const id = `upload-${uploads.size + 1}`;
+      uploads.set(id, { name, size, chunks: [] });
+      json(response, 201, { upload_id: id });
+      return;
+    }
+    const uploadMatch = /^\/uploads\/([^/]+)(\/finish)?$/.exec(route);
+    if (uploadMatch && uploads.has(uploadMatch[1])) {
+      const upload = uploads.get(uploadMatch[1]);
+      if (method === "PUT" && !uploadMatch[2]) {
+        upload.chunks.push(await readBody(request));
+        json(response, 200, { upload_id: uploadMatch[1], received: Buffer.concat(upload.chunks).byteLength, size: upload.size });
+        return;
+      }
+      if (method === "POST" && uploadMatch[2]) {
+        uploads.delete(uploadMatch[1]);
+        stagedCounter += 1;
+        const staged = {
+          id: `staged-${stagedCounter}`,
+          name: upload.name,
+          bytes: new Uint8Array(Buffer.concat(upload.chunks)),
+          dirty: false,
+          draft: null,
+          published: false,
+        };
+        state.staged.set(staged.id, staged);
+        json(response, 201, stagedView(staged));
+        return;
+      }
+    }
+    const stagedMatch = /^\/documents\/(staged-\d+)(\/[a-z-]+)?$/.exec(route);
+    if (stagedMatch && state.staged.has(stagedMatch[1])) {
+      const staged = state.staged.get(stagedMatch[1]);
+      const action = stagedMatch[2] ?? "";
+      if (method === "GET" && action === "") {
+        json(response, 200, stagedView(staged));
+        return;
+      }
+      if (method === "DELETE" && action === "") {
+        state.staged.delete(staged.id);
+        state.closed.push(staged.id);
+        json(response, 200, { id: staged.id, closed: true });
+        return;
+      }
+      if (method === "GET" && action === "/content") {
+        serveRange(request, response, staged.bytes);
+        return;
+      }
+      if (method === "PUT" && action === "/working") {
+        // An empty body marks the copy as unsaved work as it is.
+        const body = await readBody(request);
+        if (body.byteLength > 0) {
+          staged.bytes = new Uint8Array(body);
+        }
+        staged.dirty = true;
+        json(response, 200, stagedView(staged));
+        return;
+      }
+      if (action === "/draft") {
+        if (method === "GET") {
+          json(response, 200, { draft: staged.draft === null ? null : JSON.parse(staged.draft), updated_at: staged.draft === null ? null : "2026-12-19T00:00:00Z" });
+          return;
+        }
+        if (method === "PUT") {
+          staged.draft = (await readBody(request)).toString("utf8");
+          json(response, 200, { id: staged.id, has_draft: true, updated_at: "2026-12-19T00:00:00Z" });
+          return;
+        }
+        if (method === "DELETE") {
+          staged.draft = null;
+          json(response, 200, { id: staged.id, has_draft: false });
+          return;
+        }
+      }
+    }
     if (method === "GET" && route === `/documents/${doc.id}`) {
       json(response, 200, docView());
       return;
@@ -314,7 +404,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       return;
     }
     if (method === "PUT" && route === `/documents/${doc.id}/working`) {
-      state.working = new Uint8Array(await readBody(request));
+      // An empty body marks the working copy as unsaved work as it is.
+      const body = await readBody(request);
+      state.working = body.byteLength > 0 ? new Uint8Array(body) : state.working ?? fixturePdf;
       json(response, 200, docView());
       return;
     }
@@ -367,6 +459,20 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     apiError(response, 404, "NOT_FOUND");
   }
 
+  function stagedView(staged) {
+    return {
+      id: staged.id,
+      name: staged.name,
+      size: staged.bytes.byteLength,
+      matter_id: staged.published ? MATTER.id : null,
+      file_id: staged.published ? `file-${staged.id}` : null,
+      version_id: staged.published ? "version-1" : null,
+      attorney_only: false,
+      dirty: staged.dirty,
+      has_draft: staged.draft !== null,
+    };
+  }
+
   function serveRange(request, response, bytes) {
     const range = /^bytes=(\d+)-(\d+)?$/.exec(request.headers.range ?? "");
     if (!range) {
@@ -401,6 +507,8 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       fixturePdf = initialPdf;
       state.working = null;
       state.draft = null;
+      state.staged.clear();
+      state.closed.length = 0;
     },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };

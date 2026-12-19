@@ -215,6 +215,8 @@ import { getHost, hostCapabilities, hostInvoke, isTogavsuHost, type PrintSource 
 import {
   autosaveDocumentId,
   autosaveDraftFrom,
+  currentAutosaveKey,
+  resolveAutosaveKey,
   editingFromDraft,
   togavsuHostOrNull,
 } from "./lib/host/togavsuRestore";
@@ -730,6 +732,7 @@ export function App() {
     markSaved,
     markDirty,
     markClean,
+    setAutosaveKey,
   } = useDocument({ protectedPdf });
   /**
    * Show a document-level failure AND record its raw cause in one call.
@@ -2631,8 +2634,8 @@ export function App() {
   // Togavsu: autosave the visible document's unsaved work to the module
   // (lib/host/togavsuAutosave.ts). It waits until the editing state belongs to
   // this document (editingSyncedSource), so one tab's edits never land on
-  // another's draft.
-  const autosaveId = autosaveDocumentId({ source: document.source, filePath: document.filePath });
+  // another's draft. A document made in the app (a merge, extracted pages)
+  // autosaves to a workspace copy of its own (resolveAutosaveKey).
   const captureEditingForAutosave = editing.captureDocumentState;
   const editingHasUnsavedEdits = editing.hasUnsavedEdits;
   // The bytes the module's working copy holds, per document: what the document
@@ -2641,27 +2644,50 @@ export function App() {
   const autosaveBaselineRef = useRef(new Map<string, Uint8Array>());
   useEffect(() => {
     const host = togavsuHostOrNull();
-    if (!host || !autosaveId || editingSyncedSource !== document.source || document.source === null) {
+    if (!host || editingSyncedSource !== document.source || document.source === null) {
       return;
     }
-    const currentBytes = document.source.kind === "memory" ? document.source.bytes : null;
-    const baselines = autosaveBaselineRef.current;
-    if (currentBytes && (!document.dirty || !baselines.has(autosaveId))) {
-      baselines.set(autosaveId, currentBytes);
+    const key = resolveAutosaveKey(host.autosave, {
+      source: document.source,
+      filePath: document.filePath,
+      fileName: document.fileName,
+      autosaveKey: document.autosaveKey,
+    });
+    if (!key) {
+      return;
     }
+    if (key !== document.autosaveKey) {
+      setAutosaveKey(document.generation, key);
+    }
+    const currentBytes = document.source.kind === "memory" ? document.source.bytes : null;
     const hasEdits = editingHasUnsavedEdits || pendingRedactions.length > 0;
-    host.autosave.update(autosaveId, {
-      draft: hasEdits ? autosaveDraftFrom(captureEditingForAutosave(), pendingRedactions) : null,
-      bytes: document.dirty && currentBytes && currentBytes !== baselines.get(autosaveId) ? currentBytes : null,
+    const draft = hasEdits ? autosaveDraftFrom(captureEditingForAutosave(), pendingRedactions) : null;
+    if (host.autosave.isCopyKey(key)) {
+      // A copy is staged from its bytes and always holds them.
+      host.autosave.update(key, { draft, bytes: currentBytes, unsaved: true });
+      return;
+    }
+    const baselines = autosaveBaselineRef.current;
+    if (currentBytes && (!document.dirty || !baselines.has(key))) {
+      baselines.set(key, currentBytes);
+    }
+    host.autosave.update(key, {
+      draft,
+      bytes: document.dirty && currentBytes && currentBytes !== baselines.get(key) ? currentBytes : null,
+      unsaved: document.dirty,
     });
   }, [
-    autosaveId,
     captureEditingForAutosave,
+    document.autosaveKey,
     document.dirty,
+    document.fileName,
+    document.filePath,
+    document.generation,
     document.source,
     editingHasUnsavedEdits,
     editingSyncedSource,
     pendingRedactions,
+    setAutosaveKey,
   ]);
 
   const selectEditTool = useCallback(
@@ -4130,6 +4156,13 @@ export function App() {
       if (closed) {
         tabEditingSnapshotsRef.current.delete(tab.document.generation);
       }
+      // Togavsu: a document made in the app and closed with nothing to keep
+      // doesn't come back either.
+      const autosave = togavsuHostOrNull()?.autosave;
+      const closedKey = tab.document.autosaveKey ?? null;
+      if (closed && autosave && closedKey && autosave.isCopyKey(closedKey)) {
+        void autosave.discard(closedKey);
+      }
       if (closed && closesVisibleDocument) {
         resetVisibleDocumentAppState(nextVisibleState);
       }
@@ -4817,6 +4850,21 @@ export function App() {
           }
 
           editing.clearPending();
+          // Togavsu: the edited copy holds the edits the source autosaved, so
+          // it is kept as unsaved work (the frame can go away at any time), and
+          // the source's autosaved edits go once the copy is saved or discarded.
+          const togavsuHost = togavsuHostOrNull();
+          if (togavsuHost) {
+            markDirty();
+            const sourceKey = currentAutosaveKey({
+              source,
+              filePath: document.filePath,
+              autosaveKey: document.autosaveKey,
+            });
+            if (sourceKey) {
+              togavsuHost.autosave.carryOver(sourceKey, output.outputGrant);
+            }
+          }
           setSidecarStatus({
             running: false,
             message: "Edits saved — the edited copy opened as a new document. Use Save As to keep it.",
@@ -4931,6 +4979,10 @@ export function App() {
         saved.fileName,
         forceSaveAs ? null : saved.filePath,
         document.protectedSourceGrant ? [document.protectedSourceGrant] : [],
+        // Togavsu: Save As publishes the document that holds its autosaved work.
+        togavsuHostOrNull()
+          ? currentAutosaveKey({ source: document.source, filePath: document.filePath, autosaveKey: document.autosaveKey })
+          : null,
       );
 
       if (written) {
@@ -4951,8 +5003,10 @@ export function App() {
     }
   }, [
     applyAnnotationSavePlan,
+    document.autosaveKey,
     document.dirty,
     document.fileName,
+    document.filePath,
     document.fileSizeBytes,
     document.generation,
     document.protectedSourceGrant,
@@ -4961,6 +5015,7 @@ export function App() {
     editing,
     getOpenToken,
     isCurrentDocument,
+    markDirty,
     markSaved,
     openPathOpOutput,
     pathOpsGeneralStatus,
@@ -5075,7 +5130,7 @@ export function App() {
       tabEditingSnapshotsRef.current.delete(tab.document.generation);
     }
     // Togavsu: discarded work goes from the server too, so it doesn't come back.
-    const discardedId = closed && tab && action === "discard" ? autosaveDocumentId(tab.document) : null;
+    const discardedId = closed && tab && action === "discard" ? currentAutosaveKey(tab.document) : null;
     if (discardedId) {
       void togavsuHostOrNull()?.autosave.discard(discardedId);
     }

@@ -102,7 +102,12 @@ What we changed
                (lib/host/togavsuAutosave.ts, togavsuRestore.ts, components/TogavsuRestoreNotice):
                unsaved edits and changed pages go to the module's working copy as they happen and
                when the page is hidden, and come back with a "Restored unsaved changes" notice
-               when the document opens again. App.tsx wires it in the togavsu build only.
+               when the document opens again. App.tsx wires it in the togavsu build only. A
+               document made in the app (a merge, extracted pages, an OCR result) autosaves to a
+               workspace copy of its own (hooks/useDocument.ts keeps its autosaveKey, separate
+               from filePath) and opens again at startup; Save As publishes the workspace copy
+               that holds the work (lib/filePort.ts passes its key); failed autosaves are tried
+               again until they go through.
   raio/engine/  New dependency-overrides.gradle, which build.sh passes to Stirling-PDF's Gradle
              build: it raises the 13 bundled Java libraries with fixable HIGH or CRITICAL CVEs,
              and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2

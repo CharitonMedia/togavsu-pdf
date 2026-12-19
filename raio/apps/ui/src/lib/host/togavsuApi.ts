@@ -124,6 +124,8 @@ export interface TogavsuApi {
    */
   listMatterFiles(matterId: string, options?: { type?: MatterFileType }): Promise<MatterFile[]>;
   openDocument(fileId: string, versionId?: string): Promise<WorkspaceDocument>;
+  /** The viewer's open documents, last used first. */
+  listDocuments(): Promise<WorkspaceDocument[]>;
   getDocument(id: string): Promise<WorkspaceDocument>;
   readContent(id: string, range?: { offset: number; length: number }): Promise<ArrayBuffer>;
   saveDocument(id: string, bytes: Uint8Array): Promise<SavedDocument>;
@@ -150,6 +152,11 @@ export interface TogavsuApi {
   getPack(id: string): Promise<PackResponse>;
   /** Autosave: new bytes into the working copy, with no version written. */
   putWorking(id: string, bytes: Uint8Array, options?: { keepalive?: boolean }): Promise<WorkspaceDocument>;
+  /**
+   * Autosave: marks the working copy as holding unsaved work without changing
+   * its bytes (an empty `PUT /documents/{id}/working`).
+   */
+  markUnsaved(id: string, options?: { keepalive?: boolean }): Promise<WorkspaceDocument>;
   /** Autosave: the document's draft (unsaved edits), or null. */
   getDraft(id: string): Promise<DocumentDraft>;
   /** Autosave: store the draft, already serialized as JSON. */
@@ -293,6 +300,9 @@ export function createTogavsuApi(options: {
         jsonInit("POST", versionId ? { file_id: fileId, version_id: versionId } : { file_id: fileId }),
       );
     },
+    listDocuments() {
+      return json<WorkspaceDocument[]>("/documents");
+    },
     getDocument(id) {
       return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}`);
     },
@@ -385,6 +395,12 @@ export function createTogavsuApi(options: {
       return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working`, {
         ...pdfInit("PUT", bytes),
         keepalive: Boolean(options?.keepalive) && bytes.byteLength < KEEPALIVE_MAX_BYTES,
+      });
+    },
+    markUnsaved(id, options) {
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working`, {
+        method: "PUT",
+        keepalive: Boolean(options?.keepalive),
       });
     },
     getDraft(id) {

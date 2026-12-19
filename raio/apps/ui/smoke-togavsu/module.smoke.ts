@@ -18,6 +18,8 @@ type ModuleServer = {
     draft: string | null;
     draftWrites: number;
     working: Uint8Array | null;
+    staged: Map<string, { id: string; name: string; bytes: Uint8Array; dirty: boolean; draft: string | null }>;
+    closed: string[];
   };
   resetDocument: () => void;
   close: () => Promise<void>;
@@ -208,6 +210,71 @@ test("keeps unsaved edits when the frame goes away and restores them", async ({ 
     await expect.poll(() => server.state.saves.length).toBe(saves + 1);
     await expectPdfComment(server.state.saves.at(-1)!, "Ask Avery Sample about page 2");
     await expect.poll(() => server.state.draft).toBeNull();
+  });
+  expect(server.state.missingToken).toEqual([]);
+  const offending = consoleLines.filter((line) => STORAGE_OR_SECURITY.some((pattern) => pattern.test(line)));
+  expect(offending, consoleLines.join("\n")).toEqual([]);
+});
+
+// A document made in the app (here, extracted pages) has no matter file to
+// autosave to: it is staged as an unsaved workspace copy, opens again when the
+// frame comes back, and goes from the server when it is discarded.
+test("keeps a document made in the app when the frame goes away, until it is discarded", async ({ page }) => {
+  const consoleLines: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      consoleLines.push(`${message.type()}: ${message.text()}`);
+      console.log(`[module console] ${message.type()}: ${message.text()}`);
+    }
+  });
+  page.on("pageerror", (error) => console.log(`[module pageerror] ${error.message}`));
+  const app = page.frameLocator("iframe#module");
+  const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
+  const extractedTab = app.getByRole("tab", { name: /Extracted Pages\.pdf/ });
+
+  await test.step("open the document", async () => {
+    server.resetDocument();
+    await page.goto(`${server.origin}/`);
+    const frame = await moduleFrame(page);
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => canvasHasInk(frame)).toBe(true);
+  });
+
+  await test.step("extract the page into a new document", async () => {
+    await app.getByRole("button", { name: "Organize", exact: true }).click();
+    await app.getByRole("button", { name: "Organize Pages", exact: true }).click();
+    await app.getByRole("button", { name: "Organize page 1" }).click();
+    await app.getByRole("button", { name: "Extract", exact: true }).click();
+    await expect(extractedTab).toBeVisible();
+    await expect(app.getByLabel("Unsaved changes")).toBeVisible();
+  });
+
+  await test.step("autosave stages it as an unsaved workspace copy", async () => {
+    await expect.poll(() => [...server.state.staged.values()].filter((doc) => doc.dirty).map((doc) => doc.name)).toEqual(["Extracted Pages.pdf"]);
+    const staged = [...server.state.staged.values()][0]!;
+    expect((await PDFDocument.load(staged.bytes)).getPageCount()).toBe(1);
+    // Nothing was saved to the matter.
+    expect(server.state.saves).toHaveLength(0);
+  });
+
+  await test.step("the frame comes back and the extracted document opens again", async () => {
+    await page.reload();
+    await moduleFrame(page);
+    await expect(extractedTab).toBeVisible();
+    await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
+  });
+
+  await test.step("discarding it removes it from the server, so it doesn't come back", async () => {
+    await extractedTab.click();
+    await app.getByRole("button", { name: "Close Extracted Pages.pdf" }).click();
+    await app.getByRole("button", { name: "Discard and close" }).click();
+    await expect(extractedTab).toHaveCount(0);
+    await expect.poll(() => server.state.staged.size).toBe(0);
+    expect(server.state.closed).toHaveLength(1);
+    await page.reload();
+    await moduleFrame(page);
+    await expect(canvas).toBeVisible();
+    await expect(extractedTab).toHaveCount(0);
   });
   expect(server.state.missingToken).toEqual([]);
   const offending = consoleLines.filter((line) => STORAGE_OR_SECURITY.some((pattern) => pattern.test(line)));
