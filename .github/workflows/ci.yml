@@ -131,9 +131,18 @@ jobs:
         run: pnpm -r test
       - name: Platform packaging contract tests
         run: pnpm test:platforms
+      # The module build lands in apps/ui/dist-togavsu/, where the browser smoke serves it.
       - name: UI build in togavsu mode
         if: needs.parts.outputs.ui_host == 'true'
-        run: pnpm --filter @raiopdf/ui exec vite build --mode togavsu --outDir "$RUNNER_TEMP/ui-togavsu"
+        run: pnpm --filter @raiopdf/ui exec vite build --mode togavsu
+      # PRD section 12 "Browser smoke" (MOD-PDF-15): the module UI in a frame sandboxed like
+      # Togavsu's module frame opens, renders, annotates and saves through a stand-in module API.
+      - name: Install Chromium for the browser smoke
+        if: needs.parts.outputs.ui_host == 'true'
+        run: pnpm --filter @raiopdf/ui exec playwright install --with-deps chromium
+      - name: Browser smoke (togavsu module frame)
+        if: needs.parts.outputs.ui_host == 'true'
+        run: pnpm --filter @raiopdf/ui exec playwright test -c playwright.togavsu.config.ts
       - name: MCP bundle
         run: RAIOPDF_PAYLOAD_DIR="$RUNNER_TEMP/payload" node installer/build-mcp-runtime.mjs --platform linux-x64
 
