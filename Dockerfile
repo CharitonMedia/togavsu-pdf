@@ -124,6 +124,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /opt/jdk /opt/jdk
 ENV JAVA_HOME=/opt/jdk PATH=/opt/jdk/bin:$PATH GRADLE_USER_HOME=/tmp/gradle
+# No Gradle daemon: one left running after the build still writes under /tmp/gradle
+# while the step removes it ("Directory not empty"), failing the build now and then.
+RUN mkdir -p /tmp/gradle && printf 'org.gradle.daemon=false\n' > /tmp/gradle/gradle.properties
 WORKDIR /src/raio
 COPY raio/engine/ engine/
 # vendor.sh clones Stirling-PDF at engine/PINNED_TAG, refuses any commit but
