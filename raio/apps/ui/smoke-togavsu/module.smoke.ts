@@ -131,7 +131,15 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
     // Desktop-only settings are hidden in the module.
     await expect(settings.getByText("Update checks")).toHaveCount(0);
     await expect(settings.getByText("Word integration")).toHaveCount(0);
-    await expect(settings.getByText("RaioPDF in Togavsu", { exact: false })).toBeVisible();
+    // Togavsu: check the visible About credit links (MOD-PDF-17).
+    const about = settings.getByTestId("togavsu-credit");
+    await expect(about).toBeVisible();
+    await expect(about.getByRole("link", { name: "RaioPDF", exact: true }))
+      .toHaveAttribute("href", "https://github.com/Macrify-LLC/raiopdf");
+    await expect(about.getByRole("link", { name: "Chariton Media fork", exact: true }))
+      .toHaveAttribute("href", "https://github.com/CharitonMedia/raiopdf");
+    await expect(about.getByRole("link", { name: "formbook", exact: true }))
+      .toHaveAttribute("href", "https://github.com/davidawad/formbook");
   });
 
   // Every API request carried the context token, and none put it in a URL.

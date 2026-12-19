@@ -19,6 +19,10 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
+  raio/apps/ui/  The Togavsu About screen links to RaioPDF, its fork and formbook.
+             The module browser smoke test checks those links.
+  raio/installer/ and raio/scripts/  The packaging and release tests accept native
+             path separators and checkout line endings.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in

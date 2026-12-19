@@ -2,6 +2,7 @@ package pdf
 
 import (
 	"crypto/ed25519"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,54 @@ func TestCreditsInManifestAndHelp(t *testing.T) {
 		if strings.Contains(p.Body, "\u2014") || strings.Contains(p.Title, "\u2014") {
 			t.Errorf("help page %s has an em dash", p.ID)
 		}
+	}
+
+	t.Run("MOD-PDF-17", func(t *testing.T) {
+		for _, name := range []string{"README.md", "NOTICE"} {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkCredits(t, name, string(data))
+		}
+		checkCredits(t, "About and credits help page", pkg.Help.Pages[len(wantPages)-1].Body)
+	})
+}
+
+func checkCredits(t *testing.T, surface, content string) {
+	t.Helper()
+	for _, credit := range []string{
+		"RaioPDF", "Macrify LLC", "https://github.com/Macrify-LLC/raiopdf",
+		"https://github.com/CharitonMedia/raiopdf", "formbook", "David Awad",
+		"https://github.com/davidawad/formbook",
+	} {
+		if !strings.Contains(content, credit) {
+			t.Errorf("%s is missing %q", surface, credit)
+		}
+	}
+}
+
+func TestReleaseVersionsAgree(t *testing.T) {
+	pkg, err := modulekit.ParseManifest(files(t)[modulekit.ManifestFile])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Version != Version {
+		t.Errorf("manifest version = %q, want %q", pkg.Version, Version)
+	}
+	var spec struct {
+		Info struct {
+			Version string `json:"version"`
+		} `json:"info"`
+	}
+	data, err := os.ReadFile("docs/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &spec); err != nil {
+		t.Fatal(err)
+	}
+	if spec.Info.Version != Version {
+		t.Errorf("OpenAPI version = %q, want %q", spec.Info.Version, Version)
 	}
 }
