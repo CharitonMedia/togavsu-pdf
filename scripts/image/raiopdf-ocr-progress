@@ -1,0 +1,7 @@
+#!/bin/sh
+# RaioPDF's OCR progress wrapper (raio/installer/ocr/raiopdf_ocr_progress.py) on the
+# image's OCRmyPDF venv. Same as RaioPDF's Linux launcher, without PYTHONHOME (a venv).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+export PYTHONDONTWRITEBYTECODE=1
+export TESSDATA_PREFIX="$DIR/tesseract/share/tessdata"
+exec "$DIR/python/bin/python3" -B "$DIR/raiopdf_ocr_progress.py" "$@"

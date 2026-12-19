@@ -257,6 +257,39 @@
   line-height: 1.4;
 }
 
+/* Togavsu: firm settings on a pack, with their citations. */
+.filing-pack__firm-settings {
+  display: grid;
+  gap: 4px;
+  margin-top: var(--space-2);
+}
+
+.filing-pack__firm-settings ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filing-pack__firm-settings li {
+  display: grid;
+  gap: 1px;
+  font-size: var(--text-2xs);
+  line-height: 1.4;
+}
+
+.filing-pack__firm-value {
+  color: var(--body);
+}
+
+.filing-pack__firm-citation,
+.filing-row__firm-setting {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--text-2xs);
+}
+
 /* ---- Court file-size cap prompt ---- */
 
 .filing-court-profile {

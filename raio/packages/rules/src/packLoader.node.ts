@@ -15,6 +15,11 @@ const bundledPackFiles = new Map<JurisdictionPackId, URL>([
   ["georgia-efilega", new URL("../data/georgia-efilega.json", import.meta.url)],
   ["georgia-peachcourt", new URL("../data/georgia-peachcourt.json", import.meta.url)],
   ["indiana-iefs", new URL("../data/indiana-iefs.json", import.meta.url)],
+  // Togavsu: Missouri and federal Missouri packs.
+  ["missouri-efiling", new URL("../data/missouri-efiling.json", import.meta.url)],
+  ["federal-moed-cmecf", new URL("../data/federal-moed-cmecf.json", import.meta.url)],
+  ["federal-mowd-cmecf", new URL("../data/federal-mowd-cmecf.json", import.meta.url)],
+  ["eighth-circuit-cmecf", new URL("../data/eighth-circuit-cmecf.json", import.meta.url)],
 ]);
 
 /** Node-only pack source reading the JSON bundled with the package. */

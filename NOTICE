@@ -19,7 +19,34 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
-  raio/      Each PR that changes raio/ adds a line here. Changed blocks are marked "Togavsu:".
+  raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
+    packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
+      federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
+      data/SOURCES-missouri-federal.md, registered in registry.ts and packLoader.node.ts
+      and in packs.manifest.json; firm settings over packs (src/firmSettings.ts:
+      JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack;
+      each added constraint is its own firm value; a policy and the constraint that
+      backs it share a firm-set authority; a value set over a whole object drops the
+      marks of earlier firm values inside it; a constraint's value set by index or by
+      id is one firm value for marks and reset; resetting a field also restores it inside
+      a firm value set over its whole object, and resetting an object also drops the
+      firm values set inside it; a firm pack copied from an effective pack keeps its
+      values but not its firm-setting citations);
+      a host-set default pack id (registry.ts); the clerk stamp check now names each
+      pack's own reserved area, and a check whose constraint label the firm set shows that
+      label (preflight.ts); tests extended for the new packs.
+    apps/ui: packs read from one store a host can fill with effective firm packs and
+      its default (lib/courtPacks.ts, App.tsx); Prepare for Filing lists firm settings,
+      cites them on checks and names a firm pack by its own name; the Case Caption tool offers formbook court templates
+      when the host provides them (lib/courtTemplates.ts, CaptionWorkspace.tsx,
+      lib/captionActions.ts), with formbook's not-reviewed notice and credit, filling
+      each template's header the way that court and document type lay it out, offering
+      only templates whose header (every field its layout or Typst code requires)
+      the form can fill, giving each field the kind of value (text or list) the template
+      reads, asking for the case number or signature block a template needs before it
+      renders, and dropping a preview whose
+      inputs changed while it rendered.
+    skills/raiopdf/SKILL.md: lists the four new packs.
   raio/apps/serverd/  New crate raio-serverd: the loopback HTTP server the module's Go server
              starts (path ops, Node one-shot lane, engine proxy, formbook rendering), built on
              engine-sidecar-core and diagnostics-core. Added to the cargo workspace in raio/Cargo.toml.

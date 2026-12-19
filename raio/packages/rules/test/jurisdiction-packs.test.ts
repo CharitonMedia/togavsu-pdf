@@ -19,7 +19,15 @@ const PACK_IDS = [
   "georgia-efilega",
   "georgia-peachcourt",
   "indiana-iefs",
+  // Togavsu: Missouri and federal Missouri packs.
+  "missouri-efiling",
+  "federal-moed-cmecf",
+  "federal-mowd-cmecf",
+  "eighth-circuit-cmecf",
 ] as const;
+
+// Togavsu: RaioPDF's own packs, researched 2026-07-02; the Missouri packs carry their own date.
+const RAIO_PACK_IDS = PACK_IDS.slice(0, 5);
 
 const MiB = 1024 * 1024;
 
@@ -52,7 +60,7 @@ describe("bundled jurisdiction packs", () => {
   });
 
   it("keeps every researched constraint and policy tied to the research date", () => {
-    for (const packId of PACK_IDS) {
+    for (const packId of RAIO_PACK_IDS) {
       const pack = getPack(packId);
 
       for (const constraint of pack.constraints) {
