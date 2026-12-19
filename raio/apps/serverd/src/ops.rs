@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! `POST /ops/{op}`: the desktop shell's path ops (apps/shell `path_ops.rs`)
 //! with file grants replaced by paths inside the work folder and output grants
 //! replaced by paths inside `output_dir`. Each op runs the same core recipe,

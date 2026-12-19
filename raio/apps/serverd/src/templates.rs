@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! formbook court templates (`<payload>/formbook`, a subset of
 //! github.com/davidawad/formbook). A court folder holds a `court.json`; each
 //! document type under it holds `typst/main.typ`, which reads a markdown file

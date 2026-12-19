@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! The raio-serverd binary as the Go server runs it: environment in, one JSON
 //! ready line out, and exit when stdin closes.
 

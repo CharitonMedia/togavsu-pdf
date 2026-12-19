@@ -59,6 +59,9 @@ fn serve() -> Result<(), String> {
     // its Node child stopped, its staging removed and its answer written.
     // Returning sooner would end the process with workers mid-call.
     state.jobs.close_and_wait();
+    // A Node child's OCR runs in the shared engine's /local/ocr; with the child
+    // gone it is cancelled, and this waits until it has stopped.
+    engine_sidecar_core::wait_for_local_ocr();
     state.engine.shutdown();
     Ok(())
 }

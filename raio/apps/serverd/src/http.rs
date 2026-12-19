@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! Minimal HTTP/1.1 plumbing for raio-serverd: one request per connection,
 //! `Connection: close` on every response. The Go server is the only client and
 //! talks to us over loopback, so this stays small on purpose. Request heads are

@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! The work-folder jail. Every input and output path a caller names must
 //! resolve inside `RAIO_SERVERD_WORK_ROOT`. This takes the place of the desktop
 //! shell's file grants and gives the same guarantees as apps/mcp's `paths.ts`:

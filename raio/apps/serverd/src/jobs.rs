@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! Cooperative cancel flags keyed by the caller's job id, with the desktop
 //! shell's rule that a cancel arriving before its job starts is remembered for
 //! a minute (`PathOpJobs` in apps/shell).

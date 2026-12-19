@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! raio-serverd contract tests that need no external PDF tools.
 
 mod common;
@@ -536,6 +538,16 @@ fn one_shot_only_tools_get_at_most_the_servers_input_cap() {
 }
 
 #[test]
+fn strict_mode_turns_a_missing_prerequisite_into_a_failure() {
+    skipped_when(false, "example: a missing tool passes when not strict");
+    let failed = std::panic::catch_unwind(|| skipped_when(true, "example: a missing tool"));
+    assert!(
+        failed.is_err(),
+        "a missing prerequisite fails in strict mode"
+    );
+}
+
+#[test]
 fn a_running_job_id_cannot_be_reused() {
     let server = start("dup", None);
     let guard = server.state.jobs.register("busy").expect("register");
@@ -567,7 +579,7 @@ fn templates_list_the_bundled_formbook_courts() {
     // The formbook subset in this repository, as the image ships it.
     let repo_formbook = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../formbook");
     if !repo_formbook.join("courts").is_dir() {
-        eprintln!("SKIPPED templates_list_the_bundled_formbook_courts: no formbook/ beside raio/");
+        skipped("templates_list_the_bundled_formbook_courts: no formbook/ beside raio/");
         return;
     }
     let scratch = unique("tpl-payload");

@@ -1,6 +1,9 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! raio-serverd ops that run qpdf, Ghostscript, OCRmyPDF, Typst or the real
 //! Node runtime. Each test runs only when its programs are present and prints
-//! `SKIPPED <test>: ...` otherwise; a skipped test proves nothing.
+//! `SKIPPED <test>: ...` otherwise; a skipped test proves nothing. With
+//! RAIO_SERVERD_TEST_STRICT=1 a missing prerequisite fails the test instead.
 
 mod common;
 
@@ -137,7 +140,7 @@ fn qpdf_ops_write_verified_outputs_into_output_dir() {
     if qpdf_major() >= 12 {
         qpdf_ops.push(("scrub_metadata", "scrubbed"));
     } else {
-        eprintln!("SKIPPED scrub_metadata in qpdf_ops_write_verified_outputs_into_output_dir: qpdf on PATH is older than 12");
+        skipped("scrub_metadata in qpdf_ops_write_verified_outputs_into_output_dir: qpdf on PATH is older than 12");
     }
     for (op, suffix) in qpdf_ops {
         let outcome = call(
@@ -446,12 +449,14 @@ fn ocr_streams_progress_and_publishes_a_searchable_pdf() {
         .arg("--version")
         .output();
     if !working.is_ok_and(|output| output.status.success()) {
-        eprintln!("SKIPPED {test}: ocrmypdf is on PATH but does not run");
+        skipped(&format!("{test}: ocrmypdf is on PATH but does not run"));
         return;
     }
     let scratch = unique("ocr-payload");
     let Some(payload) = ocr_payload(&scratch) else {
-        eprintln!("SKIPPED {test}: no Python beside ocrmypdf to run RaioPDF's progress wrapper");
+        skipped(&format!(
+            "{test}: no Python beside ocrmypdf to run RaioPDF's progress wrapper"
+        ));
         let _ = fs::remove_dir_all(scratch);
         return;
     };
@@ -622,7 +627,7 @@ fn render_template_renders_a_bundled_missouri_court() {
     // formbook templates import the cmarker Typst package; the image vendors
     // it under <payload>/typst/packages. Without it this test can't run here.
     let Some(packages) = std::env::var_os("RAIO_SERVERD_TEST_TYPST_PACKAGES") else {
-        eprintln!("SKIPPED {test}: RAIO_SERVERD_TEST_TYPST_PACKAGES (a Typst package cache with @preview/cmarker:0.1.10) is not set");
+        skipped(&format!("{test}: RAIO_SERVERD_TEST_TYPST_PACKAGES (a Typst package cache with @preview/cmarker:0.1.10) is not set"));
         return;
     };
     let repo_formbook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../formbook");
@@ -673,7 +678,9 @@ fn real_payload(test: &str) -> Option<std::path::PathBuf> {
     match std::env::var_os("RAIO_SERVERD_TEST_PAYLOAD") {
         Some(path) => Some(std::path::PathBuf::from(path)),
         None => {
-            eprintln!("SKIPPED {test}: RAIO_SERVERD_TEST_PAYLOAD (a built MCP runtime payload) is not set");
+            skipped(&format!(
+                "{test}: RAIO_SERVERD_TEST_PAYLOAD (a built MCP runtime payload) is not set"
+            ));
             None
         }
     }
@@ -765,7 +772,7 @@ fn real_node_lane_runs_mcp_tools_and_binder() {
 fn engine_starts_on_first_request_and_proxies_with_its_own_token() {
     let test = "engine_starts_on_first_request_and_proxies_with_its_own_token";
     let Some(payload) = std::env::var_os("RAIO_SERVERD_TEST_ENGINE_PAYLOAD") else {
-        eprintln!("SKIPPED {test}: RAIO_SERVERD_TEST_ENGINE_PAYLOAD (a payload with engine/stirling.jar) is not set");
+        skipped(&format!("{test}: RAIO_SERVERD_TEST_ENGINE_PAYLOAD (a payload with engine/stirling.jar) is not set"));
         return;
     };
     let server = start("engine-real", Some(Path::new(&payload)));

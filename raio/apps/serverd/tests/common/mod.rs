@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! Shared helpers for raio-serverd's integration tests: an in-process server
 //! on a temporary work folder, a raw HTTP client, and synthetic PDFs.
 #![allow(dead_code)]
@@ -213,10 +215,27 @@ pub fn make_pdf(path: &Path, pages: usize) {
 }
 
 /// Whether a program is on PATH; prints why a test is skipped when it is not.
+/// A test whose prerequisite (a program, a payload, a package cache) is missing
+/// says so and passes, which proves nothing. With RAIO_SERVERD_TEST_STRICT=1 (a
+/// CI job that provides every prerequisite), a missing one fails the test.
+pub fn skipped(message: &str) {
+    skipped_when(
+        std::env::var_os("RAIO_SERVERD_TEST_STRICT").is_some_and(|value| value == "1"),
+        message,
+    );
+}
+
+pub fn skipped_when(strict: bool, message: &str) {
+    if strict {
+        panic!("{message} (RAIO_SERVERD_TEST_STRICT=1: a missing prerequisite fails)");
+    }
+    eprintln!("SKIPPED {message}");
+}
+
 pub fn have(program: &str, test: &str) -> bool {
     let found = raio_serverd::tools::which(program).is_some();
     if !found {
-        eprintln!("SKIPPED {test}: `{program}` is not on PATH");
+        skipped(&format!("{test}: `{program}` is not on PATH"));
     }
     found
 }

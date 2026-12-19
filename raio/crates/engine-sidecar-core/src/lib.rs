@@ -2307,7 +2307,17 @@ fn handle_local_ocr(
         None => None,
     };
 
-    let result = run_path_op_ocr_cancelable(&body, &options, cancel_flag);
+    // Togavsu: a client that goes away (a cancelled Node lane child, an aborted
+    // fetch) cancels the run, with or without a job token, and the run is
+    // counted so a stopping server can wait for it (wait_for_local_ocr).
+    let _run = LocalOcrRun::start();
+    let cancel_flag = cancel_flag.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+    let watcher = cancel_on_disconnect(client, Arc::clone(&cancel_flag));
+    let result = run_path_op_ocr_cancelable(&body, &options, Some(cancel_flag));
+    if let Some(watcher) = watcher {
+        watcher.stop();
+    }
+    let _ = client.set_read_timeout(None);
     if let Some(token) = job_token {
         jobs.remove(token);
     }
@@ -2333,6 +2343,88 @@ fn handle_local_ocr(
             message.as_bytes(),
         ),
     }
+}
+
+// Togavsu: local OCR runs in flight in this process, and the wait for them.
+static LOCAL_OCR_RUNS: Mutex<usize> = Mutex::new(0);
+static LOCAL_OCR_ENDED: Condvar = Condvar::new();
+
+/// Counts one local OCR run while it lives.
+struct LocalOcrRun;
+
+impl LocalOcrRun {
+    fn start() -> Self {
+        *LOCAL_OCR_RUNS.lock().expect("local OCR count poisoned") += 1;
+        Self
+    }
+}
+
+impl Drop for LocalOcrRun {
+    fn drop(&mut self) {
+        let mut runs = LOCAL_OCR_RUNS.lock().expect("local OCR count poisoned");
+        *runs = runs.saturating_sub(1);
+        LOCAL_OCR_ENDED.notify_all();
+    }
+}
+
+/// Togavsu: wait until no `/local/ocr` run is in flight in this process (each
+/// stops at once when its client goes away), so a server that stops leaves no
+/// OCRmyPDF behind.
+pub fn wait_for_local_ocr() {
+    let mut runs = LOCAL_OCR_RUNS.lock().expect("local OCR count poisoned");
+    while *runs > 0 {
+        runs = LOCAL_OCR_ENDED
+            .wait(runs)
+            .expect("local OCR count poisoned");
+    }
+}
+
+/// Togavsu: sets `cancel` when the client closes or resets the connection.
+/// The request was read whole, so the watcher only peeks; it ends on
+/// [`DisconnectWatcher::stop`] or when it has seen the client go.
+struct DisconnectWatcher {
+    done: Arc<AtomicBool>,
+    thread: thread::JoinHandle<()>,
+}
+
+impl DisconnectWatcher {
+    fn stop(self) {
+        self.done.store(true, Ordering::Relaxed);
+        let _ = self.thread.join();
+    }
+}
+
+fn cancel_on_disconnect(client: &TcpStream, cancel: Arc<AtomicBool>) -> Option<DisconnectWatcher> {
+    let stream = client.try_clone().ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .ok()?;
+    let done = Arc::new(AtomicBool::new(false));
+    let watching = Arc::clone(&done);
+    let thread = thread::spawn(move || {
+        let mut byte = [0_u8; 1];
+        while !watching.load(Ordering::Relaxed) {
+            match stream.peek(&mut byte) {
+                Ok(0) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    return;
+                }
+                Ok(_) => thread::sleep(Duration::from_millis(100)),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock
+                            | io::ErrorKind::TimedOut
+                            | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => {
+                    cancel.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+    });
+    Some(DisconnectWatcher { done, thread })
 }
 
 /// Handle `POST /local/redact-areas`: raw PDF bytes in the body and
@@ -4393,6 +4485,57 @@ mod tests {
             child.lock().expect("child lock").is_none(),
             "idle supervisor should kill after the proxied request completes"
         );
+    }
+
+    // Togavsu: a client that goes away cancels a local OCR run; one that stays doesn't.
+    #[test]
+    fn a_disconnected_client_cancels_and_a_connected_one_does_not() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        let port = listener.local_addr().expect("addr").port();
+
+        let stays = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let (server_side, _) = listener.accept().expect("accept");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watcher = cancel_on_disconnect(&server_side, Arc::clone(&cancel)).expect("watcher");
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            !cancel.load(Ordering::Relaxed),
+            "a connected client cancels nothing"
+        );
+        watcher.stop();
+        drop(stays);
+
+        let leaves = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let (server_side, _) = listener.accept().expect("accept");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let watcher = cancel_on_disconnect(&server_side, Arc::clone(&cancel)).expect("watcher");
+        drop(leaves);
+        let started = Instant::now();
+        while !cancel.load(Ordering::Relaxed) {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "the disconnect was seen"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        watcher.stop();
+    }
+
+    // Togavsu: a stopping server waits for local OCR runs in flight.
+    #[test]
+    fn waiting_for_local_ocr_returns_once_the_runs_end() {
+        let run = LocalOcrRun::start();
+        let (sent, ended) = std::sync::mpsc::channel();
+        let waiter = thread::spawn(move || {
+            wait_for_local_ocr();
+            let _ = sent.send(());
+        });
+        assert!(
+            ended.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the wait ended while a run was in flight"
+        );
+        drop(run);
+        waiter.join().expect("the wait ends once the run ends");
     }
 
     #[test]

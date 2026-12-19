@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! The Stirling engine, run by engine-sidecar-core's `SidecarManager` exactly
 //! as the desktop does (loopback, per-boot token, the core's GLIBC_TUNABLES
 //! for the JVM on Linux, idle shutdown). It starts on the first `/engine`

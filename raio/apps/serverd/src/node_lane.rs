@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! The Node one-shot lane: runs the bundled apps/mcp runtime as
 //! `node <payload>/mcp/app/index.mjs --one-shot <tool>` with the JSON request on
 //! stdin, the way apps/mcp-launcher sets it up for the desktop shell. The

@@ -29,7 +29,9 @@ What we changed
              the selected-page replace checks, filing steps, large-document threshold); the
              shell now imports them. lib.rs: configurable JVM heap (RAIOPDF_ENGINE_MAX_HEAP_MB,
              with_engine_max_heap_mb; the initial heap is lowered to a configured heap below
-             128 MB), with_idle_shutdown_minutes, set_idle_shutdown_minutes,
+             128 MB), /local/ocr cancelled when its client goes away and counted so a stopping
+             server can wait for it (wait_for_local_ocr), with_idle_shutdown_minutes,
+             set_idle_shutdown_minutes,
              and constant_time_eq made public. Cargo.toml: sha2 added.
   raio/apps/shell/src-tauri/  path_ops.rs, mcp.rs, range_read.rs import the moved helpers
              instead of defining them. Behavior unchanged.

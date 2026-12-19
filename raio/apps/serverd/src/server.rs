@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! Routing, token checks and the NDJSON call driver.
 
 use serde_json::{json, Value};

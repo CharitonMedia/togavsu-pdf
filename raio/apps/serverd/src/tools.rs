@@ -1,3 +1,5 @@
+//! Togavsu: new file for the Togavsu PDF module (raio-serverd).
+//!
 //! Finding the bundled programs. The payload layout is engine-sidecar-core's
 //! (`runtime::find_payload_tool`), plus `typst/` for formbook rendering. When a
 //! program is not in the payload, the `RAIOPDF_ENGINE_*` overrides the core
