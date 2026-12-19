@@ -247,6 +247,19 @@ describe("togavsu host: files and pickers", () => {
     expect(host.autosave.takeRestore("extract")).toMatchObject({ documentId: "extract", dirty: false });
   });
 
+  it("moves on to the next recovered document when one can't be read", async () => {
+    const { host } = setup({
+      "GET /m/pdf/api/documents": () => jsonResponse([
+        { ...DOC, id: "broken", file_id: null, dirty: false, has_draft: true },
+        { ...DOC, id: "merged", name: "Merged.pdf", file_id: null, dirty: true },
+      ]),
+      "GET /m/pdf/api/documents/broken/draft": () => errorResponse(422, "INVALID_INPUT", "bad draft"),
+    });
+    await expect(host.invoke("take_startup_pdf")).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "merged" });
+    await expect(host.invoke("take_startup_pdf")).resolves.toBeNull();
+  });
+
   it("reads byte ranges with a Range header and maps 416 to OUT_OF_BOUNDS", async () => {
     const { host, requests } = setup({
       "GET /m/pdf/api/documents/doc-1/content": (request) =>

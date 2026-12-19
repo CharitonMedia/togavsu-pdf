@@ -4296,7 +4296,19 @@ export function App() {
     // document taken is always opened, and the next mount goes on after it.
     startupDrainRef.current = startupDrainRef.current.then(async () => {
       while (!disposed) {
-        const source = await takeStartupFile();
+        let source: OpenedFileSource | null;
+        try {
+          source = await takeStartupFile();
+        } catch (error: unknown) {
+          // One document that can't be opened doesn't keep the rest away:
+          // each is taken once, so the next take moves on.
+          setErrorWithDiagnosticRef.current(
+            "file.startup-open-failed",
+            error,
+            "This startup PDF could not be opened. The file may be corrupt or unsupported.",
+          );
+          continue;
+        }
         if (!source) {
           break;
         }

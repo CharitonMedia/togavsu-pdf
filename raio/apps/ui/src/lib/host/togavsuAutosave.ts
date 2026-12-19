@@ -351,6 +351,29 @@ export function createTogavsuAutosave(
     return [...new Set(ids)];
   }
 
+  /** Runs a read until it goes through while its failures are passing ones, waiting longer each time. */
+  async function readUntilDone<T>(work: () => Promise<T>): Promise<T> {
+    for (let failures = 0; ; failures += 1) {
+      try {
+        return await work();
+      } catch (error) {
+        if (failures === 0) {
+          warn(`RaioPDF could not read your autosaved edits yet: ${describe(error)}`);
+        }
+        if (disposed || !transient(error)) {
+          throw error;
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            retryTimers.delete(timer);
+            resolve();
+          }, retryWait(failures + 1));
+          retryTimers.add(timer);
+        });
+      }
+    }
+  }
+
   /** Runs a removal until it goes through, waiting longer after each failure. */
   function untilDone(work: () => Promise<void>): Promise<void> {
     return new Promise<void>((resolve) => {
@@ -590,13 +613,13 @@ export function createTogavsuAutosave(
       let draft: unknown = null;
       let carries: string[] = [];
       if (doc.has_draft) {
-        try {
-          const found = await api.getDraft(doc.id);
-          draft = parseDraft(found?.draft ?? null);
-          carries = parseDraftCarries(found?.draft ?? null).filter((id) => id !== doc.id);
-        } catch (error) {
-          warn(`RaioPDF could not read your autosaved edits: ${describe(error)}`);
-        }
+        // The draft is read before the document opens: opening without it
+        // would let the next autosave or Save replace edits never put back.
+        // A read that fails for now is tried again until it goes through; any
+        // other failure stops the open, and the draft stays for the next try.
+        const found = await readUntilDone(() => api.getDraft(doc.id));
+        draft = parseDraft(found?.draft ?? null);
+        carries = parseDraftCarries(found?.draft ?? null).filter((id) => id !== doc.id);
       }
       const state = entry(doc.id);
       state.workingDirty = dirty;

@@ -109,15 +109,29 @@ describe("togavsu autosave", () => {
     expect(second.sent()).toEqual(["PUT /m/pdf/api/documents/doc-1/working", "DELETE /m/pdf/api/documents/doc-1"]);
   });
 
-  it("does not bring back a clean document and tells the person when the draft can't be read", async () => {
-    const { autosave, warn } = setup({
-      "GET /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ error: { code: "INTERNAL", message: "store offline" } }, 500),
+  it("does not bring back a clean document, and reads a known draft before the document opens", async () => {
+    let failures = 2;
+    const { autosave, warn, requests } = setup({
+      "GET /m/pdf/api/documents/doc-1/draft": () => (failures-- > 0
+        ? jsonResponse({ error: { code: "INTERNAL", message: "store offline" } }, 500)
+        : jsonResponse({ draft: JSON.parse(serializeDraft({ n: 1 })) as unknown, updated_at: null })),
     });
     await autosave.noteOpened({ ...DOC, dirty: false, has_draft: false });
     expect(autosave.takeRestore("doc-1")).toBeNull();
-    await autosave.noteOpened({ ...DOC, dirty: true, has_draft: true });
-    expect(autosave.takeRestore("doc-1")).toEqual({ documentId: "doc-1", dirty: true, draft: null });
+    // A read that fails for now is tried again; the open waits for it.
+    const opened = autosave.noteOpened({ ...DOC, dirty: true, has_draft: true });
+    await vi.runAllTimersAsync();
+    await opened;
+    expect(requests).toHaveLength(3);
+    expect(autosave.takeRestore("doc-1")).toEqual({ documentId: "doc-1", dirty: true, draft: { n: 1 } });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("store offline"));
+
+    // A refused read stops the open, and nothing replaces the draft meanwhile.
+    const refused = setup({
+      "GET /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ error: { code: "INVALID_INPUT", message: "bad draft" } }, 422),
+    });
+    await expect(refused.autosave.noteOpened({ ...DOC, dirty: false, has_draft: true })).rejects.toThrow("bad draft");
+    expect(refused.autosave.takeRestore("doc-1")).toBeNull();
   });
 
   it("keeps work whose request failed and tries again by itself, waiting longer each time, until it goes through", async () => {
