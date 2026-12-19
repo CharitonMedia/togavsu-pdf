@@ -289,6 +289,7 @@ func TestToolRefusals(t *testing.T) {
 	}{
 		"another user's document":       {map[string]any{"input": theirs, "matter_id": k.Open}, http.StatusNotFound},
 		"an attorney-only file":         {map[string]any{"input": attorneyOnly, "matter_id": k.Open}, http.StatusNotFound},
+		"outputs on an unknown matter":  {map[string]any{"input": mine, "matter_id": noSuchMatter}, http.StatusNotFound},
 		"no output matter":              {map[string]any{"input": mine}, http.StatusUnprocessableEntity},
 		"an output path":                {map[string]any{"input": mine, "matter_id": k.Open, "output": "/tmp/claude-pdf-out.pdf"}, http.StatusUnprocessableEntity},
 		"a work folder path":            {map[string]any{"input": k.work + "/docs/x/document.pdf", "matter_id": k.Open}, http.StatusUnprocessableEntity},

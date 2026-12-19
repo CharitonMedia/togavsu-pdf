@@ -46,7 +46,7 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	if len(files) != 1 || files[0]["file_id"] != file || int(files[0]["size"].(float64)) != len(data) {
 		t.Fatalf("matter files: %v", files)
 	}
-	other, _ := k.Matter("Estate of Quist", "", nil)
+	other, _ := k.Matter("Sample v. Placeholder", "", nil)
 	var matters []map[string]any
 	k.want(k.call(staff, "GET", "/api/matters", nil), http.StatusOK).json(t, &matters)
 	sawOpen, sawOther := false, false
@@ -72,7 +72,8 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	}
 
 	// Another matter's file the attorney added: staff see it in the picker and open it.
-	otherFile := k.seedPDF(coretest.Attorney, other, "estate.pdf", synthPDF(1, "estate"), false)
+	const otherName = "exhibit.pdf"
+	otherFile := k.seedPDF(coretest.Attorney, other, otherName, synthPDF(1, "Sample v. Placeholder exhibit"), false)
 	k.open(attorney, otherFile)
 	var otherFiles []map[string]any
 	k.want(k.call(staff, "GET", "/api/matters/"+other+"/files", nil), http.StatusOK).json(t, &otherFiles)
@@ -80,7 +81,13 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 		t.Errorf("staff listing another matter's files: %v", otherFiles)
 	}
 	otherDoc := k.open(staff, otherFile)
-	k.want(k.call(staff, "DELETE", "/api/documents/"+otherDoc["id"].(string), nil), http.StatusOK)
+	otherPath := "/api/documents/" + otherDoc["id"].(string)
+
+	// Purging the source in core revokes access to the existing working copy.
+	k.Admin.Must(http.StatusOK, "POST", "/api/v1/files/"+otherFile+"/trash", nil)
+	k.Admin.Must(http.StatusNoContent, "POST", "/api/v1/files/"+otherFile+"/purge", map[string]any{"confirm_name": otherName})
+	k.want(k.call(staff, "GET", otherPath, nil), http.StatusNotFound)
+	k.want(k.call(staff, "GET", otherPath+"/content", nil), http.StatusNotFound)
 
 	// An attorney-only file: the attorney opens it; staff can't.
 	aoFile := k.seedPDF(coretest.Attorney, k.Open, "strategy.pdf", synthPDF(1, "attorney work product"), true)
@@ -250,6 +257,9 @@ func TestMODPDF04SaveAndSaveAs(t *testing.T) {
 	}
 
 	// Failure paths.
+	if r := k.call(staff, "POST", "/api/documents/"+id+"/save-as?matter_id="+noSuchMatter, renamed); r.Code != http.StatusNotFound {
+		t.Errorf("save as onto a matter that doesn't exist: %d %s", r.Code, r.Body)
+	}
 	if r := k.call(staff, "POST", "/api/documents/"+id+"/save-as", renamed); r.Code != http.StatusUnprocessableEntity {
 		t.Errorf("save as with no matter: %d", r.Code)
 	}
