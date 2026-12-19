@@ -50,6 +50,8 @@ What we changed
   raio/apps/serverd/  New crate raio-serverd: the loopback HTTP server the module's Go server
              starts (path ops, Node one-shot lane, engine proxy, formbook rendering), built on
              engine-sidecar-core and diagnostics-core. Added to the cargo workspace in raio/Cargo.toml.
+             It sets no deadline on any call; the desktop shell keeps its own deadline for
+             build_binder and apply_edits.
   raio/crates/engine-sidecar-core/  New module op_support.rs holding helpers moved with the same behavior
              from the desktop shell (input snapshots, output naming, sha256_file, Node lane
              limits and NODE_OPTIONS handling, one-shot error mapping, apply_edits temp files,

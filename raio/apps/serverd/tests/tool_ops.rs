@@ -4,12 +4,21 @@
 //! Node runtime. Each test runs only when its programs are present and prints
 //! `SKIPPED <test>: ...` otherwise; a skipped test proves nothing. With
 //! RAIO_SERVERD_TEST_STRICT=1 a missing prerequisite fails the test instead.
+//!
+//! CI's `serverd-payload` job runs them strict inside the module's
+//! runtime-base image (Dockerfile target `serverd-test`), with
+//! RAIO_SERVERD_TEST_PAYLOAD and RAIO_SERVERD_TEST_ENGINE_PAYLOAD naming the
+//! image's payload, RAIO_SERVERD_TEST_TYPST_PACKAGES its Typst package cache
+//! and RAIOPDF_TYPST its Typst.
 
 mod common;
 
 use common::*;
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 fn call(port: u16, op: &str, job: &str, args: Value) -> Value {
     let response = post(
@@ -399,7 +408,7 @@ fn ghostscript_ops_and_verified_area_redaction() {
 /// the tools on PATH, with RaioPDF's own progress wrapper
 /// (installer/ocr/raiopdf_ocr_progress.py) run by OCRmyPDF's Python.
 #[cfg(unix)]
-fn ocr_payload(scratch: &Path) -> Option<std::path::PathBuf> {
+fn ocr_payload(scratch: &Path) -> Option<PathBuf> {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let ocrmypdf = fs::canonicalize(raio_serverd::tools::which("ocrmypdf")?).ok()?;
     let python = ocrmypdf.parent()?.join("python3");
@@ -434,29 +443,45 @@ fn ocr_payload(scratch: &Path) -> Option<std::path::PathBuf> {
     Some(payload)
 }
 
+/// The payload the OCR test runs with: RAIO_SERVERD_TEST_PAYLOAD when it has
+/// an `ocr/` folder (the module image's OCRmyPDF, Python and progress wrapper),
+/// otherwise one built from the tools on PATH.
 #[cfg(unix)]
-#[test]
-fn ocr_streams_progress_and_publishes_a_searchable_pdf() {
-    let test = "ocr_streams_progress_and_publishes_a_searchable_pdf";
+fn ocr_test_payload(test: &str, scratch: &Path) -> Option<PathBuf> {
+    if let Some(payload) = std::env::var_os("RAIO_SERVERD_TEST_PAYLOAD").map(PathBuf::from) {
+        if payload.join("ocr").is_dir() {
+            return Some(payload);
+        }
+    }
     if !have("qpdf", test)
         || !have("gs", test)
         || !have("ocrmypdf", test)
         || !have("tesseract", test)
     {
-        return;
+        return None;
     }
     let working = std::process::Command::new("ocrmypdf")
         .arg("--version")
         .output();
     if !working.is_ok_and(|output| output.status.success()) {
         skipped(&format!("{test}: ocrmypdf is on PATH but does not run"));
-        return;
+        return None;
     }
-    let scratch = unique("ocr-payload");
-    let Some(payload) = ocr_payload(&scratch) else {
+    let payload = ocr_payload(scratch);
+    if payload.is_none() {
         skipped(&format!(
             "{test}: no Python beside ocrmypdf to run RaioPDF's progress wrapper"
         ));
+    }
+    payload
+}
+
+#[cfg(unix)]
+#[test]
+fn ocr_streams_progress_and_publishes_a_searchable_pdf() {
+    let test = "ocr_streams_progress_and_publishes_a_searchable_pdf";
+    let scratch = unique("ocr-payload");
+    let Some(payload) = ocr_test_payload(test, &scratch) else {
         let _ = fs::remove_dir_all(scratch);
         return;
     };
@@ -497,6 +522,18 @@ fn ocr_streams_progress_and_publishes_a_searchable_pdf() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+/// Whether raio-serverd finds a Typst outside the payload (RAIOPDF_TYPST, then
+/// PATH), as it does for these tests' own payloads.
+fn have_typst(test: &str) -> bool {
+    let found = raio_serverd::tools::typst(Path::new("/nonexistent")).is_some();
+    if !found {
+        skipped(&format!(
+            "{test}: no Typst (set RAIOPDF_TYPST or put typst on PATH)"
+        ));
+    }
+    found
+}
+
 /// A tiny formbook with one court whose template reads the YAML header.
 fn fixture_formbook(payload: &Path) {
     let court = payload.join("formbook/courts/eighth-circuit/testcounty");
@@ -530,7 +567,7 @@ fn fixture_formbook(payload: &Path) {
 #[test]
 fn render_template_runs_typst_with_the_fields_as_yaml_header() {
     let test = "render_template_runs_typst_with_the_fields_as_yaml_header";
-    if !have("typst", test) {
+    if !have_typst(test) {
         return;
     }
     let scratch = unique("typst-payload");
@@ -621,7 +658,7 @@ fn render_template_runs_typst_with_the_fields_as_yaml_header() {
 #[test]
 fn render_template_renders_a_bundled_missouri_court() {
     let test = "render_template_renders_a_bundled_missouri_court";
-    if !have("typst", test) {
+    if !have_typst(test) {
         return;
     }
     // formbook templates import the cmarker Typst package; the image vendors
@@ -630,6 +667,15 @@ fn render_template_renders_a_bundled_missouri_court() {
         skipped(&format!("{test}: RAIO_SERVERD_TEST_TYPST_PACKAGES (a Typst package cache with @preview/cmarker:0.1.10) is not set"));
         return;
     };
+    if !Path::new(&packages)
+        .join("preview/cmarker/0.1.10/typst.toml")
+        .is_file()
+    {
+        skipped(&format!(
+            "{test}: RAIO_SERVERD_TEST_TYPST_PACKAGES has no preview/cmarker/0.1.10"
+        ));
+        return;
+    }
     let repo_formbook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../formbook");
     let scratch = unique("mo-payload");
     let payload = scratch.join("payload");
@@ -674,9 +720,9 @@ fn render_template_renders_a_bundled_missouri_court() {
 
 /// The real apps/mcp one-shot runtime, when a built payload is provided
 /// (`RAIO_SERVERD_TEST_PAYLOAD` holding mcp/node and mcp/app/index.mjs).
-fn real_payload(test: &str) -> Option<std::path::PathBuf> {
+fn real_payload(test: &str) -> Option<PathBuf> {
     match std::env::var_os("RAIO_SERVERD_TEST_PAYLOAD") {
-        Some(path) => Some(std::path::PathBuf::from(path)),
+        Some(path) => Some(PathBuf::from(path)),
         None => {
             skipped(&format!(
                 "{test}: RAIO_SERVERD_TEST_PAYLOAD (a built MCP runtime payload) is not set"
@@ -720,16 +766,28 @@ fn real_node_lane_runs_mcp_tools_and_binder() {
     );
     assert_eq!(invalid.outcome()["error"]["code"], "INVALID_ARGUMENT");
 
-    // A tool that needs the engine attaches to the server's engine; with no
-    // engine payload it fails cleanly instead of hanging or starting a JVM.
+    // A tool that needs the engine attaches to the server's engine. With the
+    // module image's payload (engine and JRE included) it answers from the
+    // engine the server started; with no engine payload it fails cleanly
+    // instead of hanging or starting a JVM of its own.
+    let has_engine = payload.join("engine/stirling.jar").is_file();
     let health = post(
         server.port,
         "/tools/raiopdf_health",
         &json!({ "job_id": "n-health", "args": {} }),
     );
     let health = health.outcome();
-    let failed = health.get("error").is_some() || health["result"]["ok"] == false;
-    assert!(failed, "no engine in this payload: {health}");
+    if has_engine {
+        assert_eq!(result(&health)["ok"], true, "{health}");
+        assert_eq!(
+            get(server.port, "/health").json()["engine"]["running"],
+            true,
+            "the tool used the server's engine"
+        );
+    } else {
+        let failed = health.get("error").is_some() || health["result"]["ok"] == false;
+        assert!(failed, "no engine in this payload: {health}");
+    }
 
     // The diagnostics tool reads this server's engine folder through
     // raio-serverd --diagnostics.
