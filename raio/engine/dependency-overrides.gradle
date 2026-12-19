@@ -1,0 +1,93 @@
+// Togavsu: Gradle init script that engine/build.sh passes to Stirling-PDF's build
+// (--init-script). It raises Java libraries that Stirling-PDF's pinned tag bundles at
+// versions with known HIGH or CRITICAL CVEs to the nearest fixed release, so the engine JAR
+// carries no fixable finding (togavsu-pdf docs/SCAN.md). It changes no Stirling source file,
+// so the vendored tree stays exactly as engine/vendor.sh verifies it.
+//
+// Each rule raises one library line to a fixed patch release on the same line where one
+// exists. Drop a rule once the pinned Stirling tag ships that version or newer.
+//
+// Libraries that Spring Boot's dependency list manages move by its version properties, so
+// every module of a family moves together (the Spring dependency-management plugin reads
+// these project properties over the imported BOM's own values). Other libraries move by a
+// dependency rule added after each project is evaluated, so it runs after the version
+// lines of Stirling's own build (its resolutionStrategy.force lines) and wins over them.
+// Neither ever lowers a version: the property values are all above Spring Boot 4.0.6's
+// (Stirling-PDF v2.14.3), and the build stops on any other Spring Boot release.
+
+def bomVersions = [
+    // CVE-2026-47884, CVE-2026-47890 (CRITICAL), CVE-2026-41842, CVE-2026-41845 (spring-webmvc);
+    // CVE-2026-41850 (spring-expression)
+    'spring-framework.version': '7.0.9',
+    // CVE-2026-10050 (jetty-security)
+    'jetty.version': '12.1.10',
+    // CVE-2026-40983, CVE-2026-40984 (micrometer-core)
+    'micrometer.version': '1.16.6',
+    // CVE-2026-68494, CVE-2026-89407, CVE-2026-89425 (jackson-core);
+    // CVE-2026-54512, CVE-2026-54513, CVE-2026-68497, CVE-2026-91776, CVE-2026-91777 (jackson-databind)
+    'jackson-2-bom.version': '2.21.7',
+    'jackson-bom.version': '3.1.7',
+]
+
+def overrides = [
+    // [group, artifact, version line it applies to, fixed version]
+    // CVE-2026-8763 (CRITICAL), CVE-2026-13506 (bcprov); the Bouncy Castle jars move together
+    ['org.bouncycastle', 'bcprov-jdk18on', '1.84', '1.85'],
+    ['org.bouncycastle', 'bcpkix-jdk18on', '1.84', '1.85'],
+    ['org.bouncycastle', 'bcutil-jdk18on', '1.84', '1.85'],
+    ['org.bouncycastle', 'bcpg-jdk18on', '1.84', '1.85'],
+    ['org.bouncycastle', 'bcmail-jdk18on', '1.84', '1.85'],
+    // CVE-2026-102554
+    ['com.google.guava', 'guava', '33.6.', '33.7.2-jre'],
+    // CVE-2026-97370
+    ['com.github.junrar', 'junrar', '7.5.', '7.6.1'],
+    // CVE-2026-75140 (Stirling-PDF v3.6 forces the same version)
+    ['org.jsoup', 'jsoup', '1.', '1.23.2'],
+    // CVE-2026-54078, CVE-2026-54079 (Stirling-PDF v3.x uses the same version)
+    ['org.verapdf', 'validation-model', '1.28.', '1.30.2'],
+]
+
+// Compares two version strings by their numeric parts (33.6.0-jre < 33.7.2-jre).
+def numericParts = { String v -> v.split(/[.\-]/).collect { it.isInteger() ? it.toInteger() : 0 } }
+def isLower = { String a, String b ->
+    def x = numericParts(a)
+    def y = numericParts(b)
+    for (int i = 0; i < Math.max(x.size(), y.size()); i++) {
+        int p = i < x.size() ? x[i] : 0
+        int q = i < y.size() ? y[i] : 0
+        if (p != q) {
+            return p < q
+        }
+    }
+    return false
+}
+allprojects { project ->
+    bomVersions.each { name, fixed ->
+        project.ext.set(name, fixed)
+    }
+    project.afterEvaluate {
+        // The version properties above are checked against Spring Boot 4.0.6's own values
+        // (all lower). A Stirling tag on another Spring Boot release needs them checked again,
+        // so the build stops rather than lower a newer managed version.
+        if (project == project.rootProject && project.findProperty('springBootVersion') != '4.0.6') {
+            throw new GradleException("Togavsu: Stirling-PDF now uses Spring Boot ${project.findProperty('springBootVersion')}, not 4.0.6; check raio/engine/dependency-overrides.gradle against it")
+        }
+        project.configurations.configureEach { configuration ->
+            configuration.resolutionStrategy.eachDependency { details ->
+                def requested = details.requested
+                def version = details.target.version
+                if (version == null || version.isEmpty()) {
+                    return
+                }
+                def rule = overrides.find { o ->
+                    o[0] == requested.group && o[1] == requested.name && version.startsWith(o[2])
+                }
+                // Only ever raise a version, never lower one.
+                if (rule != null && isLower(version, rule[3])) {
+                    details.useVersion(rule[3])
+                    details.because('Togavsu: fixed release for a HIGH or CRITICAL CVE (raio/engine/dependency-overrides.gradle)')
+                }
+            }
+        }
+    }
+}

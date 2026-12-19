@@ -103,4 +103,9 @@ What we changed
                unsaved edits and changed pages go to the module's working copy as they happen and
                when the page is hidden, and come back with a "Restored unsaved changes" notice
                when the document opens again. App.tsx wires it in the togavsu build only.
+  raio/engine/  New dependency-overrides.gradle, which build.sh passes to Stirling-PDF's Gradle
+             build: it raises the 13 bundled Java libraries with fixable HIGH or CRITICAL CVEs,
+             and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2
+             and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
+             v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
