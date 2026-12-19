@@ -64,6 +64,9 @@ fn serve() -> Result<(), String> {
     state.jobs.close_and_wait();
     // A Node child's OCR runs in the shared engine's /local/ocr; with the child
     // gone it is cancelled, and this waits until it has stopped.
+    // A proxied /engine/local/ocr request belongs to no job, so the close above
+    // can't cancel it; closing its engine side does.
+    state.engine.close_proxied();
     engine_sidecar_core::wait_for_local_ocr();
     state.engine.shutdown();
     Ok(())

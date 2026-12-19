@@ -28,6 +28,10 @@ pub struct Engine {
     heap_mb: AtomicU32,
     idle_minutes: AtomicU64,
     slot: Mutex<Slot>,
+    /// The engine side of each proxied request in flight, by a number of its own,
+    /// so a stopping server can close them (`close_proxied`).
+    proxied: Mutex<Vec<(u64, TcpStream)>>,
+    next_proxied: AtomicU64,
 }
 
 struct Slot {
@@ -49,6 +53,22 @@ impl Engine {
             heap_mb: AtomicU32::new(heap_mb),
             idle_minutes: AtomicU64::new(idle_minutes),
             slot: Mutex::new(Slot { manager, heap_mb }),
+            proxied: Mutex::new(Vec::new()),
+            next_proxied: AtomicU64::new(0),
+        }
+    }
+
+    /// Close the engine side of every proxied request in flight. A stopping
+    /// server calls this before it waits for `/local/ocr` runs: each run's
+    /// disconnect watcher then sees its request end and stops OCRmyPDF, as it
+    /// does when a caller goes away.
+    pub fn close_proxied(&self) {
+        let proxied = self
+            .proxied
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        for (_, stream) in proxied.iter() {
+            let _ = stream.shutdown(Shutdown::Both);
         }
     }
 
@@ -174,7 +194,25 @@ impl Engine {
             upstream.write_all(&request.buffered_body)?;
         }
 
-        pipe(client, upstream)
+        self.relay(client, upstream)
+    }
+
+    /// Stream one proxied request, holding its engine side where `close_proxied`
+    /// can reach it until the request ends.
+    fn relay(&self, client: TcpStream, upstream: TcpStream) -> io::Result<()> {
+        let key = self.next_proxied.fetch_add(1, Ordering::Relaxed);
+        if let Ok(stream) = upstream.try_clone() {
+            self.proxied
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push((key, stream));
+        }
+        let piped = pipe(client, upstream);
+        self.proxied
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|(entry, _)| *entry != key);
+        piped
     }
 }
 
@@ -254,6 +292,54 @@ mod tests {
         assert_eq!(got, b"request body");
         drop(engine);
         proxy.join().expect("proxy thread").expect("pipe");
+    }
+
+    #[test]
+    fn a_stopping_server_closes_the_engine_side_of_proxied_requests() {
+        let root = env::temp_dir().join(format!(
+            "claude-pdf-engine-close-{}-{}",
+            std::process::id(),
+            &engine_sidecar_core::generate_auth_token()[..12]
+        ));
+        let engine = Arc::new(Engine::new(
+            &root.join("payload"),
+            &root.join("data"),
+            512,
+            15,
+        ));
+        let (mut caller, client) = pair();
+        let (mut upstream_end, upstream) = pair();
+        let relaying = Arc::clone(&engine);
+        let proxy = thread::spawn(move || relaying.relay(client, upstream));
+        caller.write_all(b"ocr request").expect("send");
+        let mut got = [0_u8; 11];
+        upstream_end.read_exact(&mut got).expect("engine read");
+
+        // Failure path: while the server runs, the engine side stays open.
+        upstream_end
+            .set_read_timeout(Some(std::time::Duration::from_millis(300)))
+            .expect("timeout");
+        let mut byte = [0_u8; 1];
+        assert!(
+            upstream_end.read(&mut byte).is_err(),
+            "the engine side is still open"
+        );
+
+        engine.close_proxied();
+        upstream_end
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .expect("timeout");
+        assert_eq!(
+            upstream_end
+                .read(&mut byte)
+                .expect("engine sees the request end"),
+            0
+        );
+        drop(upstream_end);
+        proxy.join().expect("proxy thread").expect("relay");
+        assert!(engine.proxied.lock().expect("proxied").is_empty());
+        drop(caller);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
