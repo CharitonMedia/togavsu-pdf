@@ -68,4 +68,6 @@ What we changed
                picker can list every file, so "Continue from prior production" finds package
                ZIPs and manifests; main.tsx declares its error-logging flag before the desktop
                installs logging.
+             - apps/ui/smoke/app.smoke.ts: the default-jurisdiction check counts the packs in the
+               rules manifest instead of RaioPDF's five.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
