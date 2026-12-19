@@ -448,7 +448,13 @@ mod tests {
 
     #[test]
     fn ensure_unchanged_detects_a_length_change() {
-        let dir = std::env::temp_dir().join(format!("raiopdf-op-support-{}", std::process::id()));
+        // Togavsu: scratch folders carry AGENTS.md's claude-pdf- prefix.
+        let dir =
+            std::env::temp_dir().join(format!("claude-pdf-op-support-{}", std::process::id()));
+        assert!(dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("claude-pdf-")));
         fs::create_dir_all(&dir).expect("dir");
         let file = dir.join("a.pdf");
         fs::write(&file, b"one").expect("write");

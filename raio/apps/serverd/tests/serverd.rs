@@ -500,6 +500,54 @@ fn a_cancelled_tool_leaves_none_of_its_reserved_outputs() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+/// A cancelled package-writing tool leaves neither its package lock nor its
+/// staging folder, so the same package can be built again; a staging folder
+/// and another package's lock that were there before stay.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_package_tool_leaves_no_lock_or_staging() {
+    let scratch = unique("package-cleanup");
+    let payload = fake_node_payload(&scratch, "sleep 30");
+    let server = start("package-cleanup", Some(&payload));
+    let jobs = server.root.join("jobs");
+    fs::create_dir_all(&jobs).unwrap();
+    let out = jobs.join("p1");
+    // Like @raiopdf/package-writer: take the lock beside the package root and
+    // stage the package there, then work (here, sleep until killed).
+    let behavior = format!(
+        "p={p}; mkdir \"$p/.p1.lock\" && mkdir \"$p/.p1.tmp-Ab12Cd\" && sleep 30",
+        p = path_str(&jobs)
+    );
+    fake_node_payload(&scratch, &behavior);
+    fs::create_dir_all(jobs.join(".p1.tmp-earlier")).unwrap();
+    fs::create_dir_all(jobs.join(".other.lock")).unwrap();
+
+    let port = server.port;
+    let args = json!({ "job_id": "p1", "args": { "outputDir": path_str(&out) } });
+    let call = thread::spawn(move || post(port, "/tools/ocr_pdf", &args));
+    let mut tries = 0;
+    while !jobs.join(".p1.tmp-Ab12Cd").exists() {
+        tries += 1;
+        assert!(tries < 400, "the child took the lock and staged");
+        thread::sleep(Duration::from_millis(50));
+    }
+    request(server.port, "POST", "/cancel/p1", Some(TOKEN), None);
+    let response = call.join().unwrap();
+    assert_eq!(response.outcome()["error"]["code"], "PATH_OP_CANCELLED");
+
+    let mut left: Vec<String> = fs::read_dir(&jobs)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [".other.lock".to_string(), ".p1.tmp-earlier".to_string()]
+    );
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[cfg(unix)]
 #[test]
 fn one_shot_only_tools_get_at_most_the_servers_input_cap() {

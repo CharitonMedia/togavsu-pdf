@@ -82,6 +82,7 @@ pub fn run(env: &LaneEnv, request: OneShot<'_>) -> Result<Value, LaneError> {
     let payload = serde_json::to_vec(request.input)
         .map_err(|error| LaneError::Spawn(format!("failed to encode request: {error}")))?;
 
+    let package = PackageLeftovers::before(request.input);
     let mut command = build_command(env, &node, &entrypoint, request.tool, request.node_options);
     let child = command
         .spawn()
@@ -91,12 +92,18 @@ pub fn run(env: &LaneEnv, request: OneShot<'_>) -> Result<Value, LaneError> {
         Ok(output) => output,
         Err(error) => {
             remove_child_outputs(request.input, pid);
+            if let Some(package) = &package {
+                package.remove();
+            }
             return Err(error);
         }
     };
 
     if !output.status.success() {
         remove_child_outputs(request.input, pid);
+        if let Some(package) = &package {
+            package.remove();
+        }
         return Err(LaneError::Failed {
             code: stderr_error_code(&output.stderr).unwrap_or_else(|| "OP_FAILED".to_string()),
             message: sanitize_one_shot_failure(&output.stderr),
@@ -270,6 +277,61 @@ fn remove_child_outputs(input: &Value, pid: u32) {
             if std::fs::symlink_metadata(&reserved).is_ok_and(|meta| meta.is_file()) {
                 let _ = std::fs::remove_file(reserved);
             }
+        }
+    }
+}
+
+/// What a package-writing tool (`@raiopdf/package-writer`, whose package root
+/// is the call's `outputDir`) makes beside its package: the lock
+/// `.<root>.lock` and staging folders `.<root>.tmp-*`. A killed child never
+/// runs the writer's abort, so they stay, and the lock makes a retry fail.
+/// They are named for this call's own `outputDir`, and only a session holding
+/// the lock makes a staging folder, so what appeared during the call is this
+/// call's; what was there before it is left alone.
+struct PackageLeftovers {
+    parent: PathBuf,
+    root: String,
+    lock_before: bool,
+    stages_before: Vec<std::ffi::OsString>,
+}
+
+impl PackageLeftovers {
+    fn before(input: &Value) -> Option<Self> {
+        let out = Path::new(input.get("outputDir")?.as_str()?);
+        let parent = out.parent()?.to_path_buf();
+        let root = out.file_name()?.to_str()?.to_string();
+        let lock_before = parent.join(format!(".{root}.lock")).exists();
+        let stages_before = Self::stages(&parent, &root);
+        Some(Self {
+            parent,
+            root,
+            lock_before,
+            stages_before,
+        })
+    }
+
+    fn stages(parent: &Path, root: &str) -> Vec<std::ffi::OsString> {
+        let prefix = format!(".{root}.tmp-");
+        std::fs::read_dir(parent)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name())
+                    .filter(|name| name.to_str().is_some_and(|name| name.starts_with(&prefix)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Remove the lock and staging folders this call's child left.
+    fn remove(&self) {
+        for stage in Self::stages(&self.parent, &self.root) {
+            if !self.stages_before.contains(&stage) {
+                let _ = std::fs::remove_dir_all(self.parent.join(stage));
+            }
+        }
+        if !self.lock_before {
+            let _ = std::fs::remove_dir_all(self.parent.join(format!(".{}.lock", self.root)));
         }
     }
 }
