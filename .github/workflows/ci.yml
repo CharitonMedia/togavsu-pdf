@@ -151,14 +151,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      # Like RaioPDF's own CI, without --locked: raio/Cargo.lock at the imported commit does
-      # not satisfy --locked (cargo wants to re-resolve windows-sys for a Windows-only
-      # dependency). The image build uses --locked once slice 2 commits a current lockfile.
+      # raio/Cargo.lock is current (slice 2), so these run --locked like the image build.
       - name: cargo test (engine-sidecar-core, diagnostics-core)
-        run: cargo test -p engine-sidecar-core -p diagnostics-core
+        run: cargo test --locked -p engine-sidecar-core -p diagnostics-core
+      # Tests whose payload or programs aren't on this runner say SKIPPED and pass here;
+      # the serverd-payload job runs them strict, with every prerequisite.
       - name: cargo test (serverd)
         if: needs.parts.outputs.serverd == 'true'
-        run: cargo test --manifest-path apps/serverd/Cargo.toml
+        run: cargo test --locked --manifest-path apps/serverd/Cargo.toml
+
+  # raio-serverd's tests inside the runtime base, with its real payload: the Node lane and
+  # MCP bundle, the Stirling engine and JRE, qpdf, Ghostscript, OCRmyPDF with RaioPDF's
+  # progress wrapper, Typst with its package cache, and formbook. RAIO_SERVERD_TEST_STRICT=1
+  # turns a missing prerequisite into a failure, so no test passes here by skipping.
+  serverd-payload:
+    name: raio-serverd tests in the runtime image (strict)
+    needs: parts
+    if: needs.parts.outputs.serverd == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # The build holds a JDK, Gradle, pnpm and cargo caches at once.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the raio-serverd test image (runtime base, Rust, compiled tests)
+        run: docker buildx build --progress=plain --target serverd-test --load -t claude-pdf-serverd-test:ci .
+      - name: raio-serverd tests (strict, module user, no network)
+        run: bash scripts/ci/serverd-payload-tests.sh claude-pdf-serverd-test:ci
 
   image:
     name: Image (build, engine check, tools check, scan, smoke)
