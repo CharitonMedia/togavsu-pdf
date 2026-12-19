@@ -1,0 +1,100 @@
+{{define "admin-settings"}}{{template "head" .}}
+{{template "adminnav" .}}
+<form method="post" action="{{api "/settings"}}">{{template "form" .}}
+<input type="hidden" name="_method" value="PUT">
+<input type="hidden" name="_return" value="/admin">
+<table>
+<thead><tr><th>Setting</th><th>Value</th><th>Shipped default</th></tr></thead>
+<tbody>{{range .Data}}
+<tr><td><label for="s-{{.Key}}">{{.Label}}</label></td>
+<td><input id="s-{{.Key}}" name="{{.Key}}" value="{{.Value}}"></td><td>{{.Default}}</td></tr>
+{{end}}</tbody>
+</table>
+<button type="submit">Save settings</button>
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "admin-packs"}}{{template "head" .}}
+{{template "adminnav" .}}
+<p>Every value in a court pack is a firm setting. Open a pack to change a value or put the shipped value back.</p>
+<table>
+<thead><tr><th>Pack</th><th>Kind</th><th>Firm values</th></tr></thead>
+<tbody>{{range .Data}}
+<tr><td><a href="{{link $.Context (printf "/admin/packs/%s" .ID)}}">{{.Name}}</a> ({{.ID}})</td><td>{{.Source}}</td><td>{{.FirmValues}}</td></tr>
+{{end}}</tbody>
+</table>
+<h2>Add a firm pack</h2>
+<p>Copy a pack, as shipped, for a court no pack covers. Then change its values.</p>
+<form method="post" action="{{api "/packs"}}">{{template "form" .}}
+<input type="hidden" name="_return" value="/admin/packs/{id}">
+<label>Copy from <select name="from">{{range .Data}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+<label>New id <input name="id" pattern="[a-z0-9][a-z0-9-]*" required></label>
+<label>Name <input name="name" required></label>
+<button type="submit">Add firm pack</button>
+</form>
+{{template "foot" .}}{{end}}
+
+{{define "admin-pack"}}{{template "head" .}}
+{{template "adminnav" .}}
+<p>Pack {{.Data.ID}} ({{.Data.Source}}). A changed value is cited as a firm setting next to the rule it changes.</p>
+{{with .Data.Firm}}<h2>Firm values</h2>
+<table>
+<thead><tr><th>Place</th><th>Firm value</th><th>Changed by</th><th></th></tr></thead>
+<tbody>{{range .}}
+<tr><td><code>{{.Pointer}}</code></td><td><code>{{printf "%s" .Value}}</code></td><td>{{.ChangedByName}} {{.ChangedAt}}</td>
+<td><form method="post" action="{{api (printf "/packs/%s/values" $.Data.ID)}}">{{template "form" $}}
+<input type="hidden" name="_method" value="DELETE"><input type="hidden" name="pointer" value="{{.Pointer}}">
+<input type="hidden" name="_return" value="/admin/packs/{id}">
+<button type="submit">Reset</button></form></td></tr>
+{{end}}</tbody>
+</table>{{end}}
+<h2>Values</h2>
+<table>
+<thead><tr><th>Place</th><th>Value (JSON)</th><th></th></tr></thead>
+<tbody>{{range .Data.Leaves}}
+<tr><td><code>{{.Pointer}}</code></td>
+<td><form method="post" action="{{api (printf "/packs/%s/values" $.Data.ID)}}">{{template "form" $}}
+<input type="hidden" name="_method" value="PUT"><input type="hidden" name="pointer" value="{{.Pointer}}">
+<input type="hidden" name="_return" value="/admin/packs/{id}">
+<input name="value" value="{{if .Firm}}{{printf "%s" .Firm.Value}}{{else}}{{.Value}}{{end}}">
+<button type="submit">Change</button></form></td>
+<td>{{if .Firm}}firm setting{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{if eq .Data.Source "firm"}}<form method="post" action="{{api (printf "/packs/%s" .Data.ID)}}">{{template "form" .}}
+<input type="hidden" name="_method" value="DELETE"><input type="hidden" name="_return" value="/admin/packs">
+<button type="submit">Remove this firm pack</button></form>{{end}}
+{{template "foot" .}}{{end}}
+
+{{define "admin-firm-defaults"}}{{template "head" .}}
+{{template "adminnav" .}}
+<p>A firm default applies to anyone with no value of their own. Saved signatures stay with each person and are never shared.</p>
+<table>
+<thead><tr><th>Preference</th><th>Firm default</th><th></th></tr></thead>
+<tbody>{{range .Data.Keys}}{{$k := .}}
+<tr><td><code>{{$k}}</code></td>
+<td>{{range $.Data.Firm}}{{if eq .Key $k}}set {{.SetAt}}{{end}}{{end}}</td>
+<td>{{if index $.Data.Mine $k}}<form method="post" action="{{api (printf "/prefs/%s/firm" $k)}}">{{template "form" $}}
+<input type="hidden" name="_method" value="PUT"><input type="hidden" name="_return" value="/admin/firm-defaults">
+<button type="submit">Publish mine as the firm default</button></form>{{end}}
+{{range $.Data.Firm}}{{if eq .Key $k}}<form method="post" action="{{api (printf "/prefs/%s/firm" $k)}}">{{template "form" $}}
+<input type="hidden" name="_method" value="DELETE"><input type="hidden" name="_return" value="/admin/firm-defaults">
+<button type="submit">Remove the firm default</button></form>{{end}}{{end}}</td></tr>
+{{end}}</tbody>
+</table>
+{{template "foot" .}}{{end}}
+
+{{define "admin-diagnostics"}}{{template "head" .}}
+{{template "adminnav" .}}
+<p>Module version {{.Data.Version}}. Nothing here names a document, a person or a path.</p>
+<h2>Engine</h2>
+<p>Answering: {{index .Data.Engine "answering"}}. Running: {{index .Data.Engine "running"}}.</p>
+<table><thead><tr><th>Tool</th><th>Version</th></tr></thead>
+<tbody>{{range $k, $v := .Data.Tools}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</tbody></table>
+<h2>Jobs</h2>
+<table><tbody>{{range $k, $v := .Data.Jobs}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</tbody></table>
+<h2>Work folder</h2>
+<p>{{.Data.Documents}} open documents, {{.Data.WorkFiles}} files, {{mb .Data.WorkBytes}}.</p>
+<h2>Recent events</h2>
+<ul>{{range .Data.Events}}<li>{{.At}}: {{.Text}}</li>{{else}}<li>None.</li>{{end}}</ul>
+{{template "foot" .}}{{end}}

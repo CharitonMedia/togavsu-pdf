@@ -1,0 +1,214 @@
+package server
+
+import (
+	"net/http"
+	"reflect"
+	"regexp"
+	"strings"
+)
+
+// route is one page or JSON endpoint. Every JSON endpoint is listed in the module's
+// OpenAPI document at /api/openapi.json with its operationId, so an agent reaches what a
+// person reaches.
+type route struct {
+	Method  string
+	Path    string
+	Op      string   // operationId: unique and stable
+	Query   []string // query parameters the endpoint reads
+	Body    any      // the JSON body's Go type, when it takes one
+	Raw     string   // the media type of a raw body
+	Result  string   // a non-JSON answer's media type
+	Summary string
+	Admin   bool
+	Page    bool
+	// OwnHold: the handler holds its own writes against a backup (job endpoints, which
+	// may wait for a job that needs its own hold).
+	OwnHold bool
+	h       func(http.ResponseWriter, *http.Request, viewer)
+	handler http.HandlerFunc
+}
+
+type anyObject map[string]any
+
+func (s *Server) routes() []route {
+	rs := []route{
+		{Method: "GET", Path: "/home", Summary: "PDF home: recent documents and Open a matter file", Page: true, h: s.homePage},
+		{Method: "GET", Path: "/matter", Summary: "Matter PDF tab", Page: true, h: s.matterPage},
+		{Method: "GET", Path: "/matter/tools", Summary: "Open PDF tools on a matter", Page: true, h: s.matterPage},
+		{Method: "GET", Path: "/admin", Summary: "PDF settings", Page: true, Admin: true, h: s.adminSettingsPage},
+		{Method: "GET", Path: "/admin/packs", Summary: "Court packs", Page: true, Admin: true, h: s.adminPacksPage},
+		{Method: "GET", Path: "/admin/packs/{id}", Summary: "One court pack and its firm values", Page: true, Admin: true, h: s.adminPackPage},
+		{Method: "GET", Path: "/admin/firm-defaults", Summary: "Firm default stamp designs and case profiles", Page: true, Admin: true, h: s.adminFirmDefaultsPage},
+		{Method: "GET", Path: "/admin/diagnostics", Summary: "Scrubbed diagnostics", Page: true, Admin: true, h: s.adminDiagnosticsPage},
+
+		{Method: "GET", Path: "/api/matters", Op: "listMatters", Query: []string{"query"}, Summary: "Matters the viewer can see (query filters by number or name)", h: s.listMatters},
+		{Method: "GET", Path: "/api/matters/{matter_id}/files", Op: "listMatterFiles", Query: []string{"type"}, Summary: "PDFs on a matter (type=all lists every file)", h: s.listMatterFiles},
+
+		{Method: "POST", Path: "/api/documents", Op: "openDocument", Body: openInput{}, Summary: "Open a matter file version as a working copy (file_id, version_id optional)", h: s.openDocument},
+		{Method: "GET", Path: "/api/documents", Op: "listDocuments", Summary: "The viewer's open documents, last used first", h: s.listDocuments},
+		{Method: "GET", Path: "/api/documents/{id}", Op: "getDocument", Summary: "One open document", h: s.getDocument},
+		{Method: "GET", Path: "/api/documents/{id}/content", Op: "readDocumentContent", Result: "application/pdf", Summary: "The working copy's bytes; send Range for a byte range", h: s.readDocumentContent},
+		{Method: "POST", Path: "/api/documents/{id}/save", Op: "saveDocument", Raw: "application/pdf", Summary: "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)", h: s.saveDocument},
+		{Method: "POST", Path: "/api/documents/{id}/save-as", Op: "saveDocumentAs", Raw: "application/pdf", Query: []string{"matter_id", "name"}, Summary: "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)", h: s.saveDocumentAs},
+		{Method: "DELETE", Path: "/api/documents/{id}", Op: "closeDocument", Summary: "Close a document and remove its working copy", h: s.closeDocument},
+
+		{Method: "POST", Path: "/api/uploads", Op: "startUpload", Body: startUploadInput{}, Summary: "Start a chunked upload of a local PDF (name, size)", h: s.startUpload},
+		{Method: "PUT", Path: "/api/uploads/{upload_id}", Op: "putUploadChunk", Raw: "application/octet-stream", Query: []string{"offset"}, Summary: "Send one chunk at the bytes received so far (X-Upload-Offset or offset)", h: s.putUploadChunk},
+		{Method: "POST", Path: "/api/uploads/{upload_id}/finish", Op: "finishUpload", Summary: "Finish an upload: an unsaved document with no source file", h: s.finishUpload},
+		{Method: "DELETE", Path: "/api/uploads/{upload_id}", Op: "abortUpload", Summary: "Abort an upload", h: s.abortUpload},
+
+		{Method: "POST", Path: "/api/host/{command}", Op: "runHostCommand", Body: anyObject{}, Query: []string{"wait"}, OwnHold: true, Summary: "Run a RaioPDF command with document ids for files (long ones answer 202 with a job id)", h: s.runHostCommand},
+
+		{Method: "GET", Path: "/api/jobs", Op: "listJobs", Query: []string{"matter_id"}, Summary: "The viewer's recent jobs, newest first", h: s.listJobs},
+		{Method: "GET", Path: "/api/jobs/{id}", Op: "getJob", Summary: "A job's status, progress and result", h: s.getJob},
+		{Method: "GET", Path: "/api/jobs/{id}/events", Op: "streamJobEvents", Result: "application/x-ndjson", Summary: "A job's progress as NDJSON, then its result or error", h: s.streamJobEvents},
+		{Method: "POST", Path: "/api/jobs/{id}/cancel", Op: "cancelJob", Summary: "Cancel a job", h: s.cancelJob},
+
+		{Method: "GET", Path: "/api/prefs", Op: "getPrefs", Summary: "The viewer's preferences, with firm defaults for keys they haven't set", h: s.getPrefs},
+		{Method: "GET", Path: "/api/prefs/firm", Op: "listFirmPrefs", Summary: "Firm default preferences", Admin: true, h: s.listFirmPrefs},
+		{Method: "PUT", Path: "/api/prefs/{key}", Op: "putPref", Raw: "text/plain", Summary: "Set one of the viewer's preferences (body: the value as text)", h: s.putPref},
+		{Method: "DELETE", Path: "/api/prefs/{key}", Op: "deletePref", Summary: "Clear one of the viewer's preferences", h: s.deletePref},
+		{Method: "PUT", Path: "/api/prefs/{key}/firm", Op: "publishFirmPref", Summary: "Publish the admin's own value as the firm default (stamps, case profiles, binder preset, filing preferences)", Admin: true, h: s.publishFirmPref},
+		{Method: "DELETE", Path: "/api/prefs/{key}/firm", Op: "deleteFirmPref", Summary: "Remove a firm default", Admin: true, h: s.deleteFirmPref},
+
+		{Method: "GET", Path: "/api/packs", Op: "listPacks", Summary: "Court packs, bundled and firm", h: s.listPacks},
+		{Method: "POST", Path: "/api/packs", Op: "createFirmPack", Body: firmPackInput{}, Summary: "Copy a pack into a firm pack (from, id, name)", Admin: true, h: s.createFirmPack},
+		{Method: "GET", Path: "/api/packs/{id}", Op: "getPack", Summary: "A pack as shipped, with the firm's values for it", h: s.getPack},
+		{Method: "DELETE", Path: "/api/packs/{id}", Op: "deleteFirmPack", Summary: "Remove a firm pack", Admin: true, h: s.deleteFirmPack},
+		{Method: "PUT", Path: "/api/packs/{id}/values", Op: "setPackValues", Body: []packValueInput{}, Summary: "Set firm values in a pack: [{pointer, value}]", Admin: true, h: s.setPackValues},
+		{Method: "DELETE", Path: "/api/packs/{id}/values", Op: "resetPackValue", Query: []string{"pointer"}, Summary: "Reset one firm value to the pack's own", Admin: true, h: s.resetPackValue},
+
+		{Method: "GET", Path: "/api/templates", Op: "listTemplates", Summary: "formbook courts and document types", h: s.listTemplates},
+		{Method: "POST", Path: "/api/templates/render", Op: "renderTemplate", Body: renderInput{}, Summary: "Render a caption or cover page as an unsaved document", h: s.renderTemplate},
+
+		{Method: "GET", Path: "/api/config", Op: "getAppConfig", Summary: "The module settings the app reads (default pack, OCR languages, size limits)", h: s.getAppConfig},
+		{Method: "GET", Path: "/api/settings", Op: "getSettings", Summary: "The module's settings", Admin: true, h: s.getSettings},
+		{Method: "PUT", Path: "/api/settings", Op: "saveSettings", Body: anyObject{}, Summary: "Save module settings ({key: value})", Admin: true, h: s.saveSettings},
+		{Method: "GET", Path: "/api/diagnostics", Op: "getDiagnostics", Summary: "Scrubbed diagnostics: engine, tools, jobs, work folder", Admin: true, h: s.getDiagnostics},
+	}
+	for i := range rs {
+		rs[i].handler = s.guard(rs[i].Admin, rs[i].h)
+	}
+	rs = append(rs,
+		route{Method: "", Path: "/api/engine/{rest...}", Summary: "The engine proxy", handler: s.guard(false, s.engineProxy)},
+		route{Method: "GET", Path: "/app/{path...}", Summary: "The RaioPDF app", handler: s.appAsset},
+		route{Method: "GET", Path: "/api/openapi.json", Summary: "This document", handler: s.openapi},
+	)
+	for i := range rs {
+		if rs[i].Method == "" {
+			rs[i].Method = "*"
+		}
+	}
+	return rs
+}
+
+var pathParam = regexp.MustCompile(`\{([a-z_]+)(\.\.\.)?\}`)
+
+func hasBody(method string) bool {
+	return method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch
+}
+
+// openapi serves the module's OpenAPI document. The core reads it with no viewer to list
+// the module's tools; a viewer the module doesn't serve gets 404, like every endpoint.
+func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
+	if contextToken(r) != "" {
+		v, err := s.viewer(r)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if !v.firm() {
+			s.fail(w, r, notFound())
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, s.openapiDoc())
+}
+
+func (s *Server) openapiDoc() map[string]any {
+	paths := map[string]map[string]any{}
+	for _, rt := range s.routes() {
+		if rt.Op == "" {
+			continue
+		}
+		p := prefix + rt.Path
+		if paths[p] == nil {
+			paths[p] = map[string]any{}
+		}
+		params := []map[string]any{}
+		for _, m := range pathParam.FindAllStringSubmatch(rt.Path, -one) {
+			params = append(params, map[string]any{"name": m[one], "in": "path", "required": true, "schema": map[string]string{"type": "string"}})
+		}
+		for _, q := range rt.Query {
+			params = append(params, map[string]any{"name": q, "in": "query", "required": false, "schema": map[string]string{"type": "string"}})
+		}
+		ok := map[string]any{"description": "OK"}
+		if rt.Result != "" {
+			ok["content"] = map[string]any{rt.Result: map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}
+		} else {
+			ok["content"] = map[string]any{"application/json": map[string]any{"schema": map[string]any{}}}
+		}
+		summary := rt.Summary
+		if rt.Admin {
+			summary += " (admin)"
+		}
+		op := map[string]any{
+			"operationId": rt.Op,
+			"summary":     summary,
+			"parameters":  params,
+			"responses":   map[string]any{"200": ok, "default": map[string]any{"description": "An error: {\"error\": {\"code\", \"message\"}}"}},
+			"security":    []map[string][]string{{"contextToken": {}}},
+		}
+		switch {
+		case rt.Raw != "":
+			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{rt.Raw: map[string]any{"schema": map[string]string{"type": "string", "format": "binary"}}}}
+		case rt.Body != nil:
+			op["requestBody"] = map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": schemaOf(reflect.TypeOf(rt.Body))}}}
+		case hasBody(rt.Method):
+			op["requestBody"] = map[string]any{"required": false, "content": map[string]any{"application/json": map[string]any{"schema": map[string]string{"type": "object"}}}}
+		}
+		paths[p][strings.ToLower(rt.Method)] = op
+	}
+	return map[string]any{
+		"openapi": "3.0.3",
+		"info":    map[string]string{"title": "PDF", "version": versionString()},
+		"paths":   paths,
+		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"contextToken": map[string]string{"type": "apiKey", "in": "header", "name": "X-Togavsu-Context-Token"},
+			},
+		},
+	}
+}
+
+// schemaOf is a JSON schema for a body's Go type: its json fields.
+func schemaOf(t reflect.Type) map[string]any {
+	switch t.Kind() {
+	case reflect.Struct:
+		props := map[string]any{}
+		for i := range t.NumField() {
+			f := t.Field(i)
+			name := strings.Split(f.Tag.Get("json"), ",")[zero]
+			if name == "" || name == "-" {
+				continue
+			}
+			props[name] = schemaOf(f.Type)
+		}
+		return map[string]any{"type": "object", "properties": props}
+	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			return map[string]any{}
+		}
+		return map[string]any{"type": "array", "items": schemaOf(t.Elem())}
+	case reflect.Map:
+		return map[string]any{"type": "object", "additionalProperties": true}
+	case reflect.String:
+		return map[string]any{"type": "string"}
+	case reflect.Bool:
+		return map[string]any{"type": "boolean"}
+	case reflect.Int, reflect.Int64:
+		return map[string]any{"type": "integer"}
+	default:
+		return map[string]any{}
+	}
+}

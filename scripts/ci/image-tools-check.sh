@@ -50,6 +50,7 @@ echo "qpdf: $("$P/ocr/qpdf/bin/qpdf" --version | head -1)"
 echo "tesseract: $("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | head -1)"
 TESSDATA_PREFIX="$P/ocr/tesseract/share/tessdata" "$P/ocr/tesseract/bin/tesseract" --list-langs 2>&1 | grep -qx eng || fail "tesseract has no eng language data"
 [ -f "$P/engine/stirling.jar" ] || fail "stirling.jar is missing"
+[ -s "$P/rules/data/packs.manifest.json" ] && [ -s "$P/rules/data/missouri-efiling.json" ] || fail "the bundled court packs are missing from $P/rules/data"
 grep -q '^platform=linux-x64$' "$P/engine/stirling.jar.source" || fail "stirling.jar is not the linux-x64 build"
 echo "stirling: $(tr '\n' ' ' < "$P/engine/stirling.jar.source")"
 

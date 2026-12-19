@@ -258,6 +258,9 @@ COPY raio/installer/ocr/raiopdf_ocr_progress.py raio/installer/ocr/raiopdf_ocr_p
 COPY scripts/image/ocrmypdf scripts/image/raiopdf-ocr-progress ${PAYLOAD}/ocr/
 COPY --from=fetch /opt/typst ${PAYLOAD}/typst
 COPY formbook/ ${PAYLOAD}/formbook/
+# RaioPDF's bundled court packs and packs.manifest.json: pdf serve reads them from here
+# (rules/data in the payload) and checks each pack against the manifest before serving it.
+COPY raio/packages/rules/data/ ${PAYLOAD}/rules/data/
 RUN gsdir=$(ls -d /usr/share/ghostscript/[0-9]*) \
  && test -f "$gsdir/lib/PDFA_def.ps" && test -f "$gsdir/iccprofiles/srgb.icc" \
  && mkdir -p "$PAYLOAD/ocr/gs/bin" "$PAYLOAD/ocr/gs/lib" "$PAYLOAD/ocr/gs/iccprofiles" \
@@ -274,7 +277,8 @@ RUN gsdir=$(ls -d /usr/share/ghostscript/[0-9]*) \
       ocr/tesseract/share/tessdata/eng.traineddata ocr/tesseract/share/tessdata/configs/hocr \
       ocr/gs/bin/gs ocr/gs/lib/PDFA_def.ps ocr/gs/iccprofiles/srgb.icc ocr/qpdf/bin/qpdf \
       typst/typst typst/packages/preview/cmarker/0.1.10/typst.toml \
-      typst/packages/preview/cmarker/0.1.10/plugin.wasm formbook/LICENSE; do \
+      typst/packages/preview/cmarker/0.1.10/plugin.wasm formbook/LICENSE \
+      rules/data/packs.manifest.json rules/data/missouri-efiling.json; do \
       test -e "$PAYLOAD/$f" || { echo "payload is missing $f" >&2; exit 1; }; \
     done
 
