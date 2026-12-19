@@ -755,6 +755,13 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 		s.fail(w, r, err)
 		return
 	}
+	var prior *coreFile
+	if cmd == "build_production_set" {
+		if prior, err = s.continuation(ctx, v, args); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	in, src, err := s.toPaths(ctx, v, args)
 	if err != nil {
 		s.fail(w, r, err)
@@ -771,6 +778,13 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 		}
 		m := in.(map[string]any)
 		m["output_dir"] = out
+		if prior != nil {
+			root, err := s.fetchPackage(ctx, v, j, *prior)
+			if err != nil {
+				return nil, err
+			}
+			m["continueFrom"] = root
+		}
 		s.pushFirmLimits(ctx)
 		res, err := s.runJobCall(ctx, j, "/ops/"+cmd, m)
 		if err != nil {
@@ -936,33 +950,70 @@ func (s *Server) productionContinuation(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	s.startJob(w, r, v, jobToken, "host", "read_production_continuation", progressEvent(""), f.matter(), nil, func(ctx context.Context, j *job) (any, error) {
-		ver, err := s.fileVersion(ctx, v.Token, f, "")
+		root, err := s.fetchPackage(ctx, v, j, f)
 		if err != nil {
 			return nil, err
 		}
-		dl := filepath.Join(s.jobDir(j.ID), "download")
-		if _, _, err := s.downloadVersion(ctx, v.Token, f.ID, ver.ID, dl, s.maxInput(s.settings(ctx))); err != nil {
-			return nil, err
-		}
-		pkg := filepath.Join(s.jobDir(j.ID), "package")
-		if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
-			if err := unzipInto(dl, pkg, s.maxInput(s.settings(ctx))); err != nil {
-				return nil, err
-			}
-		} else {
-			if err := os.MkdirAll(filepath.Join(pkg, "raio-manifest"), dirMode); err != nil {
-				return nil, err
-			}
-			if err := os.Rename(dl, filepath.Join(pkg, "raio-manifest", "manifest.json")); err != nil {
-				return nil, err
-			}
-		}
-		res, err := s.runJobCall(ctx, j, "/ops/read_production_continuation", map[string]any{"directoryGrant": packageRoot(pkg)})
+		res, err := s.runJobCall(ctx, j, "/ops/read_production_continuation", map[string]any{"directoryGrant": root})
 		if err != nil {
 			return nil, err
 		}
 		return res, nil
 	})
+}
+
+// fetchPackage downloads a previous production package's ZIP (or its manifest) into the
+// job's folder as the viewer and answers the package folder, the one that holds
+// raio-manifest/.
+func (s *Server) fetchPackage(ctx context.Context, v viewer, j *job, f coreFile) (string, error) {
+	ver, err := s.fileVersion(ctx, v.Token, f, "")
+	if err != nil {
+		return "", err
+	}
+	dl := filepath.Join(s.jobDir(j.ID), "download")
+	if _, _, err := s.downloadVersion(ctx, v.Token, f.ID, ver.ID, dl, s.maxInput(s.settings(ctx))); err != nil {
+		return "", err
+	}
+	pkg := filepath.Join(s.jobDir(j.ID), "package")
+	if strings.HasSuffix(strings.ToLower(f.Name), ".zip") {
+		if err := unzipInto(dl, pkg, s.maxInput(s.settings(ctx))); err != nil {
+			return "", err
+		}
+	} else {
+		if err := os.MkdirAll(filepath.Join(pkg, "raio-manifest"), dirMode); err != nil {
+			return "", err
+		}
+		if err := os.Rename(dl, filepath.Join(pkg, "raio-manifest", "manifest.json")); err != nil {
+			return "", err
+		}
+	}
+	return packageRoot(pkg), nil
+}
+
+// continuation reads a production set's continueFrom {"file_id"} (the prior package's
+// ZIP or manifest on a matter), checks the viewer reaches that file, and takes it out of
+// the arguments; the job downloads it and passes its package folder on. A null or
+// missing continueFrom is no continuation.
+func (s *Server) continuation(ctx context.Context, v viewer, args map[string]any) (*coreFile, error) {
+	raw, ok := args["continueFrom"]
+	if !ok || raw == nil {
+		delete(args, "continueFrom")
+		return nil, nil
+	}
+	m, isObject := raw.(map[string]any)
+	fileID := strings.TrimSpace(asString(m["file_id"]))
+	if !isObject || fileID == "" {
+		return nil, invalid("Name the previous package's ZIP or manifest (continueFrom.file_id).")
+	}
+	f, err := s.getFile(ctx, v.Token, fileID)
+	if err != nil {
+		return nil, err
+	}
+	if f.TrashedAt != nil {
+		return nil, notFound()
+	}
+	delete(args, "continueFrom")
+	return &f, nil
 }
 
 // packageRoot is the folder that holds raio-manifest/: the extracted folder itself, or

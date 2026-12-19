@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { ErrorActions } from "./ErrorActions";
 import { describeErrorChain, recordDiagnosticEvent } from "../lib/diagnostics";
 import "./AppErrorBoundary.css";
+// Togavsu: preferences go through the host storage shim.
+import { appSessionStorage } from "../lib/host/hostStorage";
 
 /**
  * How many reloads to offer before concluding the failure survives one.
@@ -167,7 +169,8 @@ function focusOnMount(node: HTMLHeadingElement | null): void {
  */
 function readReloadAttempts(): number {
   try {
-    const raw = window.sessionStorage.getItem(RELOAD_ATTEMPTS_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    const raw = appSessionStorage().getItem(RELOAD_ATTEMPTS_KEY);
     const parsed = raw === null ? 0 : Number.parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   } catch {
@@ -178,7 +181,8 @@ function readReloadAttempts(): number {
 
 function writeReloadAttempts(next: number): void {
   try {
-    window.sessionStorage.setItem(RELOAD_ATTEMPTS_KEY, String(next));
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    appSessionStorage().setItem(RELOAD_ATTEMPTS_KEY, String(next));
   } catch {
     // Losing the counter only costs an extra reload offer.
   }
@@ -186,7 +190,8 @@ function writeReloadAttempts(next: number): void {
 
 function clearReloadAttempts(): void {
   try {
-    window.sessionStorage.removeItem(RELOAD_ATTEMPTS_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    appSessionStorage().removeItem(RELOAD_ATTEMPTS_KEY);
   } catch {
     // Nothing to recover from; the counter is a nicety.
   }

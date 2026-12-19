@@ -4,6 +4,7 @@ title: Batch Cleanup
 group: legal
 summary: Run many PDFs through the same cleanup steps at once — OCR, compress, sanitize, scrub metadata, and more.
 order: 15
+moduleNote: "In Togavsu, Add Folder adds every PDF on a matter you pick, and the cleaned files and report are saved to the matter you choose instead of a folder."
 ---
 
 # Batch Cleanup

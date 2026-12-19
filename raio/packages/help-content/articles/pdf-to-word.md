@@ -4,6 +4,7 @@ title: PDF -> Word
 group: organize
 summary: Convert one PDF into an editable Word document.
 order: 25
+desktopOnly: true
 ---
 
 # PDF -> Word

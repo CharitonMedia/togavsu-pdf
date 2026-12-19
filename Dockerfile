@@ -124,6 +124,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=fetch /opt/jdk /opt/jdk
 ENV JAVA_HOME=/opt/jdk PATH=/opt/jdk/bin:$PATH GRADLE_USER_HOME=/tmp/gradle
+# No Gradle daemon: one left running after the build still writes under /tmp/gradle
+# while the step removes it ("Directory not empty"), failing the build now and then.
+RUN mkdir -p /tmp/gradle && printf 'org.gradle.daemon=false\n' > /tmp/gradle/gradle.properties
 WORKDIR /src/raio
 COPY raio/engine/ engine/
 # vendor.sh clones Stirling-PDF at engine/PINNED_TAG, refuses any commit but
@@ -168,8 +171,8 @@ RUN if [ ! -d apps/ui/src/lib/host ]; then \
 RUN pnpm --filter @raiopdf/help-content build \
  && pnpm --filter @raiopdf/ui sync:pdfjs-assets \
  && pnpm --filter @raiopdf/ui exec vite build --mode togavsu \
- && test -f apps/ui/dist/index.html \
- && mkdir -p /out && cp -a apps/ui/dist /out/ui
+ && test -f apps/ui/dist-togavsu/index.html \
+ && mkdir -p /out && cp -a apps/ui/dist-togavsu /out/ui
 
 # --------------------------------------------------------------------------------------
 # raio-serverd (slice 2): the Rust server over engine-sidecar-core.

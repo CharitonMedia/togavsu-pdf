@@ -4,6 +4,7 @@ title: Prepare for Filing
 group: legal
 summary: Get a PDF ready for the court's e-filing portal in one step — right size, right format, split if it's too big.
 order: 10
+moduleNote: "In Togavsu, Add Folder in the Filing packet tab adds every PDF on a matter you pick, and the packet is saved to the matter you choose."
 ---
 
 # Prepare for Filing

@@ -184,7 +184,8 @@ help:
         Endpoints by operationId:
 
         - Pickers: `listMatters` (GET /api/matters), `listMatterFiles` (GET /api/matters/{matter_id}/files)
-        - Documents: `openDocument` (POST /api/documents), `listDocuments` (GET /api/documents), `getDocument` (GET /api/documents/{id}), `readDocumentContent` (GET /api/documents/{id}/content, with Range), `saveDocument` (POST /api/documents/{id}/save), `saveDocumentAs` (POST /api/documents/{id}/save-as), `closeDocument` (DELETE /api/documents/{id})
+        - Documents: `openDocument` (POST /api/documents), `listDocuments` (GET /api/documents), `getDocument` (GET /api/documents/{id}), `readDocumentContent` (GET /api/documents/{id}/content, with Range), `saveDocument` (POST /api/documents/{id}/save), `saveDocumentAs` (POST /api/documents/{id}/save-as), `closeDocument` (DELETE /api/documents/{id}), `printDocument` (POST /api/documents/{id}/print), `printBytes` (POST /api/print)
+        - Autosave: `putWorkingCopy` (PUT /api/documents/{id}/working), `getDraft` (GET /api/documents/{id}/draft), `putDraft` (PUT /api/documents/{id}/draft), `deleteDraft` (DELETE /api/documents/{id}/draft)
         - Uploads: `startUpload` (POST /api/uploads), `putUploadChunk` (PUT /api/uploads/{upload_id}), `finishUpload` (POST /api/uploads/{upload_id}/finish), `abortUpload` (DELETE /api/uploads/{upload_id})
         - Tools and operations: `runHostCommand` (POST /api/host/{command}); the engine itself is at `/api/engine/`
         - Jobs: `listJobs` (GET /api/jobs), `getJob` (GET /api/jobs/{id}), `streamJobEvents` (GET /api/jobs/{id}/events), `cancelJob` (POST /api/jobs/{id}/cancel)

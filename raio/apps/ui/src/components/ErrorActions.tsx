@@ -4,6 +4,8 @@ import { getDiagnosticById, RedactionUnavailableError } from "../lib/diagnostics
 import { buildDiagnosePrompt } from "../lib/diagnosePrompt";
 import { buildErrorReportMailto, ERROR_REPORT_EMAIL } from "../lib/errorReportMailto";
 import "./ErrorActions.css";
+// Togavsu: external links go through the host in the module build.
+import { getHost, isTogavsuHost } from "../lib/host";
 
 const COPIED_LABEL_MS = 1600;
 const COPY_FAILED_LABEL_MS = 2400;
@@ -248,6 +250,13 @@ async function openMailDraft(mailto: string): Promise<void> {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(mailto);
+    return;
+  }
+
+  // Togavsu: the sandboxed module frame can't navigate itself to mailto:;
+  // external links open through the host (a new window).
+  if (isTogavsuHost()) {
+    await getHost().openExternal(mailto);
     return;
   }
 

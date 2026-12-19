@@ -146,6 +146,19 @@ func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 	if cont["prefix"] != "SAMPLE" || cont["nextNumber"].(float64) != 3 {
 		t.Fatalf("continuation: %v", cont)
 	}
+	// A production set continues from that package: continueFrom names its ZIP, and
+	// raio-serverd gets the package folder.
+	args["continueFrom"] = map[string]any{"file_id": zf["id"]}
+	args["prefix"] = "SAMPLE"
+	next := k.want(k.call(attorney, "POST", "/api/host/build_production_set?wait=true", args), http.StatusOK).obj(t)
+	if c, _ := next["continuation"].(map[string]any); c == nil || c["priorLastBates"] != "SAMPLE0002" {
+		t.Fatalf("continued production: %v", next["continuation"])
+	}
+	args["continueFrom"] = "PROD001"
+	if r := k.call(attorney, "POST", "/api/host/build_production_set?wait=true", args); r.Code != http.StatusUnprocessableEntity {
+		t.Errorf("continueFrom that isn't a file id: %d %s", r.Code, r.Body)
+	}
+	delete(args, "continueFrom")
 	// Staff can't publish attorney-only production outputs: a plain refusal.
 	staff := k.ctx(coretest.Staff, "")
 	s1 := k.open(staff, k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(1, "staff"), false))["id"].(string)

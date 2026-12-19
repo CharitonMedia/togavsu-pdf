@@ -115,6 +115,9 @@ type Server struct {
 	// records are queried and before they are read.
 	docsListed func(rows *sql.Rows)
 
+	// prints holds the one-time print tokens (autosave.go, Print).
+	prints printStore
+
 	stop chan struct{}
 	wg   sync.WaitGroup
 }

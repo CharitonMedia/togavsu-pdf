@@ -13,6 +13,8 @@ import {
   type WordCapability,
 } from "../lib/wordCapability";
 import "./SettingsDialog.css";
+// Togavsu: settings follow the host capabilities.
+import { hostCapabilities, hostInvoke, isTogavsuHost } from "../lib/host";
 
 export type SettingsFocusSection = "open-raio-to-ai" | "about-macrify" | "experimental-features";
 
@@ -86,16 +88,17 @@ export function SettingsDialog({
     onRelaunchForUpdate,
   });
   const [offerCrashReports, setOfferCrashReports] = useState(true);
-  const [crashReportsLoading, setCrashReportsLoading] = useState(isTauriRuntime());
+  // Togavsu: crash reports and Word are host capabilities.
+  const [crashReportsLoading, setCrashReportsLoading] = useState(hostCapabilities().crashReports);
   const [crashReportsStatus, setCrashReportsStatus] = useState<string | null>(null);
   const [wordCapability, setWordCapability] = useState<WordCapability>(() =>
-    isTauriRuntime() ? { state: "notDetected", reason: null } : { state: "notApplicable", reason: null },
+    hostCapabilities().word ? { state: "notDetected", reason: null } : { state: "notApplicable", reason: null },
   );
-  const [wordCapabilityLoading, setWordCapabilityLoading] = useState(isTauriRuntime());
+  const [wordCapabilityLoading, setWordCapabilityLoading] = useState(hostCapabilities().word);
   const [wordCapabilityStatus, setWordCapabilityStatus] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!hostCapabilities().crashReports) { // Togavsu: host capability
       return;
     }
 
@@ -103,7 +106,7 @@ export function SettingsDialog({
 
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const optedOut = await invoke<boolean>("crash_report_is_opted_out");
         if (!disposed) {
           setOfferCrashReports(!optedOut);
@@ -126,7 +129,7 @@ export function SettingsDialog({
   }, []);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (!hostCapabilities().word) { // Togavsu: host capability
       return;
     }
 
@@ -156,7 +159,7 @@ export function SettingsDialog({
   }, []);
 
   function handleToggleCrashReports(next: boolean) {
-    if (!isTauriRuntime()) {
+    if (!hostCapabilities().crashReports) { // Togavsu: host capability
       setOfferCrashReports(next);
       return;
     }
@@ -168,7 +171,7 @@ export function SettingsDialog({
 
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("crash_report_set_opted_out", { value: !next });
         setCrashReportsStatus(null);
       } catch {
@@ -181,7 +184,7 @@ export function SettingsDialog({
   }
 
   function handleTestWordCapability() {
-    if (!isTauriRuntime()) {
+    if (!hostCapabilities().word) { // Togavsu: host capability
       return;
     }
 
@@ -200,6 +203,9 @@ export function SettingsDialog({
       }
     })();
   }
+
+  // Togavsu: the desktop and plain browser builds show every section as before.
+  const showDesktopOnly = !isTogavsuHost();
 
   return (
     <div className="settings-dialog" role="presentation" onMouseDown={onClose}>
@@ -222,6 +228,8 @@ export function SettingsDialog({
           </button>
         </header>
         <div className="settings-dialog__body">
+          {/* Togavsu: the module build hides desktop-only settings (PRD section 5 item 9). */}
+          {showDesktopOnly || hostCapabilities().updater ? (
           <section className="settings-dialog__section" aria-labelledby="update-checks-heading">
             <span>
               <strong id="update-checks-heading">Update checks</strong>
@@ -251,6 +259,7 @@ export function SettingsDialog({
               {formatUpdateStatus(updateStatus)}
             </small>
           </section>
+          ) : null}
           <section
             ref={experimentalFocus.sectionRef}
             className="settings-dialog__section"
@@ -307,6 +316,7 @@ export function SettingsDialog({
               size="sm"
             />
           </div>
+          {showDesktopOnly || hostCapabilities().word ? (
           <section className="settings-dialog__section" aria-labelledby="word-integration-heading">
             <span>
               <strong id="word-integration-heading">Word integration</strong>
@@ -319,7 +329,7 @@ export function SettingsDialog({
                 onClick={handleTestWordCapability}
                 disabled={
                   wordCapabilityLoading ||
-                  !isTauriRuntime() ||
+                  !hostCapabilities().word || // Togavsu: host capability
                   wordCapability.state === "notApplicable"
                 }
               >
@@ -331,6 +341,9 @@ export function SettingsDialog({
               {wordCapabilityStatus ? ` ${wordCapabilityStatus}` : ""}
             </small>
           </section>
+          ) : null}
+          {showDesktopOnly || hostCapabilities().crashReports ? (
+          <>
           <section className="settings-dialog__section" aria-labelledby="diagnostics-heading">
             <span>
               <strong id="diagnostics-heading">Diagnostics</strong>
@@ -370,7 +383,10 @@ export function SettingsDialog({
               </small>
             ) : null}
           </div>
+          </>
+          ) : null}
 
+          {showDesktopOnly || hostCapabilities().mcpToggle ? (
           <OpenRaioToAiSection
             enabled={mcpEnabled}
             onToggle={onToggleMcpEnabled}
@@ -379,6 +395,7 @@ export function SettingsDialog({
             focused={focusSection === "open-raio-to-ai"}
             onFocusHandled={onFocusSectionHandled}
           />
+          ) : null}
 
           <AboutMacrifySection
             focused={focusSection === "about-macrify"}
@@ -390,9 +407,6 @@ export function SettingsDialog({
   );
 }
 
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}
 
 function formatUpdateStatus(status: AppUpdateStatus): string {
   return status.message;

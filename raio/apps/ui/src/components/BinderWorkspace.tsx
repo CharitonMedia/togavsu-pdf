@@ -47,6 +47,8 @@ import { StampPreview } from "./StampPreview";
 import { ExperimentalFeatureLock } from "./ExperimentalFeatureLock";
 import { LongProcessLoader } from "./LongProcessLoader";
 import "./BinderWorkspace.css";
+// Togavsu: preferences go through the host storage shim.
+import { appLocalStorage } from "../lib/host/hostStorage";
 
 type IdentifierStyle = "letters" | "numbers";
 type PlacementEdge = "header" | "footer";
@@ -862,7 +864,8 @@ function loadBinderPreset(): BinderPresetV1 {
   }
 
   try {
-    const raw = window.localStorage.getItem(BINDER_PRESET_STORAGE_KEY);
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    const raw = appLocalStorage().getItem(BINDER_PRESET_STORAGE_KEY);
 
     if (!raw) {
       return defaultBinderPreset();
@@ -886,7 +889,8 @@ function persistBinderPreset(preset: BinderPresetV1): boolean {
   }
 
   try {
-    window.localStorage.setItem(BINDER_PRESET_STORAGE_KEY, JSON.stringify(preset));
+    // Togavsu: HostStorage in the module build, the browser storage on the desktop.
+    appLocalStorage().setItem(BINDER_PRESET_STORAGE_KEY, JSON.stringify(preset));
     return true;
   } catch {
     return false;

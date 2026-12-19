@@ -189,6 +189,7 @@ import {
 } from "./lib/pdfRangeTransport";
 import {
   filePort,
+  hasHostFiles, // Togavsu
   hashFileForGrant,
   isFileChangedError,
   openFileInNewWindow,
@@ -208,6 +209,19 @@ import {
   materializeDroppedFileGrant,
   materializePdfBytesGrant,
 } from "./lib/dropMaterialize";
+// Togavsu: runtime features come from the host layer.
+import { getHost, hostCapabilities, hostInvoke, isTogavsuHost, type PrintSource } from "./lib/host";
+// Togavsu: autosave in the module frame, which can't prompt on leave.
+import {
+  autosaveDocumentId,
+  autosaveDraftFrom,
+  currentAutosaveKey,
+  resolveAutosaveKey,
+  tabShowingDocument,
+  editingFromDraft,
+  togavsuHostOrNull,
+} from "./lib/host/togavsuRestore";
+import { TogavsuRestoreNotice } from "./components/TogavsuRestoreNotice";
 import {
   addFolderFilesForAdd,
   fileAddBatchMessage,
@@ -719,6 +733,7 @@ export function App() {
     markSaved,
     markDirty,
     markClean,
+    setAutosaveKey,
   } = useDocument({ protectedPdf });
   /**
    * Show a document-level failure AND record its raw cause in one call.
@@ -971,6 +986,8 @@ export function App() {
     null,
   );
   const [pendingRedactions, setPendingRedactions] = useState<PendingRedaction[]>([]);
+  // Togavsu: the "Restored unsaved changes" notice (module build only).
+  const [autosaveNotice, setAutosaveNotice] = useState<{ fileName: string | null } | null>(null);
   const [redactionPhase, setRedactionPhase] =
     useState<RedactionPanelState["phase"]>("idle");
   const [redactionMessage, setRedactionMessage] = useState<string | null>(null);
@@ -1287,7 +1304,8 @@ export function App() {
   // error); the click-time deep capability check remains the real gate.
   const [wordAvailable, setWordAvailable] = useState(true);
   useEffect(() => {
-    if (!isPathOpsRuntime()) {
+    // Togavsu: Word is a host capability (desktop only).
+    if (!hostCapabilities().word) {
       return;
     }
     let cancelled = false;
@@ -1327,7 +1345,7 @@ export function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const status = await invoke<{ enabled: boolean; path: string | null }>(
           "mcp_status",
         );
@@ -1393,7 +1411,7 @@ export function App() {
     // click wins) instead of racing a create against a remove.
     mcpToggleChainRef.current = mcpToggleChainRef.current.then(async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("mcp_set_enabled", { enabled: next });
         if (mcpToggleRequestRef.current === requestId) {
           setMcpEnabled(next);
@@ -1402,7 +1420,7 @@ export function App() {
       } catch {
         // Best-effort resync to the persisted truth on failure.
         try {
-          const { invoke } = await import("@tauri-apps/api/core");
+          const invoke = hostInvoke(); // Togavsu: through the host layer
           const status = await invoke<{ enabled: boolean; path: string | null }>(
             "mcp_status",
           );
@@ -1423,7 +1441,7 @@ export function App() {
     setDiagnosticsStatus("Preparing diagnostics...");
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const result = await invoke<{ path: string } | null>("diagnostics_export_dialog");
         setDiagnosticsStatus(result ? `Saved to ${result.path}` : "Export canceled.");
       } catch {
@@ -1633,11 +1651,12 @@ export function App() {
     void handleCheckForUpdates("auto");
   }, [handleCheckForUpdates]);
   const handleSaveCrashReport = useCallback(async (): Promise<string | null> => {
-    if (!isTauriRuntime() || !crashReportPayload) {
+    // Togavsu: crash reports are a host capability (desktop only).
+    if (!hostCapabilities().crashReports || !crashReportPayload) {
       return null;
     }
 
-    const { invoke } = await import("@tauri-apps/api/core");
+    const invoke = hostInvoke(); // Togavsu: through the host layer
     const result = await invoke<{ path: string } | null>("crash_report_save_dialog", {
       payload: crashReportPayload,
     });
@@ -1648,7 +1667,8 @@ export function App() {
     // layer records as an unclean shutdown. Skip the crash-report prompt in e2e
     // builds so its scrim modal never blocks the harness at startup. `MODE` is
     // inlined at build time, so this is a no-op (and stripped) in shipped builds.
-    if (!isTauriRuntime() || import.meta.env.MODE === "e2e") {
+    // Togavsu: crash reports are a host capability (desktop only).
+    if (!hostCapabilities().crashReports || import.meta.env.MODE === "e2e") {
       return;
     }
 
@@ -1656,7 +1676,7 @@ export function App() {
 
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         const payload = await invoke<CrashReportPayload | null>(
           "crash_report_take_pending",
         );
@@ -1700,7 +1720,7 @@ export function App() {
   const handleNeverAskCrashReport = useCallback(() => {
     void (async () => {
       try {
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("crash_report_never_ask");
         setCrashReportPayload(null);
         setCrashReportOpenStatus(null);
@@ -1723,7 +1743,7 @@ export function App() {
         MISSING_GRANT_MESSAGE,
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         indexLocation: string | null;
@@ -1774,7 +1794,7 @@ export function App() {
         "Batch cleanup needs PDFs opened from local desktop paths.",
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         reportPdf: string;
@@ -1835,7 +1855,7 @@ export function App() {
         "Filing packet needs PDFs opened from local desktop paths.",
       );
 
-      const { invoke } = await import("@tauri-apps/api/core");
+      const invoke = hostInvoke(); // Togavsu: through the host layer
       const result = await invoke<{
         packageRoot: string;
         outputs: string[];
@@ -2532,6 +2552,24 @@ export function App() {
     setEditingSyncedSource(document.source);
 
     if (sourceChanged) {
+      // Togavsu: a document opened with work autosaved on the server gets that
+      // work back, and the person is told so.
+      const restoreId = autosaveDocumentId({ source: document.source, filePath: document.filePath });
+      const restored = restoreId ? togavsuHostOrNull()?.autosave.takeRestore(restoreId) ?? null : null;
+      if (restored && document.source !== null) {
+        if (restored.dirty) {
+          markDirty();
+        }
+        setAutosaveNotice({ fileName: document.fileName });
+        const draft = editingFromDraft<PendingRedaction>(restored.draft);
+        if (draft) {
+          restoreEditingDocumentState(draft.editing);
+          setPendingRedactions(draft.pendingRedactions);
+          importedAnnotationsSourceRef.current = document.source;
+          return;
+        }
+      }
+
       const snapshot = tabEditingSnapshotsRef.current.get(document.generation);
       if (snapshot && document.source !== null) {
         // Switch-back to a document whose pending editing state was stashed
@@ -2584,11 +2622,86 @@ export function App() {
     document.engineHandle,
     document.generation,
     document.source,
+    // Togavsu: autosave restore.
+    document.fileName,
+    document.filePath,
+    markDirty,
     loadImportedAnnotations,
     readRaioPdfAnnotations,
     resetEditingForDocument,
     restoreEditingDocumentState,
   ]);
+
+  // Togavsu: autosave the visible document's unsaved work to the module
+  // (lib/host/togavsuAutosave.ts). It waits until the editing state belongs to
+  // this document (editingSyncedSource), so one tab's edits never land on
+  // another's draft. A document made in the app (a merge, extracted pages)
+  // autosaves to a workspace copy of its own (resolveAutosaveKey).
+  const captureEditingForAutosave = editing.captureDocumentState;
+  const editingHasUnsavedEdits = editing.hasUnsavedEdits;
+  // The bytes the module's working copy holds, per document: what the document
+  // opened with, then what it held when last clean (saved). Only bytes that
+  // differ are sent; pending edits alone mark a document dirty too.
+  const autosaveBaselineRef = useRef(new Map<string, Uint8Array>());
+  useEffect(() => {
+    const host = togavsuHostOrNull();
+    if (!host || editingSyncedSource !== document.source || document.source === null) {
+      return;
+    }
+    const key = resolveAutosaveKey(host.autosave, {
+      source: document.source,
+      filePath: document.filePath,
+      fileName: document.fileName,
+      autosaveKey: document.autosaveKey,
+      tempBackingGrant: document.tempBackingGrant,
+    });
+    if (!key) {
+      return;
+    }
+    if (key !== document.autosaveKey) {
+      setAutosaveKey(document.generation, key);
+    }
+    const currentBytes = document.source.kind === "memory" ? document.source.bytes : null;
+    const hasEdits = editingHasUnsavedEdits || pendingRedactions.length > 0;
+    const draft = hasEdits ? autosaveDraftFrom(captureEditingForAutosave(), pendingRedactions) : null;
+    if (host.autosave.isCopyKey(key)) {
+      // A copy is staged from its bytes and always holds them.
+      host.autosave.update(key, { draft, bytes: currentBytes, unsaved: true });
+      return;
+    }
+    const baselines = autosaveBaselineRef.current;
+    if (currentBytes && (!document.dirty || !baselines.has(key))) {
+      baselines.set(key, currentBytes);
+    }
+    host.autosave.update(key, {
+      draft,
+      bytes: document.dirty && currentBytes && currentBytes !== baselines.get(key) ? currentBytes : null,
+      unsaved: document.dirty,
+    });
+  }, [
+    captureEditingForAutosave,
+    document.autosaveKey,
+    document.dirty,
+    document.fileName,
+    document.filePath,
+    document.generation,
+    document.source,
+    document.tempBackingGrant,
+    editingHasUnsavedEdits,
+    editingSyncedSource,
+    pendingRedactions,
+    setAutosaveKey,
+  ]);
+
+  // Togavsu: autosave never removes work a closed copy carried on from a
+  // document that is open in another tab.
+  useEffect(() => {
+    togavsuHostOrNull()?.autosave.setOpenDocuments(
+      documentTabs
+        .map((tab) => currentAutosaveKey(tab.document))
+        .filter((key): key is string => key !== null),
+    );
+  }, [documentTabs]);
 
   const selectEditTool = useCallback(
     (toolId: EditToolId) => {
@@ -2857,7 +2970,8 @@ export function App() {
     }
 
     const source = document.source;
-    if (source?.kind !== "rangeFile" || !isTauriRuntime()) {
+    // Togavsu: any host that stages files (the shell, or the module's uploads).
+    if (source?.kind !== "rangeFile" || !hasHostFiles()) {
       return;
     }
 
@@ -3688,7 +3802,7 @@ export function App() {
   }, [runOcrWorkflow]);
 
   const openOpenedFile = useCallback(
-    (file: OpenedFile, options: { openInNewTab?: boolean; stageTempBacking?: boolean } = {}) => {
+    (file: OpenedFile, options: { openInNewTab?: boolean; stageTempBacking?: boolean; markDirty?: boolean } = {}) => {
       const opensNewTab = Boolean(options.openInNewTab && document.source);
       if (opensNewTab && longProcessRunning) {
         // Opening into a new tab implicitly switches tabs, which would
@@ -3706,9 +3820,12 @@ export function App() {
       resetLegalState();
       setSelectedPageIndexes(new Set());
       setPasswordPrompt(null);
-      void (async () => {
+      // Togavsu: the open's promise, so startup can open documents one by one.
+      return (async () => {
       const openOptions: OpenFileOptions = {
         openMode: options.openInNewTab && document.source ? "new-tab" : "replace-active",
+        // Togavsu: a dropped file opens unsaved.
+        ...(options.markDirty ? { markDirty: true } : {}),
       };
       // A derived/imported in-memory doc (extracted range, exhibit binder, Word
       // import, …) has no file on disk. Stage its bytes to a temp file so it
@@ -3731,7 +3848,7 @@ export function App() {
           openOptions.markDirty = true;
         }
       }
-      await openDocumentFile(file, openOptions).then((result) => {
+      return openDocumentFile(file, openOptions).then((result) => {
         if (result.status === "opened") {
           setRepairCandidate(null);
           setSelectedPageIndexes(new Set([0]));
@@ -3759,6 +3876,7 @@ export function App() {
           setActiveLegalTool(null);
           setActiveOrganizeTool("repair");
         }
+        return result.status === "opened";
       });
       })();
     },
@@ -4011,16 +4129,40 @@ export function App() {
     [confirmDecryptSignatureFactsInvalidation, confirmDecryptSignatureInvalidation, document.generation, engineBridge, getOpenToken, isCurrentDocument, openDocumentFile, openPathOpOutput, passwordPrompt, setError],
   );
 
+  // Togavsu: startup opens documents through the latest openFileSource, and
+  // waits for each open to be committed before the next one.
+  const openFileSourceRef = useRef<(source: OpenedFileSource) => Promise<boolean>>(() => Promise.resolve(false));
+  const afterCommitRef = useRef<Array<() => void>>([]);
   const openFileSource = useCallback(
-    (source: OpenedFileSource) => {
-      if (source.kind === "memory") {
-        openOpenedFile(source, { openInNewTab: true });
-      } else {
-        void openStreamedSource(source, { openInNewTab: true });
+    (source: OpenedFileSource, options: { markDirty?: boolean } = {}): Promise<boolean> => {
+      // Togavsu: a file opened again while its unsaved work is kept comes back
+      // as the same workspace document; show the tab that has it, so two tabs
+      // never share (and overwrite) one document's autosaved work.
+      const host = togavsuHostOrNull();
+      if (host) {
+        const grant = source.kind === "memory" ? source.path : source.kind === "rangeGrant" ? source.grant : null;
+        const open = tabShowingDocument(documentTabs, grant);
+        if (open && grant) {
+          // The tab holds the work already; what the open found on the server isn't put over it.
+          host.autosave.takeRestore(grant);
+          handleTabSelected(open.id);
+          return Promise.resolve(false);
+        }
       }
+      const markDirty = options.markDirty ? { markDirty: true } : {};
+      if (source.kind === "memory") {
+        return openOpenedFile(source, { openInNewTab: true, ...markDirty }) ?? Promise.resolve(false);
+      }
+      return openStreamedSource(source, { openInNewTab: true, ...markDirty }).then((result) => result.status === "opened");
     },
-    [openOpenedFile, openStreamedSource],
+    [documentTabs, handleTabSelected, openOpenedFile, openStreamedSource],
   );
+  useEffect(() => {
+    openFileSourceRef.current = openFileSource;
+    for (const resolve of afterCommitRef.current.splice(0)) {
+      resolve();
+    }
+  });
 
   const requestTabClose = useCallback((tabId: string) => {
     const tab = documentTabs.find((candidate) => candidate.id === tabId);
@@ -4054,6 +4196,13 @@ export function App() {
       const closed = await closeDocumentTab(tabId);
       if (closed) {
         tabEditingSnapshotsRef.current.delete(tab.document.generation);
+      }
+      // Togavsu: a document made in the app and closed with nothing to keep
+      // doesn't come back either.
+      const autosave = togavsuHostOrNull()?.autosave;
+      const closedKey = tab.document.autosaveKey ?? null;
+      if (closed && autosave && closedKey && autosave.isCopyKey(closedKey)) {
+        void autosave.discard(closedKey);
       }
       if (closed && closesVisibleDocument) {
         resetVisibleDocumentAppState(nextVisibleState);
@@ -4101,8 +4250,9 @@ export function App() {
       });
     };
 
-    if (!isTauriRuntime()) {
-      drainPendingFiles();
+    // Togavsu: only the desktop gets OS "open this file" events; the module
+    // drains its startup documents once, in the effect below.
+    if (!hostCapabilities().windows) {
       return () => {
         disposed = true;
       };
@@ -4126,6 +4276,63 @@ export function App() {
       unlisten?.();
     };
   }, [openFileSource, setErrorWithDiagnostic]);
+
+  // Togavsu: the module opens its startup document (`?doc=`) and then the
+  // documents autosave brought back, once per page load, one at a time: each
+  // opens once the one before is on screen, so each gets its own tab and none
+  // replaces another. It goes through the latest openFileSource (a ref), as
+  // the open path reads the visible document from its closure.
+  const setErrorWithDiagnosticRef = useRef(setErrorWithDiagnostic);
+  const startupDrainRef = useRef<Promise<void>>(Promise.resolve());
+  useEffect(() => {
+    setErrorWithDiagnosticRef.current = setErrorWithDiagnostic;
+  }, [setErrorWithDiagnostic]);
+  useEffect(() => {
+    if (hostCapabilities().windows) {
+      return undefined;
+    }
+    let disposed = false;
+    // One chain across mounts (StrictMode mounts twice in development): a
+    // document taken is always opened, and the next mount goes on after it.
+    startupDrainRef.current = startupDrainRef.current.then(async () => {
+      while (!disposed) {
+        let source: OpenedFileSource | null;
+        try {
+          source = await takeStartupFile();
+        } catch (error: unknown) {
+          // One document that can't be opened doesn't keep the rest away:
+          // each is taken once, so the next take moves on.
+          setErrorWithDiagnosticRef.current(
+            "file.startup-open-failed",
+            error,
+            "This startup PDF could not be opened. The file may be corrupt or unsupported.",
+          );
+          continue;
+        }
+        if (!source) {
+          break;
+        }
+        const before = openFileSourceRef.current;
+        const opened = await before(source);
+        // An open that went through changes the visible document, so a
+        // commit follows; the next document opens once it is in.
+        if (opened && openFileSourceRef.current === before) {
+          await new Promise<void>((resolve) => {
+            afterCommitRef.current.push(resolve);
+          });
+        }
+      }
+    }).catch((error: unknown) => {
+      setErrorWithDiagnosticRef.current(
+        "file.startup-open-failed",
+        error,
+        "This startup PDF could not be opened. The file may be corrupt or unsupported.",
+      );
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   const openFileInSeparateWindow = useCallback(() => {
     void openFileInNewWindow().catch((error: unknown) => {
@@ -4187,7 +4394,8 @@ export function App() {
 
   // Folder add needs a shell folder picker and real paths; the browser build
   // hides the entry point rather than offering one that cannot work.
-  const folderAddSupported = isTauriRuntime();
+  // Togavsu: folder scan is a host capability (a matter in the module).
+  const folderAddSupported = hostCapabilities().folderScan;
 
   /**
    * Folder add for the package workspaces. Same return contract as their file
@@ -4383,8 +4591,20 @@ export function App() {
       // Size-check BEFORE reading [R2-4]: an above-threshold drop becomes a
       // rangeFile source and is never arrayBuffer()ed — a real streamed open,
       // superseding the interim "too large to open this way" gate.
-      void readBrowserFileSource(file)
-        .then(openFileSource)
+      // Togavsu: the module uploads a dropped file to its work folder and
+      // opens it unsaved; Save then asks which matter it goes on.
+      const opened = isTogavsuHost()
+        ? materializeDroppedFileGrant(file).then((source) => {
+          if (!source) {
+            throw new Error("The dropped PDF could not be uploaded.");
+          }
+          return source;
+        })
+        : readBrowserFileSource(file);
+      void opened
+        // Togavsu: a dropped file opens unsaved, so Save asks for its matter and
+        // autosave keeps it until then.
+        .then((source) => openFileSource(source, { markDirty: isTogavsuHost() }))
         .catch((error: unknown) => {
           setErrorWithDiagnostic(
             "file.drop-open-failed",
@@ -4729,6 +4949,21 @@ export function App() {
           }
 
           editing.clearPending();
+          // Togavsu: the edited copy holds the edits the source autosaved, so
+          // it is kept as unsaved work (the frame can go away at any time), and
+          // the source's autosaved edits go once the copy is saved or discarded.
+          const togavsuHost = togavsuHostOrNull();
+          if (togavsuHost) {
+            markDirty();
+            const sourceKey = currentAutosaveKey({
+              source,
+              filePath: document.filePath,
+              autosaveKey: document.autosaveKey,
+            });
+            if (sourceKey) {
+              togavsuHost.autosave.carryOver(sourceKey, output.outputGrant);
+            }
+          }
           setSidecarStatus({
             running: false,
             message: "Edits saved — the edited copy opened as a new document. Use Save As to keep it.",
@@ -4843,6 +5078,10 @@ export function App() {
         saved.fileName,
         forceSaveAs ? null : saved.filePath,
         document.protectedSourceGrant ? [document.protectedSourceGrant] : [],
+        // Togavsu: Save As publishes the document that holds its autosaved work.
+        togavsuHostOrNull()
+          ? currentAutosaveKey({ source: document.source, filePath: document.filePath, autosaveKey: document.autosaveKey })
+          : null,
       );
 
       if (written) {
@@ -4863,8 +5102,10 @@ export function App() {
     }
   }, [
     applyAnnotationSavePlan,
+    document.autosaveKey,
     document.dirty,
     document.fileName,
+    document.filePath,
     document.fileSizeBytes,
     document.generation,
     document.protectedSourceGrant,
@@ -4873,6 +5114,7 @@ export function App() {
     editing,
     getOpenToken,
     isCurrentDocument,
+    markDirty,
     markSaved,
     openPathOpOutput,
     pathOpsGeneralStatus,
@@ -4986,6 +5228,11 @@ export function App() {
     if (closed && tab) {
       tabEditingSnapshotsRef.current.delete(tab.document.generation);
     }
+    // Togavsu: discarded work goes from the server too, so it doesn't come back.
+    const discardedId = closed && tab && action === "discard" ? currentAutosaveKey(tab.document) : null;
+    if (discardedId) {
+      void togavsuHostOrNull()?.autosave.discard(discardedId);
+    }
     if (closed && prompt.closesVisibleDocument) {
       resetVisibleDocumentAppState(prompt.nextVisibleState);
     }
@@ -5090,10 +5337,28 @@ export function App() {
     );
   }, [activeTabId, document.source, documentTabs, editingSyncedSource, moveActiveTabToNewWindow, setError]);
 
+  // Togavsu: the module frame can't call window.print() (no allow-modals) and
+  // has no printers; it opens the PDF in a new tab for the browser to print.
+  const printInModuleTab = useCallback((source: PrintSource) => {
+    const print = getHost().printInNewTab;
+    if (!hostCapabilities().print || !print) {
+      return;
+    }
+    void print(source).catch((error: unknown) => {
+      setErrorWithDiagnostic("print.failed", error, "The document could not be opened for printing.");
+    });
+  }, [setErrorWithDiagnostic]);
+
   const printDocument = useCallback(() => {
     if (streamedDocument) {
       if (editing.hasUnsavedEdits) {
         setError("Save the pending edits before printing this very large document.");
+        return;
+      }
+
+      // Togavsu: print the working copy in a new tab.
+      if (pathOpsGrant && isTogavsuHost()) {
+        printInModuleTab({ documentId: pathOpsGrant });
         return;
       }
 
@@ -5135,11 +5400,43 @@ export function App() {
       hasUnsavedEdits: editing.hasUnsavedEdits,
     });
     if (route.via === "path-ops") {
+      // Togavsu: print the saved working copy in a new tab.
+      if (isTogavsuHost()) {
+        printInModuleTab({ documentId: route.grant });
+        return;
+      }
       setPrintDialogOpen(true);
       return;
     }
     if (route.via === "save-first") {
       setError("Save your changes before printing — printing sends the saved file.");
+      return;
+    }
+
+    // Togavsu: an in-memory document with no working copy prints its bytes,
+    // with pending annotations flattened into the copy that prints.
+    if (isTogavsuHost()) {
+      const name = document.fileName ?? "Document.pdf";
+      const pendingApply = editing.hasUnsavedEdits ? editing.collectAnnotationSavePlan() : null;
+      if (!pendingApply) {
+        printInModuleTab({ bytes: document.bytes, name });
+        return;
+      }
+      const sourceGeneration = document.generation;
+      printInModuleTab({
+        prepare: async () => {
+          const bytes = await serializeAnnotationSavePlan(pendingApply.plan, {
+            flatten: true,
+            printMarkupAnnotations,
+            expectedGeneration: sourceGeneration,
+          });
+          if (!bytes) {
+            setError("The document changed before it could be printed. Try Print again.");
+            return null;
+          }
+          return { bytes, name };
+        },
+      });
       return;
     }
 
@@ -5154,10 +5451,15 @@ export function App() {
   }, [
     document.bytes,
     document.dirty,
+    document.fileName, // Togavsu: used by the module's print tab
     document.filePath,
+    document.generation, // Togavsu: the flattened print copy's document
     document.source,
-    editing.hasUnsavedEdits,
+    editing,
     pathOpsGrant,
+    printInModuleTab, // Togavsu
+    printMarkupAnnotations, // Togavsu
+    serializeAnnotationSavePlan, // Togavsu
     setError,
     streamedDocument,
   ]);
@@ -8745,7 +9047,8 @@ export function App() {
   }, [handleNativeMenuCommand]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    // Togavsu: native menus are a host capability (desktop only).
+    if (!hostCapabilities().nativeMenus) {
       return;
     }
 
@@ -8772,7 +9075,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    // Togavsu: native menus are a host capability (desktop only).
+    if (!hostCapabilities().nativeMenus) {
       return;
     }
 
@@ -8833,6 +9137,23 @@ export function App() {
    * count, so no snapshot transition can be missed.
    */
   const lastReportedUnsavedRef = useRef<boolean | null>(null);
+  // Togavsu: without desktop windows, `beforeunload` guards unsaved work in a
+  // plain browser tab. The module frame is sandboxed without allow-modals, so
+  // the prompt never shows there; autosave keeps the work on the module server
+  // instead (lib/host/togavsuAutosave.ts).
+  const unsavedWorkRef = useRef(false);
+  useEffect(() => {
+    if (hostCapabilities().windows || isTogavsuHost()) {
+      return;
+    }
+    const guard = (event: BeforeUnloadEvent) => {
+      if (unsavedWorkRef.current) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, []);
   useEffect(() => {
     const unsaved = hasUnsavedWork({
       tabDirtyFlags: documentTabs.map((tab) => tab.document.dirty),
@@ -8845,7 +9166,9 @@ export function App() {
       activeTabPendingRedactionCount: pendingRedactions.length,
       stashedBackgroundTabCount: tabEditingSnapshotsRef.current.size,
     });
-    if (!isTauriRuntime() || lastReportedUnsavedRef.current === unsaved) {
+    // Togavsu: without desktop windows, `beforeunload` is the quit guard.
+    unsavedWorkRef.current = unsaved;
+    if (!hostCapabilities().windows || lastReportedUnsavedRef.current === unsaved) {
       return;
     }
 
@@ -9199,7 +9522,8 @@ export function App() {
             onAddFile={openBatchCleanupFile}
             onAddFolder={folderAddSupported ? openBatchCleanupFolder : undefined}
             onRun={buildBatchCleanupFromUi}
-            onOpenPackageRoot={openPackageRootFolder}
+            // Togavsu: "open the package folder" is a desktop host feature.
+            onOpenPackageRoot={hostCapabilities().revealInFolder ? openPackageRootFolder : undefined}
             onHelpRequested={() => openHelp("batch-cleanup")}
           />
         </FloatingDialog>
@@ -9225,7 +9549,8 @@ export function App() {
             onContinueFromPriorProduction={folderAddSupported ? openProductionContinuation : undefined}
             onHashGrant={folderAddSupported ? hashProductionSetGrant : undefined}
             onRun={buildProductionSetFromUi}
-            onOpenPackageRoot={openPackageRootFolder}
+            // Togavsu: "open the package folder" is a desktop host feature.
+            onOpenPackageRoot={hostCapabilities().revealInFolder ? openPackageRootFolder : undefined}
             onHelpRequested={() => openHelp("production-set")}
           />
         </FloatingDialog>
@@ -9291,8 +9616,9 @@ export function App() {
             onDiscardPreparedCopy={cancelPdfSecurityOperation}
             onCreateProtectedCopy={createProtectedCopy}
             onSaveUnlockedCopy={saveUnlockedCopy}
-            onOpenProtectedCopy={openProtectedCopy}
-            onShowProtectedCopyInFolder={showProtectedCopyInFolder}
+            // Togavsu: new windows and the file manager are desktop host features.
+            onOpenProtectedCopy={hostCapabilities().windows ? openProtectedCopy : undefined}
+            onShowProtectedCopyInFolder={hostCapabilities().revealInFolder ? showProtectedCopyInFolder : undefined}
           />
         </FloatingDialog>
       );
@@ -9377,6 +9703,9 @@ export function App() {
   return (
     <>
       <PackIntegrityBanner message={PACK_INTEGRITY_BANNER} />
+      {autosaveNotice ? (
+        <TogavsuRestoreNotice fileName={autosaveNotice.fileName} onDismiss={() => setAutosaveNotice(null)} />
+      ) : null}
       <AppShell
         document={document}
         tabs={documentTabs.map((tab) => ({
@@ -10870,6 +11199,4 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}
+// Togavsu: the local Tauri check is gone; features ask the host's capabilities.

@@ -1,3 +1,6 @@
+// Togavsu: progress events come through the host layer.
+import { hostListen } from "./host";
+
 export interface OcrProgressEvent {
   jobToken: string;
   phase: string;
@@ -20,7 +23,8 @@ export async function listenOcrProgress(
   jobToken: string,
   onProgress: (event: OcrProgressEvent) => void,
 ): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
+  // Togavsu: through the host layer.
+  const listen = hostListen();
   return listen<OcrProgressEvent>(OCR_PROGRESS_EVENT, (event) => {
     if (event.payload.jobToken === jobToken) {
       onProgress(event.payload);
