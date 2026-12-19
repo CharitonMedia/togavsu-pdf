@@ -1,0 +1,205 @@
+# Module CI (docs/PRD.md section 12) on GitHub-hosted runners.
+#
+# The module is built in slices. A job or step that needs a slice that isn't on the branch
+# yet says which one and is skipped by the `parts` job; once the slice lands it runs, and
+# from then on it gates merges like every other step. The image job always builds and
+# checks what exists: the runtime base (Stirling, the MCP bundle, the OCR tools, the JRE,
+# Node and Typst), RaioPDF's live engine check and the image tools check, and with every
+# slice present the full module image and its container smoke test.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24.18.0"
+  RUST_TOOLCHAIN: "1.100.1"
+  # aquasec/trivy 0.77.0, by digest.
+  TRIVY_IMAGE: aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  parts:
+    name: Which slices are on this branch
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.parts.outputs.go }}
+      serverd: ${{ steps.parts.outputs.serverd }}
+      ui_host: ${{ steps.parts.outputs.ui_host }}
+      all: ${{ steps.parts.outputs.all }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # AGENTS.md: no credential in code, tests or commits. CI makes its database password
+      # at run time (scripts/ci/start-postgres.sh); this fails on a committed one.
+      - name: No committed database credentials
+        run: bash scripts/ci/check-no-committed-db-credentials.sh
+      # AGENTS.md, Hygiene: scratch images, containers and volumes are named claude-pdf-*.
+      - name: Scratch Docker names use the claude-pdf- prefix
+        run: bash scripts/ci/check-scratch-names.sh
+      - id: parts
+        run: |
+          set -euo pipefail
+          go=false; serverd=false; ui_host=false
+          if [ -f go.mod ] && [ -d cmd/pdf ] && [ -f package/togavsu-module.yaml ]; then go=true; else echo "::notice::Go server (slice 1: go.mod, cmd/pdf, package/) not on this branch yet; Go job skipped."; fi
+          if [ -f raio/apps/serverd/Cargo.toml ]; then serverd=true; else echo "::notice::raio-serverd (slice 2: raio/apps/serverd) not on this branch yet; its cargo test is skipped."; fi
+          if [ -d raio/apps/ui/src/lib/host ]; then ui_host=true; else echo "::notice::Web host adapter (slice 3: raio/apps/ui/src/lib/host) not on this branch yet; the togavsu UI build is skipped."; fi
+          all=false
+          if [ "$go$serverd$ui_host" = truetruetrue ]; then all=true; else echo "::notice::Full module image and container smoke wait for slices 1, 2 and 3."; fi
+          printf 'go=%s\nserverd=%s\nui_host=%s\nall=%s\n' "$go" "$serverd" "$ui_host" "$all" >> "$GITHUB_OUTPUT"
+
+  go:
+    name: Go server
+    needs: parts
+    if: needs.parts.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # Postgres 17 with a password made for this run; sets TOGAVSU_TEST_DATABASE_URL (the
+      # superuser URL the unit and acceptance suites use). AGENTS.md: no committed credentials.
+      - name: Start the test Postgres
+        run: bash scripts/ci/start-postgres.sh
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: test -z "$(gofmt -l . | grep -v '^raio/' || true)" || { gofmt -l . | grep -v '^raio/'; exit 1; }
+      - name: vet
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: test (unit and acceptance)
+        if: ${{ !cancelled() }}
+        # -timeout 0 turns off go test's default limit.
+        run: go test -race -timeout 0 ./...
+      # The core's install checks on the package, as the marketplace checks it, holding back
+      # what package/pending.yaml lists; fails on any refusal pending.yaml doesn't cover.
+      - name: package check
+        if: ${{ !cancelled() }}
+        run: go run github.com/CharitonMedia/togavsu/cmd/togavsu-module check -installable -strict package
+      # The core's settings source check (modulekit.CheckSource, the core's
+      # settings.CheckModule) runs as a Go test; this step fails if no test calls it.
+      - name: settings source check is wired
+        if: ${{ !cancelled() }}
+        run: |
+          grep -rlE --include='*_test.go' 'modulekit\.CheckSource\(' . | grep -v '^./raio/' \
+            || { echo "no test calls modulekit.CheckSource; the settings source check isn't running" >&2; exit 1; }
+
+  raio:
+    name: RaioPDF (pnpm, typecheck, Vitest, builds)
+    needs: parts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: raio
+    env:
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Enable pnpm from packageManager
+        run: corepack enable
+      # No setup-node pnpm cache: it resolves the store path from the repository root,
+      # which isn't the pnpm workspace (raio/ is), and its post step then fails.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      # The UI imports @raiopdf/help-content's generated dist/index.ts (not in git), so
+      # generate it before the typecheck.
+      - name: Generate help content
+        run: pnpm --filter @raiopdf/help-content build
+      - name: Typecheck
+        run: pnpm -r typecheck
+      # Every package and app, desktop builds included (help content, UI, MCP).
+      - name: Build
+        run: pnpm -r build
+      - name: Test (Vitest, every package and app)
+        run: pnpm -r test
+      - name: Platform packaging contract tests
+        run: pnpm test:platforms
+      - name: UI build in togavsu mode
+        if: needs.parts.outputs.ui_host == 'true'
+        run: pnpm --filter @raiopdf/ui exec vite build --mode togavsu --outDir "$RUNNER_TEMP/ui-togavsu"
+      - name: MCP bundle
+        run: RAIOPDF_PAYLOAD_DIR="$RUNNER_TEMP/payload" node installer/build-mcp-runtime.mjs --platform linux-x64
+
+  rust:
+    name: Rust (engine-sidecar-core, diagnostics-core, serverd)
+    needs: parts
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: raio
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # Like RaioPDF's own CI, without --locked: raio/Cargo.lock at the imported commit does
+      # not satisfy --locked (cargo wants to re-resolve windows-sys for a Windows-only
+      # dependency). The image build uses --locked once slice 2 commits a current lockfile.
+      - name: cargo test (engine-sidecar-core, diagnostics-core)
+        run: cargo test -p engine-sidecar-core -p diagnostics-core
+      - name: cargo test (serverd)
+        if: needs.parts.outputs.serverd == 'true'
+        run: cargo test --manifest-path apps/serverd/Cargo.toml
+
+  image:
+    name: Image (build, engine check, tools check, scan, smoke)
+    needs: parts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # The build holds a JDK, Gradle, pnpm and cargo caches at once.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the runtime base
+        run: docker buildx build --progress=plain --target runtime-base --load -t claude-pdf-base:ci .
+      - name: RaioPDF live engine check in the image
+        run: docker buildx build --progress=plain --target engine-check .
+      - name: Image tools check
+        run: bash scripts/ci/image-tools-check.sh claude-pdf-base:ci
+      # PRD section 10: every HIGH or CRITICAL finding with a fixed version is fixed before a
+      # release; findings with no fix yet are listed in docs/SCAN.md. This step reports the
+      # fixable ones on every run (as a warning, so one stale library doesn't block the
+      # other slices' PRs); the release gate is docs/SCAN.md's count being zero.
+      - name: Trivy (fixable HIGH and CRITICAL, report)
+        run: bash scripts/ci/trivy-fixable.sh claude-pdf-base:ci
+      - name: Build the module image
+        if: needs.parts.outputs.all == 'true'
+        run: docker buildx build --progress=plain --load -t claude-pdf-module:ci .
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        if: needs.parts.outputs.all == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Start the test Postgres
+        if: needs.parts.outputs.all == 'true'
+        run: bash scripts/ci/start-postgres.sh
+      - name: Container smoke test
+        if: needs.parts.outputs.all == 'true'
+        run: bash scripts/ci/container-smoke.sh claude-pdf-module:ci
+      - name: Trivy on the module image (fixable HIGH and CRITICAL, report)
+        if: needs.parts.outputs.all == 'true'
+        run: bash scripts/ci/trivy-fixable.sh claude-pdf-module:ci
