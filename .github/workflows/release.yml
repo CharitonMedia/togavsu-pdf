@@ -1,4 +1,4 @@
-# Pinned to Togavsu core commit a50db8bc1822ba4d2d45b576587435fac8927727 (main, Dec 18 2026).
+# Pinned to the Togavsu core commit in go.mod.
 # The core's module-release.yml builds this repository's Dockerfile (default target,
 # linux/amd64) at the tag, pushes ghcr.io/charitonmedia/togavsu-pdf:<tag> and records its
 # digest on a draft release. It never signs; signatures are made off GitHub and attached
@@ -104,11 +104,11 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: CharitonMedia/togavsu/.github/workflows/module-release.yml@a50db8bc1822ba4d2d45b576587435fac8927727
+    uses: CharitonMedia/togavsu/.github/workflows/module-release.yml@f9ee144ac4d45ee62f9f06073f69dbf4db98b2b6
     with:
       operation: ${{ github.event_name == 'push' && 'publish' || inputs.operation }}
       tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
       digest: ${{ inputs.digest || '' }}
       signature: ${{ inputs.signature || '' }}
       payload: ${{ inputs.payload || '' }}
-      core_ref: a50db8bc1822ba4d2d45b576587435fac8927727
+      core_ref: f9ee144ac4d45ee62f9f06073f69dbf4db98b2b6
