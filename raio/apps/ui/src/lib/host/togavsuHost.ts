@@ -399,6 +399,8 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       const picked = await pickers.pickMatterFiles({
         title: `Pick the prior production package${matter ? ` on ${matterLabel(matter)}` : ""}`,
         multiple: false,
+        // Togavsu: packages and manifests aren't PDFs, so the server lists every file.
+        fileType: "any",
         accept: (file) => /\.(zip|json)$/i.test(file.name),
       });
       const file = picked?.[0]?.file;

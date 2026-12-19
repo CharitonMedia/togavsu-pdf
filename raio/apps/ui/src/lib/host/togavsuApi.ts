@@ -38,6 +38,9 @@ export interface MatterFile {
   updated_at: string;
 }
 
+/** Which files a matter file list holds: PDFs only, or every file. */
+export type MatterFileType = "pdf" | "any";
+
 export interface WorkspaceDocument {
   id: string;
   name: string;
@@ -73,7 +76,11 @@ export interface TogavsuApi {
   /** Follows a job's NDJSON progress stream until its result or error. */
   followJob(jobId: string, handlers: JobStreamHandlers): Promise<unknown>;
   listMatters(query?: string): Promise<MatterSummary[]>;
-  listMatterFiles(matterId: string): Promise<MatterFile[]>;
+  /**
+   * Files on a matter. `type: "pdf"` (the default) lists PDFs only; `"any"`
+   * lists every file, for pickers that need package ZIPs and manifests.
+   */
+  listMatterFiles(matterId: string, options?: { type?: MatterFileType }): Promise<MatterFile[]>;
   openDocument(fileId: string, versionId?: string): Promise<WorkspaceDocument>;
   getDocument(id: string): Promise<WorkspaceDocument>;
   readContent(id: string, range?: { offset: number; length: number }): Promise<ArrayBuffer>;
@@ -216,8 +223,10 @@ export function createTogavsuApi(options: {
       const search = query ? `?query=${encodeURIComponent(query)}` : "";
       return json<MatterSummary[]>(`/matters${search}`);
     },
-    listMatterFiles(matterId) {
-      return json<MatterFile[]>(`/matters/${encodeURIComponent(matterId)}/files?type=pdf`);
+    listMatterFiles(matterId, options) {
+      // Only the PDF filter goes in the query; "any" asks for every file.
+      const filter = (options?.type ?? "pdf") === "pdf" ? "?type=pdf" : "";
+      return json<MatterFile[]>(`/matters/${encodeURIComponent(matterId)}/files${filter}`);
     },
     openDocument(fileId, versionId) {
       return json<WorkspaceDocument>(

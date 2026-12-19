@@ -2,7 +2,7 @@
 // item 7). The host asks for a pick through this service; the
 // `TogavsuPickerDialog` component renders the open request and settles it.
 
-import type { MatterFile, MatterSummary } from "./togavsuApi";
+import type { MatterFile, MatterFileType, MatterSummary } from "./togavsuApi";
 
 export interface PickedMatterFile {
   matter: MatterSummary;
@@ -21,6 +21,8 @@ export type PickerRequest =
     multiple: boolean;
     /** Narrows the list, e.g. to package ZIPs and manifests. */
     accept?: (file: MatterFile) => boolean;
+    /** Which files the server lists before `accept` runs (default "pdf"). */
+    fileType?: MatterFileType;
     resolve: (value: PickedMatterFile[] | null) => void;
   }
   | {
@@ -42,6 +44,7 @@ export interface TogavsuPickers {
     title: string;
     multiple: boolean;
     accept?: (file: MatterFile) => boolean;
+    fileType?: MatterFileType;
   }): Promise<PickedMatterFile[] | null>;
   pickMatter(options: { title: string; description?: string }): Promise<MatterSummary | null>;
   pickSaveTarget(options: { title: string; suggestedName: string }): Promise<PickedSaveTarget | null>;

@@ -179,6 +179,35 @@ describe("togavsu host: files and pickers", () => {
     await expect(host.invoke("open_pdf_dialog")).resolves.toMatchObject({ bytesToken: null, fileGrant: "doc-1" });
   });
 
+  it("lists PDFs by default and every file when asked", async () => {
+    const { host, requests } = setup({
+      "GET /m/pdf/api/matters/m-1/files": () => jsonResponse([FILE]),
+    });
+    await host.api.listMatterFiles("m-1");
+    await host.api.listMatterFiles("m-1", { type: "any" });
+    expect(requests.map((request) => request.url)).toEqual([
+      "/m/pdf/api/matters/m-1/files?type=pdf",
+      "/m/pdf/api/matters/m-1/files",
+    ]);
+  });
+
+  it("asks the continuation picker for every file, then keeps packages and manifests", async () => {
+    const { host, picker } = setup({
+      "POST /m/pdf/api/host/read_production_continuation": () => jsonResponse({ nextNumber: 3 }),
+    }, {
+      pickMatter: vi.fn(async () => MATTER),
+      pickMatterFiles: vi.fn(async () => [{ matter: MATTER, file: { ...FILE, name: "Production.zip" } }]),
+    });
+    const target = await host.invoke<{ grant: string }>("pick_output_directory");
+    await expect(host.invoke("read_production_continuation", { directoryGrant: target!.grant }))
+      .resolves.toEqual({ nextNumber: 3 });
+    const options = vi.mocked(picker.pickMatterFiles).mock.calls[0]![0];
+    expect(options.fileType).toBe("any");
+    expect(options.accept?.({ ...FILE, name: "Production.zip" })).toBe(true);
+    expect(options.accept?.({ ...FILE, name: "manifest.json" })).toBe(true);
+    expect(options.accept?.(FILE)).toBe(false);
+  });
+
   it("returns null when the open picker is cancelled", async () => {
     const { host, requests } = setup({}, { pickMatterFiles: vi.fn(async () => null) });
     await expect(host.invoke("open_pdf_dialog")).resolves.toBeNull();

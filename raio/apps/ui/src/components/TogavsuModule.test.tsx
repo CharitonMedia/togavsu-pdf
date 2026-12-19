@@ -11,6 +11,7 @@ import { setHost } from "../lib/host";
 import { createTogavsuHost } from "../lib/host/togavsuHost";
 import { createPickerService } from "../lib/host/togavsuPickers";
 import type { TogavsuApi } from "../lib/host/togavsuApi";
+import { createFakeFetch, jsonResponse } from "../lib/host/fakeModuleApi";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -145,6 +146,43 @@ describe("Togavsu picker", () => {
     await expect(picked).resolves.toEqual([{ matter, file }]);
     await settle();
     expect(document.querySelector("[data-testid='togavsu-picker']")).toBeNull();
+  });
+
+  it("lists a prior production package for Continue from prior production", async () => {
+    // A server that honors the documented `type=pdf` filter.
+    const files = [
+      file,
+      { ...file, file_id: "f-zip", version_id: "v-zip", name: "Production 0001.zip" },
+      { ...file, file_id: "f-json", version_id: "v-json", name: "manifest.json" },
+    ];
+    const fake = createFakeFetch({
+      "GET /m/pdf/api/matters": () => jsonResponse([matter]),
+      "GET /m/pdf/api/matters/m-1/files": (request) => {
+        const type = new URL(request.url, "http://module.test/").searchParams.get("type");
+        return jsonResponse(type === "pdf" ? files.filter((entry) => entry.name.endsWith(".pdf")) : files);
+      },
+      "POST /m/pdf/api/host/read_production_continuation": () => jsonResponse({ nextNumber: 12 }),
+    });
+    const service = createPickerService();
+    const host = createTogavsuHost({ contextToken: "t", pickers: service, fetch: fake.fetch });
+    mount(<TogavsuPickerHost pickers={service} api={host.api} />);
+
+    const target = host.invoke<{ grant: string }>("pick_output_directory");
+    await settle();
+    clickText("2026-0001 Sample v. Placeholder");
+    clickText("Choose");
+    const { grant } = (await target)!;
+
+    const continuation = host.invoke("read_production_continuation", { directoryGrant: grant });
+    await settle();
+    clickText("2026-0001 Sample v. Placeholder");
+    await settle();
+    expect(document.body.textContent).toContain("Production 0001.zip");
+    expect(document.body.textContent).toContain("manifest.json");
+    expect(document.body.textContent).not.toContain("Complaint.pdf");
+    clickText("Production 0001.zip");
+    clickText("Open");
+    await expect(continuation).resolves.toEqual({ nextNumber: 12 });
   });
 
   it("asks for a matter and a file name to save to, and resolves null on cancel", async () => {

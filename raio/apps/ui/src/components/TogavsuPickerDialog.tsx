@@ -73,7 +73,7 @@ function TogavsuPickerDialog({ request, api }: { request: PickerRequest; api: To
     let cancelled = false;
     setFiles(null);
     setSelected(new Set());
-    api.listMatterFiles(matter.id)
+    api.listMatterFiles(matter.id, { type: request.fileType ?? "pdf" })
       .then((list) => {
         if (!cancelled) {
           setFiles(request.accept ? list.filter(request.accept) : list);
