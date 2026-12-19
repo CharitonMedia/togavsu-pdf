@@ -82,6 +82,15 @@ func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 		s.fail(w, r, err)
 		return
 	}
+	// drop_draft=1: the new bytes hold the draft's edits (the app applied them), so the
+	// draft goes in the same request, under the same lock, and recovery never finds the
+	// new bytes with the old edits beside them.
+	if r.URL.Query().Get("drop_draft") == "1" {
+		if err := s.dropDraft(d.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, s.withDraft(d).view())
 }
 

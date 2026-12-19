@@ -151,7 +151,7 @@ export interface TogavsuApi {
   /** `GET /packs/{id}`. */
   getPack(id: string): Promise<PackResponse>;
   /** Autosave: new bytes into the working copy, with no version written. */
-  putWorking(id: string, bytes: Uint8Array, options?: { keepalive?: boolean }): Promise<WorkspaceDocument>;
+  putWorking(id: string, bytes: Uint8Array, options?: { keepalive?: boolean; dropDraft?: boolean }): Promise<WorkspaceDocument>;
   /**
    * Autosave: marks the working copy as holding unsaved work without changing
    * its bytes (an empty `PUT /documents/{id}/working`).
@@ -392,7 +392,9 @@ export function createTogavsuApi(options: {
       return json<PackResponse>(`/packs/${encodeURIComponent(id)}`);
     },
     putWorking(id, bytes, options) {
-      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working`, {
+      // drop_draft: the bytes hold the draft's edits, so the module drops the draft with them.
+      const query = options?.dropDraft ? "?drop_draft=1" : "";
+      return json<WorkspaceDocument>(`/documents/${encodeURIComponent(id)}/working${query}`, {
         ...pdfInit("PUT", bytes),
         keepalive: Boolean(options?.keepalive) && bytes.byteLength < KEEPALIVE_MAX_BYTES,
       });

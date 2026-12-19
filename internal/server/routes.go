@@ -51,7 +51,7 @@ func (s *Server) routes() []route {
 		{Method: "POST", Path: "/api/documents/{id}/save", Op: "saveDocument", Raw: "application/pdf", Summary: "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)", h: s.saveDocument},
 		{Method: "POST", Path: "/api/documents/{id}/save-as", Op: "saveDocumentAs", Raw: "application/pdf", Query: []string{"matter_id", "name"}, Summary: "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)", h: s.saveDocumentAs},
 		{Method: "DELETE", Path: "/api/documents/{id}", Op: "closeDocument", Summary: "Close a document and remove its working copy", h: s.closeDocument},
-		{Method: "PUT", Path: "/api/documents/{id}/working", Op: "putWorkingCopy", Raw: "application/pdf", Summary: "Keep new PDF bytes in the working copy without saving a version (autosave)", h: s.putWorking},
+		{Method: "PUT", Path: "/api/documents/{id}/working", Op: "putWorkingCopy", Raw: "application/pdf", Query: []string{"drop_draft"}, Summary: "Keep new PDF bytes in the working copy without saving a version (autosave); drop_draft=1 removes the draft with them", h: s.putWorking},
 		{Method: "GET", Path: "/api/documents/{id}/draft", Op: "getDraft", Summary: "The document's autosaved unsaved edits (draft is null when there are none)", h: s.getDraft},
 		{Method: "PUT", Path: "/api/documents/{id}/draft", Op: "putDraft", Body: anyObject{}, Summary: "Autosave the app's unsaved edits for a document (any JSON)", h: s.putDraft},
 		{Method: "DELETE", Path: "/api/documents/{id}/draft", Op: "deleteDraft", Summary: "Remove a document's autosaved edits", h: s.deleteDraft},

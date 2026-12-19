@@ -307,16 +307,26 @@ export function createTogavsuAutosave(
       doc.sentBytes = state.bytes;
     }
     const id = doc.serverId;
-    if (state.bytes && state.bytes !== doc.sentBytes) {
-      await api.putWorking(id, state.bytes, { keepalive: keepalive && state.bytes.byteLength < KEEPALIVE_MAX_BYTES });
-      doc.sentBytes = state.bytes;
-      doc.workingDirty = true;
-    }
     // The documents whose work this one carries on go with its draft, so a
     // reload doesn't lose them (only those with a workspace document).
     const carries = carriedIds(doc);
     const value = state.draft === undefined ? null : state.draft;
     const draft = value === null && carries.length === 0 ? null : serializeDraft(value, carries);
+    if (state.bytes && state.bytes !== doc.sentBytes) {
+      // New bytes with no draft left (the edits went into the bytes): the
+      // module drops the draft in the same request, so recovery never finds
+      // these bytes beside edits already in them.
+      const dropDraft = draft === null && doc.sentDraft !== null;
+      await api.putWorking(id, state.bytes, {
+        keepalive: keepalive && state.bytes.byteLength < KEEPALIVE_MAX_BYTES,
+        dropDraft,
+      });
+      doc.sentBytes = state.bytes;
+      doc.workingDirty = true;
+      if (dropDraft) {
+        doc.sentDraft = null;
+      }
+    }
     if (draft !== doc.sentDraft) {
       if (draft === null) {
         await api.deleteDraft(id, { keepalive });

@@ -360,6 +360,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
         if (body.byteLength > 0) {
           staged.bytes = new Uint8Array(body);
         }
+        if (url.searchParams.get("drop_draft") === "1") {
+          staged.draft = null;
+        }
         staged.dirty = true;
         json(response, 200, stagedView(staged));
         return;
@@ -407,6 +410,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       // An empty body marks the working copy as unsaved work as it is.
       const body = await readBody(request);
       state.working = body.byteLength > 0 ? new Uint8Array(body) : state.working ?? fixturePdf;
+      if (url.searchParams.get("drop_draft") === "1") {
+        state.draft = null;
+      }
       json(response, 200, docView());
       return;
     }

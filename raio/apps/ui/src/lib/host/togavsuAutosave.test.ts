@@ -402,6 +402,24 @@ describe("togavsu autosave", () => {
     expect(sent()).not.toContain("DELETE /m/pdf/api/documents/doc-1/draft");
   });
 
+  it("drops the draft with the bytes that hold its edits, in one request", async () => {
+    const { autosave, sent, requests } = setup();
+    autosave.update("doc-1", { draft: { comment: "Ask Avery Sample" }, bytes: null, unsaved: true });
+    await vi.runAllTimersAsync();
+    // The comment was applied into the page bytes: no draft is left.
+    const applied = new Uint8Array([37, 80, 68, 70, 7]);
+    autosave.update("doc-1", { draft: null, bytes: applied, unsaved: true });
+    await vi.runAllTimersAsync();
+    expect(sent()).toEqual(["PUT /m/pdf/api/documents/doc-1/draft", "PUT /m/pdf/api/documents/doc-1/working"]);
+    expect(requests[1]!.url).toBe("/m/pdf/api/documents/doc-1/working?drop_draft=1");
+    // New bytes beside a draft that still stands keep the draft.
+    autosave.update("doc-1", { draft: { comment: "Call Riley Placeholder" }, bytes: applied, unsaved: true });
+    await vi.runAllTimersAsync();
+    autosave.update("doc-1", { draft: { comment: "Call Riley Placeholder" }, bytes: new Uint8Array([37, 80, 68, 70, 8]), unsaved: true });
+    await vi.runAllTimersAsync();
+    expect(requests.at(-1)!.url).toBe("/m/pdf/api/documents/doc-1/working");
+  });
+
   it("keeps trying to remove discarded work until it goes", async () => {
     let failures = 2;
     const { autosave, sent } = setup({

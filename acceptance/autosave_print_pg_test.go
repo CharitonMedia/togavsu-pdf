@@ -59,6 +59,14 @@ func TestAutosaveKeepsUnsavedWorkUntilSave(t *testing.T) {
 	if n := len(k.versionsOf(file)); n != 1 {
 		t.Fatalf("autosave wrote a version: %d versions", n)
 	}
+	// Bytes that hold the draft's edits replace the draft in the same request.
+	k.want(k.call(staff, "PUT", "/api/documents/"+id+"/draft", draft), http.StatusOK)
+	applied := synthPDF(3, "Sample v. Placeholder, edits applied")
+	if w := k.want(k.call(staff, "PUT", "/api/documents/"+id+"/working?drop_draft=1", applied), http.StatusOK).obj(t); w["has_draft"] != false || w["dirty"] != true {
+		t.Fatalf("working copy with drop_draft: %v", w)
+	}
+	k.want(k.call(staff, "PUT", "/api/documents/"+id+"/draft", draft), http.StatusOK)
+	k.want(k.call(staff, "PUT", "/api/documents/"+id+"/working", changed), http.StatusOK)
 	if r := k.call(staff, "PUT", "/api/documents/"+id+"/working", []byte("plain text")); r.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a working copy that isn't a PDF: %d %s", r.Code, r.Body)
 	}
