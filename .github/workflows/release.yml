@@ -88,10 +88,11 @@ jobs:
           docker buildx build --platform linux/amd64 --load --provenance=false \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$rev" \
-            --build-arg "SOURCE_TAG=$TAG" --metadata-file "$metadata" -t "$image" .
+            --build-arg "SOURCE_COMMIT=$rev" --build-arg "SOURCE_TAG=$TAG" \
+            --metadata-file "$metadata" -t "$image" .
           docker image inspect "$image" >/dev/null
           jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata"
-          bash scripts/ci/image-tools-check.sh "$image"
+          bash scripts/ci/image-tools-check.sh "$image" "$rev" "$TAG"
       - name: Save dry-run package and build metadata
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
