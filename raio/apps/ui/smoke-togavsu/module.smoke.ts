@@ -231,6 +231,8 @@ test("keeps a document made in the app when the frame goes away, until it is dis
   const app = page.frameLocator("iframe#module");
   const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
   const extractedTab = app.getByRole("tab", { name: /Extracted Pages\.pdf/ });
+  // Earlier tests saved to the matter; this one saves nothing.
+  const savesBefore = server.state.saves.length;
 
   await test.step("open the document", async () => {
     server.resetDocument();
@@ -254,7 +256,7 @@ test("keeps a document made in the app when the frame goes away, until it is dis
     const staged = [...server.state.staged.values()][0]!;
     expect((await PDFDocument.load(staged.bytes)).getPageCount()).toBe(1);
     // Nothing was saved to the matter.
-    expect(server.state.saves).toHaveLength(0);
+    expect(server.state.saves).toHaveLength(savesBefore);
   });
 
   await test.step("the frame comes back and the extracted document opens again", async () => {
