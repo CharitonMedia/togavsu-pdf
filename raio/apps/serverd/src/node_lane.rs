@@ -82,6 +82,8 @@ pub fn run(env: &LaneEnv, request: OneShot<'_>) -> Result<Value, LaneError> {
     let payload = serde_json::to_vec(request.input)
         .map_err(|error| LaneError::Spawn(format!("failed to encode request: {error}")))?;
 
+    // One call at a time per package root: its leftovers are then this call's alone.
+    let _package_root = PackageRoot::claim(request.input, &request.cancel)?;
     let package = PackageLeftovers::before(request.input);
     let mut command = build_command(env, &node, &entrypoint, request.tool, request.node_options);
     let child = command
@@ -277,6 +279,58 @@ fn remove_child_outputs(input: &Value, pid: u32) {
             if std::fs::symlink_metadata(&reserved).is_ok_and(|meta| meta.is_file()) {
                 let _ = std::fs::remove_file(reserved);
             }
+        }
+    }
+}
+
+/// The package roots (`outputDir`) of the calls running now. A second call for
+/// the same root waits for the first to end, so the lock and staging folders
+/// that appear during a call are that call's, and a failed or cancelled call's
+/// cleanup can't take another's.
+static PACKAGE_ROOTS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static PACKAGE_ROOT_FREED: std::sync::Condvar = std::sync::Condvar::new();
+
+struct PackageRoot(Option<PathBuf>);
+
+impl PackageRoot {
+    /// Wait until no other call holds this call's package root, then hold it. A
+    /// call cancelled while it waits ends cancelled.
+    fn claim(input: &Value, cancel: &AtomicBool) -> Result<Self, LaneError> {
+        let Some(root) = input
+            .get("outputDir")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+        else {
+            return Ok(Self(None));
+        };
+        let mut held = PACKAGE_ROOTS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        while held.contains(&root) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(LaneError::Cancelled);
+            }
+            held = PACKAGE_ROOT_FREED
+                .wait_timeout(held, Duration::from_millis(100))
+                .unwrap_or_else(|error| error.into_inner())
+                .0;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(LaneError::Cancelled);
+        }
+        held.push(root.clone());
+        Ok(Self(Some(root)))
+    }
+}
+
+impl Drop for PackageRoot {
+    fn drop(&mut self) {
+        if let Some(root) = self.0.take() {
+            let mut held = PACKAGE_ROOTS
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            held.retain(|path| path != &root);
+            PACKAGE_ROOT_FREED.notify_all();
         }
     }
 }

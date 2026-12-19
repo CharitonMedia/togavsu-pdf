@@ -548,6 +548,67 @@ fn a_cancelled_package_tool_leaves_no_lock_or_staging() {
     let _ = fs::remove_dir_all(scratch);
 }
 
+/// Two package calls for the same outputDir take turns: the second waits while
+/// the first holds the package lock, so the second's cleanup never removes the
+/// first's lock or staging; cancelled while it waits, it ends cancelled.
+#[cfg(unix)]
+#[test]
+fn package_calls_for_one_output_dir_take_turns() {
+    let scratch = unique("package-turns");
+    let payload = fake_node_payload(&scratch, "sleep 30");
+    let server = start("package-turns", Some(&payload));
+    let jobs = server.root.join("jobs");
+    fs::create_dir_all(&jobs).unwrap();
+    let out = jobs.join("p2");
+    // Like @raiopdf/package-writer: a second session for the root fails on the lock.
+    let behavior = format!(
+        "p={p}; mkdir \"$p/.p2.lock\" || exit 3; mkdir \"$p/.p2.tmp-$$\" && sleep 30",
+        p = path_str(&jobs)
+    );
+    fake_node_payload(&scratch, &behavior);
+    let staged = || {
+        fs::read_dir(&jobs)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(".p2.tmp-"))
+            .count()
+    };
+
+    let port = server.port;
+    let first_args = json!({ "job_id": "first", "args": { "outputDir": path_str(&out) } });
+    let first = thread::spawn(move || post(port, "/tools/ocr_pdf", &first_args));
+    let mut tries = 0;
+    while staged() == 0 {
+        tries += 1;
+        assert!(tries < 400, "the first call staged");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let second_args = json!({ "job_id": "second", "args": { "outputDir": path_str(&out) } });
+    let second = thread::spawn(move || post(port, "/tools/ocr_pdf", &second_args));
+    thread::sleep(Duration::from_millis(1500));
+    assert!(
+        jobs.join(".p2.lock").exists(),
+        "the first call's lock stays"
+    );
+    assert_eq!(staged(), 1, "the first call's staging stays");
+
+    request(server.port, "POST", "/cancel/second", Some(TOKEN), None);
+    let response = second.join().unwrap();
+    assert_eq!(response.outcome()["error"]["code"], "PATH_OP_CANCELLED");
+    assert!(
+        jobs.join(".p2.lock").exists(),
+        "a waiting call that is cancelled removes nothing"
+    );
+    assert_eq!(staged(), 1);
+
+    request(server.port, "POST", "/cancel/first", Some(TOKEN), None);
+    let response = first.join().unwrap();
+    assert_eq!(response.outcome()["error"]["code"], "PATH_OP_CANCELLED");
+    assert!(!jobs.join(".p2.lock").exists());
+    assert_eq!(staged(), 0);
+    let _ = fs::remove_dir_all(scratch);
+}
+
 #[cfg(unix)]
 #[test]
 fn one_shot_only_tools_get_at_most_the_servers_input_cap() {
