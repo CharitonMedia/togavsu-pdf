@@ -81,6 +81,11 @@ export interface TogavsuAutosave {
    * or discarded.
    */
   carryOver(fromKey: string, toKey: string): void;
+  /**
+   * The keys of the documents open in tabs. Work another document carries on
+   * is never removed from one of these: its own tab holds it.
+   */
+  setOpenDocuments(keys: readonly string[]): void;
   /** A key from `newCopy`. */
   isCopyKey(key: string): boolean;
   /** The workspace document a key stands for now, or null for a copy not staged yet. */
@@ -155,6 +160,8 @@ export function createTogavsuAutosave(
   /** Where an earlier key went: a copy to its staged document, a saved document to the one it was saved as. */
   const aliases = new Map<string, string>();
   const restores = new Map<string, AutosaveRestore>();
+  /** Workspace documents open in tabs (setOpenDocuments). */
+  let openIds = new Set<string>();
   /** The copy that stands in for a workspace document (an op output reopened in memory). */
   const standIns = new Map<string, string>();
   /** Removals that failed and wait to be tried again. */
@@ -305,7 +312,11 @@ export function createTogavsuAutosave(
       doc.sentBytes = state.bytes;
       doc.workingDirty = true;
     }
-    const draft = state.draft === null || state.draft === undefined ? null : serializeDraft(state.draft);
+    // The documents whose work this one carries on go with its draft, so a
+    // reload doesn't lose them (only those with a workspace document).
+    const carries = carriedIds(doc);
+    const value = state.draft === undefined ? null : state.draft;
+    const draft = value === null && carries.length === 0 ? null : serializeDraft(value, carries);
     if (draft !== doc.sentDraft) {
       if (draft === null) {
         await api.deleteDraft(id, { keepalive });
@@ -321,6 +332,23 @@ export function createTogavsuAutosave(
       await api.markUnsaved(id, { keepalive });
       doc.workingDirty = true;
     }
+  }
+
+  /** Removes the work a saved or discarded document carried on, but not from a document open in a tab. */
+  function clearCarried(keys: readonly string[]): Promise<void>[] {
+    return keys
+      .filter((from) => {
+        const id = documentIdFor(from);
+        return !(id && openIds.has(id)) && !openIds.has(from);
+      })
+      .map((from) => discard(from));
+  }
+
+  function carriedIds(doc: DocAutosave): string[] {
+    const ids = doc.takenFrom
+      .map((from) => documentIdFor(from))
+      .filter((id): id is string => id !== null && id !== doc.serverId);
+    return [...new Set(ids)];
   }
 
   /** Runs a removal until it goes through, waiting longer after each failure. */
@@ -447,7 +475,7 @@ export function createTogavsuAutosave(
         doc.workingDirty = false;
       }),
     );
-    await Promise.all([removal, ...takenFrom.map((from) => discard(from))]);
+    await Promise.all([removal, ...clearCarried(takenFrom)]);
   }
 
   return {
@@ -490,6 +518,9 @@ export function createTogavsuAutosave(
         return;
       }
       to.takenFrom.push(fromKey);
+    },
+    setOpenDocuments(keys) {
+      openIds = new Set(keys.map((key) => documentIdFor(key) ?? key));
     },
     isCopyKey(key) {
       return key.startsWith(COPY_PREFIX);
@@ -545,7 +576,7 @@ export function createTogavsuAutosave(
       // The work they held is saved now; removing it doesn't hold up the save.
       void Promise.all([
         ...leftovers.map((id) => untilDone(() => api.closeDocument(id))),
-        ...takenFrom.map((from) => discard(from)),
+        ...clearCarried(takenFrom),
       ]);
       return outcome.result;
     },
@@ -557,17 +588,21 @@ export function createTogavsuAutosave(
         return;
       }
       let draft: unknown = null;
+      let carries: string[] = [];
       if (doc.has_draft) {
         try {
           const found = await api.getDraft(doc.id);
           draft = parseDraft(found?.draft ?? null);
+          carries = parseDraftCarries(found?.draft ?? null).filter((id) => id !== doc.id);
         } catch (error) {
           warn(`RaioPDF could not read your autosaved edits: ${describe(error)}`);
         }
       }
       const state = entry(doc.id);
       state.workingDirty = dirty;
-      state.sentDraft = draft === null ? null : serializeDraft(draft);
+      // The work it carried on before the reload is still cleared once it is saved or discarded.
+      state.takenFrom = [...new Set([...state.takenFrom, ...carries])];
+      state.sentDraft = draft === null && carries.length === 0 ? null : serializeDraft(draft, carries);
       if (draft === null && !dirty) {
         return;
       }
@@ -597,10 +632,14 @@ const BYTES_KEY = "$bytes";
 
 /**
  * JSON for a draft, with `Uint8Array` values (image stamps, signatures) as
- * `{"$bytes": "<base64>"}` and `Set` values as arrays.
+ * `{"$bytes": "<base64>"}` and `Set` values as arrays. `carries` lists the
+ * workspace documents whose autosaved work this document carries on.
  */
-export function serializeDraft(value: unknown): string {
-  return JSON.stringify({ version: AUTOSAVE_DRAFT_VERSION, value }, (_key, entry: unknown) => {
+export function serializeDraft(value: unknown, carries: readonly string[] = []): string {
+  const envelope = carries.length > 0
+    ? { version: AUTOSAVE_DRAFT_VERSION, value, carries: [...carries] }
+    : { version: AUTOSAVE_DRAFT_VERSION, value };
+  return JSON.stringify(envelope, (_key, entry: unknown) => {
     if (entry instanceof Uint8Array) {
       return { [BYTES_KEY]: bytesToBase64(entry) };
     }
@@ -618,6 +657,16 @@ export function parseDraft(stored: unknown): unknown {
     return null;
   }
   return revive((parsed as { value?: unknown }).value ?? null);
+}
+
+/** The workspace documents a draft says its document carries on, from what `serializeDraft` wrote. */
+export function parseDraftCarries(stored: unknown): string[] {
+  const parsed = typeof stored === "string" ? (JSON.parse(stored) as unknown) : stored;
+  if (!parsed || typeof parsed !== "object" || (parsed as { version?: unknown }).version !== AUTOSAVE_DRAFT_VERSION) {
+    return [];
+  }
+  const carries = (parsed as { carries?: unknown }).carries;
+  return Array.isArray(carries) ? carries.filter((id): id is string => typeof id === "string" && id.length > 0) : [];
 }
 
 function revive(value: unknown): unknown {

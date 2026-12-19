@@ -2693,6 +2693,16 @@ export function App() {
     setAutosaveKey,
   ]);
 
+  // Togavsu: autosave never removes work a closed copy carried on from a
+  // document that is open in another tab.
+  useEffect(() => {
+    togavsuHostOrNull()?.autosave.setOpenDocuments(
+      documentTabs
+        .map((tab) => currentAutosaveKey(tab.document))
+        .filter((key): key is string => key !== null),
+    );
+  }, [documentTabs]);
+
   const selectEditTool = useCallback(
     (toolId: EditToolId) => {
       if (toolId !== "select" && activeTextEdit && textEdit.pendingOps.length > 0) {

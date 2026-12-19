@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bodyJson, createFakeFetch, errorResponse, jsonResponse, type Route } from "./fakeModuleApi";
 import { CONTEXT_HEADER, createTogavsuApi } from "./togavsuApi";
-import { createTogavsuAutosave, parseDraft, serializeDraft } from "./togavsuAutosave";
+import { createTogavsuAutosave, parseDraft, parseDraftCarries, serializeDraft } from "./togavsuAutosave";
 
 const TOKEN = "ctx-autosave";
 const DOC = { id: "doc-1", name: "Motion.pdf", size: 10, matter_id: "m-1", file_id: "f-1", version_id: "v-1", attorney_only: false };
@@ -331,6 +331,63 @@ describe("togavsu autosave", () => {
     expect(sent()).toContain("GET /m/pdf/api/documents/doc-2");
   });
 
+  it("keeps the documents a copy carries on with its draft, so they are cleared after a reload too", async () => {
+    let stored: string | null = null;
+    const routes: Record<string, Route> = {
+      "PUT /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: true }),
+      "DELETE /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ id: "doc-1", has_draft: false }),
+      // After the reload the new controller asks the module what doc-1 holds.
+      "GET /m/pdf/api/documents/doc-1": () => jsonResponse({ ...DOC, dirty: false, has_draft: true }),
+      "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-1" }),
+      "PUT /m/pdf/api/uploads/u-1": () => jsonResponse({ upload_id: "u-1" }),
+      "POST /m/pdf/api/uploads/u-1/finish": () => jsonResponse({ ...DOC, id: "copy-doc", file_id: null }),
+      "PUT /m/pdf/api/documents/copy-doc/working": () => jsonResponse({ ...DOC, id: "copy-doc", dirty: true }),
+      "PUT /m/pdf/api/documents/copy-doc/draft": (request) => {
+        stored = new TextDecoder().decode(request.body!);
+        return jsonResponse({ id: "copy-doc", has_draft: true });
+      },
+      "GET /m/pdf/api/documents/copy-doc/draft": () => jsonResponse({ draft: stored === null ? null : JSON.parse(stored) as unknown, updated_at: null }),
+    };
+    const first = setup(routes);
+    first.autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+    await vi.runAllTimersAsync();
+    const key = first.autosave.newCopy("Merged.pdf", ["doc-1"]);
+    first.autosave.update(key, { draft: null, bytes: new Uint8Array([37, 80, 68, 70]), unsaved: true });
+    await vi.runAllTimersAsync();
+    // With no edits of its own, the copy's draft holds only what it carries on.
+    expect(parseDraft(stored)).toBeNull();
+    expect(parseDraftCarries(stored)).toEqual(["doc-1"]);
+    first.autosave.dispose();
+
+    // The frame comes back: a new controller opens the copy again and saves it.
+    const second = setup(routes);
+    await second.autosave.noteOpened({ ...DOC, id: "copy-doc", file_id: null, dirty: true, has_draft: true });
+    await expect(second.autosave.saving("copy-doc", async (id) => ({ result: "ok", documentId: id! }))).resolves.toBe("ok");
+    await vi.runAllTimersAsync();
+    expect(second.sent()).toContain("DELETE /m/pdf/api/documents/doc-1/draft");
+  });
+
+  it("never removes the work a copy carried on from a document open in another tab", async () => {
+    const { autosave, sent } = setup({
+      "POST /m/pdf/api/uploads": () => jsonResponse({ upload_id: "u-1" }),
+      "PUT /m/pdf/api/uploads/u-1": () => jsonResponse({ upload_id: "u-1" }),
+      "POST /m/pdf/api/uploads/u-1/finish": () => jsonResponse({ ...DOC, id: "copy-doc", file_id: null }),
+      "PUT /m/pdf/api/documents/copy-doc/working": () => jsonResponse({ ...DOC, id: "copy-doc", dirty: true }),
+      "PUT /m/pdf/api/documents/copy-doc/draft": () => jsonResponse({ id: "copy-doc", has_draft: true }),
+      "DELETE /m/pdf/api/documents/copy-doc": () => jsonResponse({ id: "copy-doc", closed: true }),
+    });
+    autosave.update("doc-1", { draft: { n: 1 }, bytes: null });
+    await vi.runAllTimersAsync();
+    const key = autosave.newCopy("Merged.pdf", ["doc-1"]);
+    autosave.update(key, { draft: null, bytes: new Uint8Array([37, 80, 68, 70]), unsaved: true });
+    await vi.runAllTimersAsync();
+    // doc-1 is open again in a tab of its own (after a reload, say).
+    autosave.setOpenDocuments(["doc-1", key]);
+    await autosave.discard(key);
+    expect(sent()).toContain("DELETE /m/pdf/api/documents/copy-doc");
+    expect(sent()).not.toContain("DELETE /m/pdf/api/documents/doc-1/draft");
+  });
+
   it("keeps trying to remove discarded work until it goes", async () => {
     let failures = 2;
     const { autosave, sent } = setup({
@@ -370,5 +427,7 @@ describe("togavsu autosave", () => {
     expect(parsed.ids).toEqual(["a", "b"]);
     expect(parsed.nested).toEqual([{ text: "x" }]);
     expect(parseDraft({ version: 99, value: {} })).toBeNull();
+    expect(parseDraftCarries(serializeDraft(value, ["doc-1"]))).toEqual(["doc-1"]);
+    expect(parseDraftCarries(serializeDraft(value))).toEqual([]);
   });
 });
