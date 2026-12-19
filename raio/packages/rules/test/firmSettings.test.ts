@@ -18,6 +18,7 @@ import {
   validateEffectivePack,
   type DocumentFacts,
   type FirmOverride,
+  type JurisdictionPack,
   type PackManifest,
 } from "../src/index";
 import { validateJurisdictionPack } from "../src/packLoader";
@@ -502,6 +503,25 @@ describe("copyPackAsFirmPack", () => {
     // A firm pack takes firm values of its own.
     const tuned = applyFirmOverrides(result.pack, [change("/maxFileBytes", 5.5 * MB)]);
     expect(tuned.ok && tuned.pack.maxFileBytes).toBe(5.5 * MB);
+  });
+
+  it("copies an effective pack without the firm-setting citations it carried", () => {
+    const effective = applyFirmOverrides(base, [change("/maxFileBytes", 6 * MB), change("/ocr/stance", "required")]);
+    expect(effective.ok).toBe(true);
+    if (!effective.ok) return;
+    expect(JSON.stringify(effective.pack)).toContain("Firm setting");
+
+    const copy = copyPackAsFirmPack(effective.pack, [], { id: "testcounty-circuit", name: "Testcounty Circuit Court" });
+    expect(copy.ok).toBe(true);
+    if (!copy.ok) return;
+    // The values come along; the citations and marks don't.
+    expect(copy.pack).toMatchObject({ maxFileBytes: 6 * MB, ocr: { stance: "required" } });
+    expect(JSON.stringify(copy.pack)).not.toContain("Firm setting");
+    const authority = (pack: JurisdictionPack, id: string) => pack.constraints.find((constraint) => constraint.id === id)!.authority;
+    expect(authority(copy.pack, "file-size")).toBe(authority(base, "file-size"));
+    expect(copy.pack.ocr.authority).toBe(base.ocr.authority);
+    // Failure path: preflight on the copy cites no firm setting.
+    expect(JSON.stringify(preflight(facts, copy.pack))).not.toContain("Firm setting");
   });
 
   it.each([

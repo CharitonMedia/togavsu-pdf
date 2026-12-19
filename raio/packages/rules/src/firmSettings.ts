@@ -310,7 +310,9 @@ export function copyPackAsFirmPack(
     return { ok: false, errors };
   }
 
-  const merged = mergeOverrides(base, overrides);
+  // Togavsu: an effective pack's authorities carry its firm-setting citations; the
+  // copy keeps its values but none of those citations, which it has no marks for.
+  const merged = mergeOverrides(withoutFirmCitations(base), overrides);
 
   if (!merged.ok) {
     return merged;
@@ -693,6 +695,37 @@ function citeFirmSettings(pack: JurisdictionPack, marks: readonly FirmSettingMar
   }
 
   return { ...(cited as unknown as JurisdictionPack), firmSettings: marks.map((mark) => ({ ...mark })) };
+}
+
+/**
+ * Togavsu: an effective pack with the firm-setting citations citeFirmSettings
+ * added to its constraint and policy authorities taken out again (a policy
+ * authority that was only a citation goes), and no marks. A plain pack comes
+ * back unchanged.
+ */
+function withoutFirmCitations(pack: JurisdictionPack): JurisdictionPack {
+  const marks = (pack as { firmSettings?: readonly { citation?: unknown }[] }).firmSettings ?? [];
+  const citations = [...new Set(marks.map((mark) => mark.citation).filter((citation): citation is string => typeof citation === "string"))];
+  if (citations.length === 0) {
+    return pack;
+  }
+  const plain = cloneJson(pack) as unknown as Record<string, unknown>;
+  delete plain.firmSettings;
+  const strip = (authority: string) => citations.reduce((text, citation) => text.split(`; ${citation}`).join(""), authority);
+  for (const constraint of (plain.constraints as { authority: string }[] | undefined) ?? []) {
+    constraint.authority = strip(constraint.authority);
+  }
+  for (const policyKey of Object.keys(POLICY_KEYS)) {
+    const policy = plain[policyKey] as { authority?: string } | undefined;
+    if (policy && typeof policy.authority === "string") {
+      if (citations.includes(policy.authority)) {
+        delete policy.authority;
+      } else {
+        policy.authority = strip(policy.authority);
+      }
+    }
+  }
+  return plain as unknown as JurisdictionPack;
 }
 
 /** The id of the constraint a "/constraints/-" value adds, or null for any other value. */
