@@ -465,7 +465,7 @@ func (s *Server) pathOpJob(w http.ResponseWriter, r *http.Request, v viewer, op,
 		if err := os.MkdirAll(s.jobOut(j.ID), dirMode); err != nil {
 			return nil, err
 		}
-		s.pushLimits(ctx, s.settings(ctx))
+		s.pushFirmLimits(ctx)
 		res, err := s.runJobCall(ctx, j, "/ops/"+op, m)
 		if err != nil {
 			return nil, err
@@ -595,7 +595,7 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 		}
 		m := in.(map[string]any)
 		m["output_dir"] = out
-		s.pushLimits(ctx, s.settings(ctx))
+		s.pushFirmLimits(ctx)
 		res, err := s.runJobCall(ctx, j, "/ops/"+cmd, m)
 		if err != nil {
 			return nil, err

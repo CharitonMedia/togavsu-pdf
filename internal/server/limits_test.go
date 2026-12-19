@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -80,7 +81,9 @@ func TestEngineCallsReachAServerdThatHasTheFirmLimits(t *testing.T) {
 		defer mu.Unlock()
 		return fake.URL, token, nil
 	}}
-	s, err := New(Config{Serverd: client, WorkRoot: t.TempDir(), NoBackground: true})
+	core := httptest.NewServer(&fakeCore{})
+	defer core.Close()
+	s, err := New(Config{Serverd: client, Core: core.URL, WorkRoot: t.TempDir(), NoBackground: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,5 +114,56 @@ func TestEngineCallsReachAServerdThatHasTheFirmLimits(t *testing.T) {
 	proxy()
 	if got := seen(); len(got) != 5 || got[3] != "/config" || got[4] != "/engine/api/v1/info/status" {
 		t.Fatalf("calls %v, want /config again for the new process", got)
+	}
+}
+
+// When the settings can't be read, an engine call sends no limits (rather than the
+// shipped defaults as the firm's) and the next call tries again; once they can be read,
+// the firm's limits go.
+func TestEngineLimitsWaitForSettingsThatCanBeRead(t *testing.T) {
+	var mu sync.Mutex
+	var configs []map[string]int
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/config" {
+			var c map[string]int
+			_ = json.NewDecoder(r.Body).Decode(&c)
+			mu.Lock()
+			configs = append(configs, c)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer fake.Close()
+	client := &serverd.Client{Endpoint: func(context.Context) (string, string, error) { return fake.URL, "process", nil }}
+	firm := &fakeCore{settingsDown: true, settings: []map[string]any{{"key": "engine_max_heap_mb", "value": "3072"}}}
+	core := httptest.NewServer(firm)
+	defer core.Close()
+	s, err := New(Config{Serverd: client, Core: core.URL, WorkRoot: t.TempDir(), NoBackground: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sent := func() []map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]map[string]int(nil), configs...)
+	}
+
+	s.ensureLimits(t.Context())
+	if got := sent(); len(got) != 0 {
+		t.Fatalf("limits sent with the settings unread: %v", got)
+	}
+	firm.mu.Lock()
+	firm.settingsDown = false
+	firm.mu.Unlock()
+	s.ensureLimits(t.Context())
+	s.ensureLimits(t.Context())
+	got := sent()
+	if len(got) != 1 {
+		t.Fatalf("limits sent %d times once the settings could be read, want 1: %v", len(got), got)
+	}
+	if heap := got[0]["engine_max_heap_mb"]; heap != 3072 {
+		t.Fatalf("sent heap %d MB, want the firm's 3072", heap)
 	}
 }

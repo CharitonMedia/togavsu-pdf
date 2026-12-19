@@ -150,8 +150,20 @@ func (s *Server) ensureLimits(ctx context.Context) {
 	current := s.lastLimits != nil && s.limitsInstance == base+" "+token
 	s.cfgMu.Unlock()
 	if !current {
-		s.pushLimits(ctx, s.settings(ctx))
+		s.pushFirmLimits(ctx)
 	}
+}
+
+// pushFirmLimits reads the firm's settings and sends its engine limits. When the core
+// can't answer it sends nothing, so the next engine call or job tries again instead of
+// the shipped defaults standing as the firm's limits.
+func (s *Server) pushFirmLimits(ctx context.Context) {
+	st, err := s.readSettings(ctx)
+	if err != nil {
+		s.logf("pdf: engine limits not sent, settings unread: %v", err)
+		return
+	}
+	s.pushLimits(ctx, st)
 }
 
 // settingView is one setting on the admin settings page and in getSettings.
@@ -252,8 +264,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
-	st := s.settings(r.Context())
-	s.pushLimits(r.Context(), st)
+	s.pushFirmLimits(r.Context())
 	s.jobs.wake()
 	views, err = s.settingViews(r.Context())
 	if err != nil {
