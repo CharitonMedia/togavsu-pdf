@@ -114,6 +114,9 @@ What we changed
              and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2
              and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
              v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
+  raio/engine/, raio/installer/ and raio/.github/workflows/  Engine builds and desktop
+             installers verify the overrides hash in the JAR's .source file. Desktop
+             workflow cache keys include the overrides file.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
   raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
              module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when

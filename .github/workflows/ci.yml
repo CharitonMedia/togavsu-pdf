@@ -48,6 +48,8 @@ jobs:
       # AGENTS.md, Hygiene: scratch images, containers and volumes are named claude-pdf-*.
       - name: Scratch Docker names use the claude-pdf- prefix
         run: bash scripts/ci/check-scratch-names.sh
+      - name: Stirling engine overrides invalidate a cached JAR
+        run: bash scripts/ci/check-engine-dist.sh
       - id: parts
         run: |
           set -euo pipefail
