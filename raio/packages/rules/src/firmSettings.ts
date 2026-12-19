@@ -190,9 +190,14 @@ export function resetFirmValue(
     return { ok: false, errors: [{ pointer, reason: errorMessage(error) }] };
   }
 
+  // Togavsu: a constraint may be named by its index or its id; both name the same
+  // firm value, so reset matches the constraint, not the spelling.
+  const all = mergeOverrides(base, overrides);
+  const reference = (all.ok ? all.pack : base) as unknown as Record<string, unknown>;
   const target = safeTokens(pointer);
+  const targetKey = formatJsonPointer(canonicalTokens(reference, target));
   const remaining = overrides.filter((override) => {
-    if (override.pointer === pointer) {
+    if (override.pointer === pointer || formatJsonPointer(canonicalTokens(reference, safeTokens(override.pointer))) === targetKey) {
       return false;
     }
 
@@ -450,18 +455,19 @@ function mergeOverrides(base: JurisdictionPack, overrides: readonly FirmOverride
     // (/constraints/<id>), so two additions are both disclosed and cited and can
     // be reset one at a time.
     const markPointer = appendedId === null ? override.pointer : formatJsonPointer(["constraints", appendedId]);
-    marksByPointer.delete(markPointer);
-    // Togavsu: a value written over a whole object replaces the earlier firm values
-    // inside it, so their marks go too (they would show and cite values no longer in
-    // effect).
-    const markTokens = safeTokens(markPointer);
+    // Togavsu: marks are keyed by the field they change, a constraint by its id
+    // however the pointer names it, so a later value replaces the mark of an
+    // earlier one at the same field, and a value written over a whole object
+    // replaces the marks of the earlier firm values inside it (they would show and
+    // cite values no longer in effect).
+    const markTokens = canonicalTokens(working, safeTokens(markPointer));
     for (const earlier of [...marksByPointer.keys()]) {
       const earlierTokens = safeTokens(earlier);
-      if (earlierTokens.length > markTokens.length && markTokens.every((token, at) => earlierTokens[at] === token)) {
+      if (earlierTokens.length >= markTokens.length && markTokens.every((token, at) => earlierTokens[at] === token)) {
         marksByPointer.delete(earlier);
       }
     }
-    marksByPointer.set(markPointer, {
+    marksByPointer.set(formatJsonPointer(markTokens), {
       pointer: markPointer,
       value: cloneJson(override.value),
       ...(bundled.found ? { bundledValue: cloneJson(bundled.value) } : {}),
@@ -700,6 +706,22 @@ function syncPolicyAuthorities(working: Record<string, unknown>, overrides: read
 
 function appendCitation(authority: string, citation: string): string {
   return authority.includes(citation) ? authority : `${authority}; ${citation}`;
+}
+
+/**
+ * Togavsu: the pointer's tokens with a constraint named by its index in `pack`
+ * named by its id instead, so both spellings of one firm value compare equal.
+ */
+function canonicalTokens(pack: unknown, tokens: readonly string[]): string[] {
+  const out = [...tokens];
+  if (out[0] === "constraints" && out.length >= 2 && /^(0|[1-9]\d*)$/u.test(out[1]!)) {
+    const constraints = (pack as { constraints?: unknown } | null)?.constraints;
+    const id = Array.isArray(constraints) ? (constraints[Number(out[1])] as { id?: unknown } | undefined)?.id : undefined;
+    if (typeof id === "string") {
+      out[1] = id;
+    }
+  }
+  return out;
 }
 
 function resolveConstraint(constraints: readonly ConstraintEntry[], token: string): ConstraintEntry | undefined {

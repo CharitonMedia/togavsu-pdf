@@ -374,6 +374,34 @@ describe("resetFirmValue", () => {
     expect(result.pack.constraints.find((c) => c.id === "file-size")?.authority).not.toContain("Firm setting");
   });
 
+  it("resets a constraint's value whether it was set by index or by id", () => {
+    const bundled = base.constraints.find((constraint) => constraint.id === "page-size-orientation")!.authority;
+    const overrides = [
+      change("/constraints/0/authority", "Testcounty Rule 1", "2026-12-01"),
+      change("/constraints/page-size-orientation/authority", "Testcounty Rule 2"),
+      change("/constraints/file-size/authority", "Testcounty Rule 3"),
+    ];
+    const merged = applyFirmOverrides(base, overrides);
+    expect(merged.ok).toBe(true);
+    if (!merged.ok) return;
+    // One field, one mark: the later value's.
+    expect(merged.pack.firmSettings.map((mark) => mark.pointer)).toEqual([
+      "/constraints/page-size-orientation/authority",
+      "/constraints/file-size/authority",
+    ]);
+
+    for (const pointer of ["/constraints/page-size-orientation/authority", "/constraints/0/authority"]) {
+      const result = resetFirmValue(base, overrides, pointer);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.removed).toBe(true);
+      expect(result.overrides).toEqual([overrides[2]]);
+      expect(result.pack.constraints.find((constraint) => constraint.id === "page-size-orientation")!.authority).toBe(bundled);
+      // Failure path: the other constraint's firm value stays.
+      expect(result.pack.constraints.find((constraint) => constraint.id === "file-size")!.authority).toContain("Testcounty Rule 3");
+    }
+  });
+
   it("reports nothing removed for a pointer with no firm value", () => {
     const result = resetFirmValue(base, [], "/maxFileBytes");
     expect(result.ok && result.removed).toBe(false);

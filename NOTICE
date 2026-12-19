@@ -27,7 +27,8 @@ What we changed
       JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack;
       each added constraint is its own firm value; a policy and the constraint that
       backs it share a firm-set authority; a value set over a whole object drops the
-      marks of earlier firm values inside it);
+      marks of earlier firm values inside it; a constraint's value set by index or by
+      id is one firm value for marks and reset);
       a host-set default pack id (registry.ts); the clerk stamp check now names each
       pack's own reserved area (preflight.ts); tests extended for the new packs.
     apps/ui: packs read from one store a host can fill with effective firm packs and
