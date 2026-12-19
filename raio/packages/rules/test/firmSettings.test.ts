@@ -446,6 +446,29 @@ describe("resetFirmValue", () => {
     expect(alone.pack.ocr.stance).toBe(base.ocr.stance);
   });
 
+  it("resets an object together with the firm values set inside it", () => {
+    const overrides = [
+      change("/ocr", { ...base.ocr, stance: "required" }, "2026-12-01"),
+      change("/ocr/stance", "accepted"),
+      change("/constraints/0/authority", "Testcounty Rule 1"),
+      change("/maxFileBytes", 6 * MB),
+    ];
+    const ocr = resetFirmValue(base, overrides, "/ocr");
+    expect(ocr.ok).toBe(true);
+    if (!ocr.ok) return;
+    expect(ocr.pack.ocr).toEqual(base.ocr);
+    expect(ocr.overrides).toEqual([overrides[2], overrides[3]]);
+
+    // A constraint named by its id takes the values set by its index with it.
+    const constraint = resetFirmValue(base, overrides, "/constraints/page-size-orientation");
+    expect(constraint.ok).toBe(true);
+    if (!constraint.ok) return;
+    expect(constraint.pack.constraints[0]!.authority).toBe(base.constraints[0]!.authority);
+    // Failure path: values outside the reset object stay.
+    expect(constraint.overrides).toEqual([overrides[0], overrides[1], overrides[3]]);
+    expect(constraint.pack.maxFileBytes).toBe(6 * MB);
+  });
+
   it("reports nothing removed for a pointer with no firm value", () => {
     const result = resetFirmValue(base, [], "/maxFileBytes");
     expect(result.ok && result.removed).toBe(false);

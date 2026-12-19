@@ -176,7 +176,8 @@ export function applyFirmOverrides(
 
 /**
  * Reset one firm value to the bundled one: drops every override at that
- * pointer and merges the rest again. Refused (nothing changes) when the
+ * pointer or inside it, sets the bundled value inside any override of an
+ * object that holds it, and merges the rest again. Refused (nothing changes) when the
  * remaining overrides no longer validate against the base pack.
  */
 export function resetFirmValue(
@@ -196,8 +197,15 @@ export function resetFirmValue(
   const reference = (all.ok ? all.pack : base) as unknown as Record<string, unknown>;
   const target = safeTokens(pointer);
   const targetKey = formatJsonPointer(canonicalTokens(reference, target));
+  const targetTokens = canonicalTokens(reference, target);
   const remaining = overrides.filter((override) => {
     if (override.pointer === pointer || formatJsonPointer(canonicalTokens(reference, safeTokens(override.pointer))) === targetKey) {
+      return false;
+    }
+    // Togavsu: a firm value inside the object being reset (/ocr/stance under /ocr)
+    // goes with it, so the whole object is the bundled one again.
+    const tokens = canonicalTokens(reference, safeTokens(override.pointer));
+    if (targetTokens.length > 0 && tokens.length > targetTokens.length && targetTokens.every((token, at) => tokens[at] === token)) {
       return false;
     }
 
@@ -209,7 +217,7 @@ export function resetFirmValue(
   // Togavsu: an override of an object that holds the field (/ocr over /ocr/stance)
   // also supplies the field; it keeps its other values and takes the bundled value
   // for this one, so the reset restores what the bundled pack says.
-  const canonicalTarget = canonicalTokens(reference, target);
+  const canonicalTarget = targetTokens;
   let rewritten = false;
   const restored = remaining.map((override) => {
     const tokens = canonicalTokens(reference, safeTokens(override.pointer));

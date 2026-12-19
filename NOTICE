@@ -29,7 +29,8 @@ What we changed
       backs it share a firm-set authority; a value set over a whole object drops the
       marks of earlier firm values inside it; a constraint's value set by index or by
       id is one firm value for marks and reset; resetting a field also restores it inside
-      a firm value set over its whole object);
+      a firm value set over its whole object, and resetting an object also drops the
+      firm values set inside it);
       a host-set default pack id (registry.ts); the clerk stamp check now names each
       pack's own reserved area, and a check whose constraint label the firm set shows that
       label (preflight.ts); tests extended for the new packs.
