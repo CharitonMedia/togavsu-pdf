@@ -14,7 +14,7 @@ What the web host adapter in `raio/apps/ui/src/lib/host/` calls. All paths are u
 ## Matters and files (pickers)
 
 - `GET /matters?query=` → matters the viewer can see: `[{"id", "number", "name"}]`
-- `GET /matters/{matter_id}/files?type=pdf` → `[{"file_id", "version_id", "name", "size", "attorney_only", "updated_at"}]`
+- `GET /matters/{matter_id}/files?type=pdf` → `[{"file_id", "version_id", "name", "size", "attorney_only", "updated_at"}]`. `type` is optional: `type=pdf` lists the PDFs (Open, Add files, folder scan); with no `type` the list holds every file on the matter the viewer can see (the "Continue from prior production" picker, which needs package ZIPs and manifests).
 
 ## Documents
 
@@ -65,4 +65,5 @@ Shapes (the TypeScript side lives in `raio/packages/rules/src/firmSettings.ts` a
 - The effective pack (`GET /packs/{id}`) is the pack JSON (schemaVersion 2) with firm values merged, plus `"firmSettings": [{"pointer", "value", "bundledValue"?, "changedBy", "changedAt", "citation", "checkIds"}]`. `citation` is `Firm setting (changed by <name> on <date>)`; it is also appended (after `; `) to the `authority` of every constraint and policy the value feeds, so preflight and Prepare for Filing cite it with no other change. `checkIds` lists the preflight checks, constraints and prep steps that read the value. A bundled pack is merged only after its integrity check passes.
 - `POST /packs` (copy into a firm pack) takes `{"from", "id", "name"}`; the id is 2 to 63 lowercase letters, digits or hyphens and may not match a bundled or firm pack. The copy holds plain values (firm values of the source included, no marks or citations).
 - `GET /packs` answers a list whose entries carry `"id"`; the UI then reads each `GET /packs/{id}`. The module's default pack (setting `default_pack`) is passed to the UI at startup (`installHostCourtPacks({packs, defaultPackId})`).
+- `GET /config` → `{"default_pack": "<pack id>"}`: the module settings the UI reads at startup. The UI loads `/config`, `/packs` and each `/packs/{id}` before the app renders. If any of them fails, or the host's packs don't pass the pack loader, the UI keeps RaioPDF's bundled packs and logs a warning (no token in it).
 - `GET /templates` answers serverd's list as is: `[{"court", "name", "doctypes", "fields"}]`. A render failure answers 4xx with Typst's message in `error.message`; the UI shows it in plain words. The UI reads the rendered bytes from `GET /documents/{id}/content`.
