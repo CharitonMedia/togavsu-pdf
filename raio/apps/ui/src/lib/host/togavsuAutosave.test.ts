@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe("togavsu autosave", () => {
-  it("sends new bytes and the draft once, a short while after the last change", async () => {
+  it("sends new bytes and the draft once, a short while after the first change", async () => {
     const { autosave, requests, sent } = setup();
     const bytes = new Uint8Array([37, 80, 68, 70, 1]);
     autosave.update("doc-1", { draft: { n: 1 }, bytes: null });

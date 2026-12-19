@@ -8,6 +8,8 @@ import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./smoke-togavsu",
   testMatch: "**/*.smoke.ts",
+  // Togavsu: steps print as they finish, so a CI log shows how far a test got.
+  reporter: [["list", { printSteps: true }]],
   timeout: 0,
   expect: {
     timeout: 0,

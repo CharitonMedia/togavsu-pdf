@@ -55,6 +55,8 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
   const recordConsole = (message: ConsoleMessage) => {
     if (message.type() === "error" || message.type() === "warning") {
       consoleLines.push(`${message.type()}: ${message.text()}`);
+      // Printed as it happens, so a CI log shows it even while a step waits.
+      console.log(`[module console] ${message.type()}: ${message.text()}`);
     }
   };
   page.on("console", recordConsole);
@@ -80,44 +82,54 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
 
   // Opens the startup document (?doc=) and renders page 1 with text.
   const app = page.frameLocator("iframe#module");
-  await expect(app.getByRole("button", { name: "Page 1", exact: true })).toBeVisible();
   const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
-  await expect(canvas).toBeVisible();
-  await expect.poll(() => canvasHasInk(frame)).toBe(true);
+  await test.step("open and render", async () => {
+    await expect(app.getByRole("button", { name: "Page 1", exact: true })).toBeVisible();
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => canvasHasInk(frame)).toBe(true);
+  });
 
   // Adds a comment annotation.
-  const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
-  await expect(toolbar).toBeVisible();
-  await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
-  await clickAt(page, canvas, 0.6, 0.4);
-  await app.getByLabel("Comment text").fill("Check exhibit reference");
-  await app.getByRole("button", { name: "Save Note" }).click();
-  await expect(app.locator(".edit-layer__comment-pin")).toHaveCount(1);
+  await test.step("comment", async () => {
+    const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
+    await expect(toolbar).toBeVisible();
+    await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
+    await clickAt(page, canvas, 0.6, 0.4);
+    await app.getByLabel("Comment text").fill("Check exhibit reference");
+    await app.getByRole("button", { name: "Save Note" }).click();
+    await expect(app.locator(".edit-layer__comment-pin")).toHaveCount(1);
+  });
 
   // Saves: a new version of the matter file, through the module API.
-  await app.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => server.state.saves.length).toBe(1);
-  await expect(app.getByLabel("Unsaved changes")).toBeHidden();
-  await expectPdfComment(server.state.saves[0]!, "Check exhibit reference");
+  await test.step("save", async () => {
+    await app.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.state.saves.length).toBe(1);
+  });
+  await test.step("saved and clean", async () => {
+    await expect(app.getByLabel("Unsaved changes")).toBeHidden();
+    await expectPdfComment(server.state.saves[0]!, "Check exhibit reference");
+  });
 
-  // A preference change writes through to the module (no browser storage).
-  await app.getByRole("menuitem", { name: "File" }).click();
-  await app.getByRole("menuitem", { name: "Settings..." }).click();
-  const settings = app.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("switch", { name: "Enable experimental features" }).click();
-  await expect.poll(() => server.state.prefWrites).toContain("raiopdf.uiPreferences.v1");
-  expect(server.state.prefs.get("raiopdf.uiPreferences.v1")).toContain("experimentalFeaturesEnabled");
-  // The firm's effective packs and the module's default pack came from the host.
-  const jurisdiction = settings.getByRole("combobox", { name: /Default jurisdiction/ });
-  await expect(jurisdiction).toHaveValue("testcounty-circuit");
-  await expect(jurisdiction.locator("option")).toHaveText([
-    "Missouri - Missouri eFiling System",
-    "Missouri - Testcounty Circuit Clerk",
-  ]);
-  // Desktop-only settings are hidden in the module.
-  await expect(settings.getByText("Update checks")).toHaveCount(0);
-  await expect(settings.getByText("Word integration")).toHaveCount(0);
-  await expect(settings.getByText("RaioPDF in Togavsu", { exact: false })).toBeVisible();
+  await test.step("settings", async () => {
+    // A preference change writes through to the module (no browser storage).
+    await app.getByRole("menuitem", { name: "File" }).click();
+    await app.getByRole("menuitem", { name: "Settings..." }).click();
+    const settings = app.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("switch", { name: "Enable experimental features" }).click();
+    await expect.poll(() => server.state.prefWrites).toContain("raiopdf.uiPreferences.v1");
+    expect(server.state.prefs.get("raiopdf.uiPreferences.v1")).toContain("experimentalFeaturesEnabled");
+    // The firm's effective packs and the module's default pack came from the host.
+    const jurisdiction = settings.getByRole("combobox", { name: /Default jurisdiction/ });
+    await expect(jurisdiction).toHaveValue("testcounty-circuit");
+    await expect(jurisdiction.locator("option")).toHaveText([
+      "Missouri - Missouri eFiling System",
+      "Missouri - Testcounty Circuit Clerk",
+    ]);
+    // Desktop-only settings are hidden in the module.
+    await expect(settings.getByText("Update checks")).toHaveCount(0);
+    await expect(settings.getByText("Word integration")).toHaveCount(0);
+    await expect(settings.getByText("RaioPDF in Togavsu", { exact: false })).toBeVisible();
+  });
 
   // Every API request carried the context token, and none put it in a URL.
   expect(server.state.missingToken).toEqual([]);
@@ -141,40 +153,61 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
 // The frame can't show a leave-page prompt (no allow-modals), so unsaved edits
 // are autosaved to the module and come back when the document is opened again.
 test("keeps unsaved edits when the frame goes away and restores them", async ({ page }) => {
-  await page.goto(`${server.origin}/`);
-  const frame = await moduleFrame(page);
+  const consoleLines: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") {
+      consoleLines.push(`${message.type()}: ${message.text()}`);
+      // Printed as it happens, so a CI log shows it even while a step waits.
+      console.log(`[module console] ${message.type()}: ${message.text()}`);
+    }
+  });
+  page.on("pageerror", (error) => console.log(`[module pageerror] ${error.message}`));
   const app = page.frameLocator("iframe#module");
   const canvas = app.locator('[data-testid="pdf-page-canvas"]').first();
-  await expect(canvas).toBeVisible();
-  await expect.poll(() => canvasHasInk(frame)).toBe(true);
   const pins = app.locator(".edit-layer__comment-pin");
-  const before = await pins.count();
+  let before = 0;
+  let saves = 0;
 
-  const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
-  await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
-  await clickAt(page, canvas, 0.3, 0.6);
-  await app.getByLabel("Comment text").fill("Ask Avery Sample about page 2");
-  await app.getByRole("button", { name: "Save Note" }).click();
-  await expect(pins).toHaveCount(before + 1);
+  await test.step("open the document", async () => {
+    await page.goto(`${server.origin}/`);
+    const frame = await moduleFrame(page);
+    await expect(canvas).toBeVisible();
+    await expect.poll(() => canvasHasInk(frame)).toBe(true);
+    before = await pins.count();
+  });
 
-  // Autosave sends the pending comment to the module without saving a version.
-  const saves = server.state.saves.length;
-  await expect.poll(() => server.state.draft ?? "").toContain("Ask Avery Sample about page 2");
-  expect(server.state.saves.length).toBe(saves);
+  await test.step("add a comment", async () => {
+    const toolbar = app.getByRole("toolbar", { name: "Markup tools" });
+    await toolbar.getByRole("button", { name: "Comment", exact: true }).click();
+    await clickAt(page, canvas, 0.3, 0.6);
+    await app.getByLabel("Comment text").fill("Ask Avery Sample about page 2");
+    await app.getByRole("button", { name: "Save Note" }).click();
+    await expect(pins).toHaveCount(before + 1);
+  });
 
-  // The frame goes away and comes back: the comment is restored, and the person is told.
-  await page.reload();
-  await moduleFrame(page);
-  await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
-  await expect(pins).toHaveCount(before + 1);
-  await expect(app.getByLabel("Unsaved changes")).toBeVisible();
+  await test.step("autosave sends the pending comment without saving a version", async () => {
+    saves = server.state.saves.length;
+    await expect.poll(() => server.state.draft ?? "").toContain("Ask Avery Sample about page 2");
+    expect(server.state.saves.length).toBe(saves);
+  });
 
-  // Saving writes it to the matter file and clears the draft.
-  await app.getByRole("button", { name: "Save", exact: true }).click();
-  await expect.poll(() => server.state.saves.length).toBe(saves + 1);
-  await expectPdfComment(server.state.saves.at(-1)!, "Ask Avery Sample about page 2");
-  await expect.poll(() => server.state.draft).toBeNull();
+  await test.step("the frame comes back and the comment is restored", async () => {
+    await page.reload();
+    await moduleFrame(page);
+    await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
+    await expect(pins).toHaveCount(before + 1);
+    await expect(app.getByLabel("Unsaved changes")).toBeVisible();
+  });
+
+  await test.step("saving writes it to the matter file and clears the draft", async () => {
+    await app.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.state.saves.length).toBe(saves + 1);
+    await expectPdfComment(server.state.saves.at(-1)!, "Ask Avery Sample about page 2");
+    await expect.poll(() => server.state.draft).toBeNull();
+  });
   expect(server.state.missingToken).toEqual([]);
+  const offending = consoleLines.filter((line) => STORAGE_OR_SECURITY.some((pattern) => pattern.test(line)));
+  expect(offending, consoleLines.join("\n")).toEqual([]);
 });
 
 async function moduleFrame(page: Page): Promise<Frame> {

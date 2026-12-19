@@ -14,7 +14,7 @@ import { KEEPALIVE_MAX_BYTES, type TogavsuApi, type WorkspaceDocument } from "./
 /** Draft format version; a draft of another version is not restored. */
 export const AUTOSAVE_DRAFT_VERSION = 1;
 
-/** How long after the last change the work is sent. */
+/** How long after the first unsent change the work is sent. */
 export const AUTOSAVE_DELAY_MS = 1500;
 
 /** What the app autosaves for one document. */
@@ -35,7 +35,7 @@ export interface AutosaveRestore {
 }
 
 export interface TogavsuAutosave {
-  /** The latest unsaved work for a document; sent after a short delay. */
+  /** The latest unsaved work for a document; sent a short while after the first unsent change. */
   update(documentId: string, state: AutosaveState): void;
   /** Sends every document's pending work now (page hidden). */
   flushAll(options?: { keepalive?: boolean }): Promise<void>;
@@ -154,8 +154,10 @@ export function createTogavsuAutosave(
     update(documentId, state) {
       const doc = entry(documentId);
       doc.pending = state;
+      // The first change starts the wait and later ones ride along, so steady
+      // re-renders never put the send off.
       if (doc.timer) {
-        clearTimeout(doc.timer);
+        return;
       }
       doc.timer = setTimeout(() => {
         doc.timer = null;
