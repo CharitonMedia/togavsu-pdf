@@ -87,12 +87,43 @@ describe("resolvePrepPlan", () => {
       }),
     );
 
+    // Togavsu: the snapshot gained the four Missouri and federal Missouri packs.
     expect(defaultCheckedByPack).toMatchInlineSnapshot(`
       {
+        "eighth-circuit-cmecf": {
+          "convert-pdfa": false,
+          "flatten-forms": false,
+          "make-searchable": true,
+          "normalize-pages": true,
+          "remove-encryption": true,
+          "sanitize-content": true,
+          "scrub-metadata": true,
+          "split-by-size": false,
+        },
         "federal-cmecf": {
           "convert-pdfa": false,
           "flatten-forms": true,
           "make-searchable": false,
+          "normalize-pages": true,
+          "remove-encryption": true,
+          "sanitize-content": true,
+          "scrub-metadata": true,
+          "split-by-size": false,
+        },
+        "federal-moed-cmecf": {
+          "convert-pdfa": false,
+          "flatten-forms": false,
+          "make-searchable": false,
+          "normalize-pages": true,
+          "remove-encryption": true,
+          "sanitize-content": true,
+          "scrub-metadata": true,
+          "split-by-size": true,
+        },
+        "federal-mowd-cmecf": {
+          "convert-pdfa": false,
+          "flatten-forms": false,
+          "make-searchable": true,
           "normalize-pages": true,
           "remove-encryption": true,
           "sanitize-content": true,
@@ -130,6 +161,16 @@ describe("resolvePrepPlan", () => {
           "split-by-size": true,
         },
         "indiana-iefs": {
+          "convert-pdfa": false,
+          "flatten-forms": false,
+          "make-searchable": true,
+          "normalize-pages": true,
+          "remove-encryption": true,
+          "sanitize-content": true,
+          "scrub-metadata": true,
+          "split-by-size": true,
+        },
+        "missouri-efiling": {
           "convert-pdfa": false,
           "flatten-forms": false,
           "make-searchable": true,

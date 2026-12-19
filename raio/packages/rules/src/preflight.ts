@@ -293,12 +293,37 @@ function checkClerkStampSpace(document: DocumentFacts, pack: JurisdictionPack): 
   const requiredSpace = pack.clerkStampSpace.firstPage;
   const overlaps = firstPage.occupiedRegions.some((region) => intersects(region, requiredSpace));
 
+  // Togavsu: name the pack's own reserved area (Florida's reads "top-right 3x3-inch" as before).
+  const area = describeReservedArea(pack);
+
   return buildCheck(pack, "clerk-stamp-space", {
     status: overlaps ? "warn" : "pass",
     detail: overlaps
-      ? "Content on the first page reaches into the top-right 3x3-inch area the clerk reserves for its stamp. Clear that corner before filing."
-      : "The top-right 3x3-inch area the clerk reserves for its stamp is clear on the first page.",
+      ? `Content on the first page reaches into the ${area} area the clerk reserves for its stamp. Clear that corner before filing.`
+      : `The ${area} area the clerk reserves for its stamp is clear on the first page.`,
   });
+}
+
+// Togavsu: describes pack.clerkStampSpace.firstPage, for example "top-right 3x3-inch".
+function describeReservedArea(pack: JurisdictionPack): string {
+  const rect = pack.clerkStampSpace.firstPage;
+  const page = pack.orientation === "landscape"
+    ? { w: Math.max(pack.pageSize.w, pack.pageSize.h), h: Math.min(pack.pageSize.w, pack.pageSize.h) }
+    : { w: Math.min(pack.pageSize.w, pack.pageSize.h), h: Math.max(pack.pageSize.w, pack.pageSize.h) };
+  const atTop = rect.y + rect.h >= page.h - SIZE_TOLERANCE_IN;
+  const atBottom = rect.y <= SIZE_TOLERANCE_IN;
+  const atRight = rect.x + rect.w >= page.w - SIZE_TOLERANCE_IN;
+  const atLeft = rect.x <= SIZE_TOLERANCE_IN;
+  const vertical = atTop ? "top" : atBottom ? "bottom" : null;
+  const horizontal = atRight ? "right" : atLeft ? "left" : null;
+  const position = vertical && horizontal ? `${vertical}-${horizontal}` : vertical ?? horizontal ?? "reserved";
+  const size = `${formatInches(rect.w)}x${formatInches(rect.h)}-inch`;
+
+  return `${position} ${size}`;
+}
+
+function formatInches(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
 }
 
 /**
@@ -696,12 +721,23 @@ function buildCheck(
 
   return {
     checkId,
-    label: result.label ?? constraint.label,
+    // Togavsu: a label the firm set on the constraint (a firm setting) names the row,
+    // in place of the check's own wording.
+    label: (firmSetLabel(pack, checkId) ? constraint.label : undefined) ?? result.label ?? constraint.label,
     authority: result.authority ?? constraint.authority,
     detail: result.detail,
     kind: constraint.kind,
     status: result.status,
   };
+}
+
+/**
+ * Togavsu: whether a firm setting changed this check's constraint label (the label
+ * itself, or the whole constraint) on an effective pack.
+ */
+function firmSetLabel(pack: JurisdictionPack, checkId: string): boolean {
+  const marks = (pack as { firmSettings?: readonly { pointer: string; checkIds: readonly string[] }[] }).firmSettings ?? [];
+  return marks.some((mark) => mark.checkIds.includes(checkId) && /^\/constraints\/[^/]+(\/label)?$/u.test(mark.pointer));
 }
 
 function findConstraint(

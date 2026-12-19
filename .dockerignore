@@ -1,0 +1,19 @@
+# Build outputs and dependency folders never enter the image build context. .git stays:
+# the source-info stage reads the commit and tag for SOURCE.md from it.
+**/node_modules
+**/target
+**/dist
+**/coverage
+**/.vite
+**/.turbo
+**/test-results
+**/playwright-report
+raio/engine/upstream
+raio/installer/.payload-cache
+raio/apps/shell/src-tauri/payload
+raio/apps/shell/src-tauri/binaries
+**/fixtures.local
+**/*.local.pdf
+*.signed.json
+**/.env
+**/.env.*
