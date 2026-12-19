@@ -316,6 +316,26 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 			"duplicateCount": 0, "withheldCount": 0, "redactedCount": 0, "slipSheetCount": 0, "continuation": nil})
 		return
 	}
+	if op == "split_by_max_bytes" {
+		b, err := os.ReadFile(str("grant"))
+		if err != nil {
+			fail("INVALID_INPUT", "no input")
+			return
+		}
+		var parts []map[string]any
+		for i := 1; i <= 2; i++ {
+			name := fmt.Sprintf("part-%d.pdf", i)
+			p := filepath.Join(out, name)
+			_ = os.WriteFile(p, synthPDF(1, name), 0o600)
+			parts = append(parts, map[string]any{"path": p, "name": name, "pageIndexes": []int{i - 1}, "byteLength": len(b) / 2, "oversized": false})
+		}
+		if str("failPart") != "" {
+			// A part the engine names but never wrote.
+			parts = append(parts, map[string]any{"path": filepath.Join(out, "missing.pdf"), "name": "missing.pdf", "pageIndexes": []int{2}, "byteLength": 1, "oversized": false})
+		}
+		result(map[string]any{"parts": parts, "opReport": map[string]any{"op": op, "tool": "fake", "durationMs": 1, "notes": []string{}}})
+		return
+	}
 	in := str("grant")
 	if in == "" {
 		if list, ok := a["inputGrants"].([]any); ok && len(list) > 0 {

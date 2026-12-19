@@ -131,7 +131,7 @@ help:
       keywords: [filing, preflight, court pack, missouri, federal, eighth circuit, rules]
       covers: [/modules/pdf/tabs/app, /modules/pdf/tabs/matter]
       body: |
-        **Prepare for Filing** checks a PDF against a court pack (page size, file size, searchable text, metadata and more), fixes what it can and splits a file that is too large. Each check names the rule it comes from.
+        **Prepare for Filing** checks a PDF against a court pack (page size, file size, searchable text, metadata and more), fixes what it can and splits a file that is too large. The split parts are published on the matter you pick. Each check names the rule it comes from.
 
         Packs: Missouri eFiling, the Eastern and Western Districts of Missouri, the Eighth Circuit, federal CM/ECF, Florida, Georgia (two portals) and Indiana. The firm's first choice is the **Court pack chosen first** setting.
 

@@ -310,3 +310,101 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("the settings page after save: %s", page.Body)
 	}
 }
+
+// Binders and split parts are builder outputs (PRD section 4): each output is published as
+// a core file on the matter the call names before the job succeeds, and comes back as
+// {document_id, file_id, name}; RaioPDF writes no package for them, so there is no ZIP.
+func TestBinderAndSplitPublishOnTheMatter(t *testing.T) {
+	k := installed(t)
+	attorney := k.ctx(coretest.Attorney, "")
+	main := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "motion.pdf", synthPDF(2, "motion"), false))["id"].(string)
+	exhibit := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "exhibit-a.pdf", synthPDF(1, "exhibit"), false))["id"].(string)
+	checkPublished := func(pub map[string]any, wantName string, attorneyOnly bool) {
+		t.Helper()
+		if pub["name"] != wantName || pub["file_id"] == nil || pub["document_id"] == nil {
+			t.Fatalf("published output: %v", pub)
+		}
+		f := k.fileOf(pub["file_id"].(string))
+		if f["matter_id"] != k.Open || f["name"] != wantName || f["attorney_only"] != attorneyOnly {
+			t.Fatalf("%s: %v", wantName, f)
+		}
+		// The document is a working copy of the published file, not an unsaved output.
+		d := k.want(k.call(attorney, "GET", "/api/documents/"+pub["document_id"].(string), nil), http.StatusOK).obj(t)
+		if d["file_id"] != pub["file_id"] || d["matter_id"] != k.Open {
+			t.Fatalf("%s document: %v", wantName, d)
+		}
+	}
+
+	binder := k.want(k.call(attorney, "POST", "/api/host/path_op_build_binder?wait=true", map[string]any{
+		"grant": main, "exhibits": []map[string]any{{"kind": "grant", "grant": exhibit, "label": "A", "sizeBytes": 10, "pageCount": 1}},
+		"options": map[string]any{"slipSheets": true}, "outputName": "binder.pdf", "outputDir": map[string]any{"matter_id": k.Open}}), http.StatusOK).obj(t)
+	if strings.Contains(string(mustJSON(t, binder)), k.work) || binder["path"] != nil {
+		t.Fatalf("a path reached the caller: %v", binder)
+	}
+	out := binder["output"].(map[string]any)
+	checkPublished(out, "build_binder-out.pdf", false)
+	if binder["outputGrant"] != out["document_id"] || len(binder["published"].([]any)) != 1 || binder["pageCount"] == nil || binder["package_zip"] != nil {
+		t.Fatalf("binder result: %v", binder)
+	}
+
+	split := k.want(k.call(attorney, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{
+		"grant": main, "maxBytes": 100, "outputDir": map[string]any{"matter_id": k.Open}}), http.StatusOK).obj(t)
+	parts := split["parts"].([]any)
+	if len(parts) != 2 || len(split["published"].([]any)) != 2 || strings.Contains(string(mustJSON(t, split)), k.work) {
+		t.Fatalf("split result: %v", split)
+	}
+	for i, p := range parts {
+		part := p.(map[string]any)
+		checkPublished(part["output"].(map[string]any), []string{"part-1.pdf", "part-2.pdf"}[i], false)
+		if part["outputGrant"] != part["output"].(map[string]any)["document_id"] || part["pageIndexes"] == nil {
+			t.Fatalf("part %d: %v", i, part)
+		}
+	}
+	// The job's record says it succeeded with the published outputs.
+	var jobs []map[string]any
+	k.want(k.call(attorney, "GET", "/api/jobs?matter_id="+k.Open, nil), http.StatusOK).json(t, &jobs)
+	if len(jobs) == 0 || jobs[0]["name"] != "path_op_split_by_max_bytes" || jobs[0]["status"] != "succeeded" {
+		t.Fatalf("jobs: %v", jobs)
+	}
+
+	// Attorney-only sources make attorney-only outputs.
+	sealed := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "sealed.pdf", synthPDF(2, "sealed"), true))["id"].(string)
+	res := k.want(k.call(attorney, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{
+		"grant": sealed, "maxBytes": 100, "outputDir": map[string]any{"matter_id": k.Open}}), http.StatusOK).obj(t)
+	for _, p := range res["published"].([]any) {
+		if k.fileOf(p.(map[string]any)["file_id"].(string))["attorney_only"] != true {
+			t.Fatal("a part of an attorney-only file was published for everyone")
+		}
+	}
+
+	// Failure paths: no matter, a matter the viewer can't see, and an output the engine
+	// never wrote (the job fails, not succeeds with a hole). Nothing runs without a matter.
+	before := len(k.fake.allBodies())
+	if r := k.call(attorney, "POST", "/api/host/path_op_build_binder", map[string]any{"grant": main, "exhibits": []any{}, "outputName": "b.pdf"}); r.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("binder with no matter: %d %s", r.Code, r.Body)
+	}
+	if len(k.fake.allBodies()) != before {
+		t.Fatal("the binder ran with no matter for its output")
+	}
+	staff := k.ctx(coretest.Staff, "")
+	mine := k.open(staff, k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(2, "staff"), false))["id"].(string)
+	if r := k.call(staff, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{"grant": mine, "maxBytes": 100,
+		"outputDir": map[string]any{"matter_id": k.Walled}}); r.Code != http.StatusNotFound {
+		t.Fatalf("split onto a walled matter: %d %s", r.Code, r.Body)
+	}
+	r := k.call(attorney, "POST", "/api/host/path_op_split_by_max_bytes?wait=true", map[string]any{"grant": main, "maxBytes": 100, "failPart": "yes",
+		"outputDir": map[string]any{"matter_id": k.Open}})
+	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "OP_FAILED") {
+		t.Fatalf("a part that was never written: %d %s", r.Code, r.Body)
+	}
+	k.want(k.call(attorney, "GET", "/api/jobs?matter_id="+k.Open, nil), http.StatusOK).json(t, &jobs)
+	if jobs[0]["status"] != "failed" {
+		t.Fatalf("the job with a missing part: %v", jobs[0])
+	}
+	// Other path ops still answer unsaved documents.
+	ext := k.want(k.call(attorney, "POST", "/api/host/path_op_extract_pages?wait=true", map[string]any{"grant": main, "pageIndexes": []int{0}}), http.StatusOK).obj(t)
+	d := k.want(k.call(attorney, "GET", "/api/documents/"+ext["outputGrant"].(string), nil), http.StatusOK).obj(t)
+	if d["file_id"] != nil || ext["output"] != nil {
+		t.Fatalf("an extract was published: %v %v", ext, d)
+	}
+}

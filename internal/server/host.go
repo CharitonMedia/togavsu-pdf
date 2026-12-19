@@ -22,8 +22,10 @@ import (
 // Host commands: what the RaioPDF app calls through its togavsu host
 // (docs/contracts/host-api.md, Host commands). Each takes the Tauri command's own
 // arguments with file grants replaced by workspace document ids, and answers what the
-// Tauri command answers with output grants replaced by new unsaved document ids. The work
-// runs in raio-serverd (docs/contracts/serverd.md), on paths in the work folder only.
+// Tauri command answers with output grants replaced by new unsaved document ids, except
+// the builders' (production set, batch cleanup, filing packet, binder, split), whose
+// outputs are published on the matter the call names. The work runs in raio-serverd
+// (docs/contracts/serverd.md), on paths in the work folder only.
 
 // pathOps are the Tauri path-op commands (path_op_<name>) the module runs as serverd ops.
 var pathOps = map[string]bool{
@@ -43,8 +45,14 @@ var shortOps = map[string]string{
 	"path_op_inspect_protection": "inspect_protection",
 }
 
-// builders publish their outputs on the matter the call names.
+// builders publish their outputs on the matter the call names, with a ZIP of the package
+// RaioPDF writes.
 var builders = map[string]bool{"build_production_set": true, "batch_cleanup": true, "build_filing_packet": true}
+
+// publishedPathOps are the path ops that are builders too (PRD section 4: binders and
+// split parts): their outputs are published on the matter the call names, not left as
+// unsaved documents. RaioPDF writes no package for them, so there is no ZIP.
+var publishedPathOps = map[string]bool{"build_binder": true, "split_by_max_bytes": true}
 
 // progressEvent is the Tauri event a job's progress goes out as.
 func progressEvent(op string) string {
@@ -126,6 +134,8 @@ func (s *Server) runHostCommand(w http.ResponseWriter, r *http.Request, v viewer
 		s.builder(w, r, v, cmd, jobToken, args)
 	case cmd == "read_production_continuation":
 		s.productionContinuation(w, r, v, jobToken, args)
+	case strings.HasPrefix(cmd, "path_op_") && publishedPathOps[strings.TrimPrefix(cmd, "path_op_")]:
+		s.pathOpBuilder(w, r, v, strings.TrimPrefix(cmd, "path_op_"), jobToken, args)
 	case strings.HasPrefix(cmd, "path_op_") && pathOps[strings.TrimPrefix(cmd, "path_op_")]:
 		s.pathOpJob(w, r, v, strings.TrimPrefix(cmd, "path_op_"), jobToken, args)
 	default:
@@ -474,6 +484,181 @@ func (s *Server) pathOpJob(w http.ResponseWriter, r *http.Request, v viewer, op,
 	})
 }
 
+// outputMatter reads a builder's outputDir {"matter_id"} (or output_dir) and checks the
+// viewer can see the matter.
+func (s *Server) outputMatter(ctx context.Context, v viewer, args map[string]any) (string, error) {
+	matterID, _ := target(args["outputDir"])
+	if matterID == "" {
+		matterID, _ = target(args["output_dir"])
+	}
+	if matterID == "" {
+		return "", invalid("Pick the matter for the outputs (outputDir.matter_id).")
+	}
+	if _, err := s.getMatter(ctx, v.Token, matterID); err != nil {
+		return "", err
+	}
+	delete(args, "outputDir")
+	delete(args, "output_dir")
+	return matterID, nil
+}
+
+// pathOpBuilder runs a binder or a split as a job and publishes every output on the matter
+// the call names before the job reports success. Outputs follow the sources'
+// attorney-only flag.
+func (s *Server) pathOpBuilder(w http.ResponseWriter, r *http.Request, v viewer, op, jobToken string, args map[string]any) {
+	ctx := r.Context()
+	matterID, err := s.outputMatter(ctx, v, args)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	in, src, err := s.toPaths(ctx, v, args)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.startJob(w, r, v, jobToken, "host", "path_op_"+op, progressEvent(op), matterID, src.ids(), func(ctx context.Context, j *job) (any, error) {
+		m := in.(map[string]any)
+		m["output_dir"] = s.jobOut(j.ID)
+		if _, ok := m["jobToken"]; ok {
+			m["jobToken"] = j.ID
+		}
+		if err := os.MkdirAll(s.jobOut(j.ID), dirMode); err != nil {
+			return nil, err
+		}
+		s.pushFirmLimits(ctx)
+		res, err := s.runJobCall(ctx, j, "/ops/"+op, m)
+		if err != nil {
+			return nil, err
+		}
+		return s.publishPathOutputs(ctx, v, j, src, matterID, res)
+	})
+}
+
+// publishPathOutputs publishes each output a path op's result names, in the order it
+// names them, and answers the result with each output's "path" replaced by "outputGrant"
+// (the published file's document id) and "output" ({document_id, file_id, name}), plus
+// "published", every output. A source's path goes back as its document id. An output
+// that isn't there, or a publish that fails, fails the job.
+func (s *Server) publishPathOutputs(ctx context.Context, v viewer, j *job, src sources, matterID string, res json.RawMessage) (any, error) {
+	var x any
+	if err := json.Unmarshal(res, &x); err != nil {
+		return nil, err
+	}
+	out := s.jobOut(j.ID)
+	attorneyOnly := src.attorneyOnly()
+	byPath := map[string]published{}
+	var list []published
+	publish := func(p string) (published, error) {
+		clean := filepath.Clean(p)
+		if pub, ok := byPath[clean]; ok {
+			return pub, nil
+		}
+		info, err := os.Lstat(clean)
+		if err != nil || !info.Mode().IsRegular() || !inside(out, clean) {
+			return published{}, &serverd.OpError{Code: "OP_FAILED", Message: "An output wasn't written."}
+		}
+		name := filepath.Base(clean)
+		f, err := s.publishOutput(ctx, v, matterID, name, clean, attorneyOnly)
+		if err != nil {
+			return published{}, err
+		}
+		pub := published{FileID: f.ID, Name: name}
+		if strings.HasSuffix(strings.ToLower(name), ".pdf") {
+			d, err := s.newDoc(ctx, docRow{UserID: v.UserID, Name: name, AttorneyOnly: attorneyOnly, Origin: "file",
+				MatterID: sql.NullString{String: matterID, Valid: true}, FileID: sql.NullString{String: f.ID, Valid: true},
+				VersionID: sql.NullString{String: deref(f.CurrentVersionID), Valid: f.CurrentVersionID != nil}}, clean)
+			if err != nil {
+				return published{}, err
+			}
+			id := d.ID
+			pub.DocumentID = &id
+		}
+		byPath[clean] = pub
+		list = append(list, pub)
+		return pub, nil
+	}
+	ours := func(str string) bool {
+		return filepath.IsAbs(str) && strings.HasPrefix(filepath.Clean(str), filepath.Clean(s.c.WorkRoot)+string(filepath.Separator))
+	}
+	var walk func(any) (any, error)
+	walk = func(x any) (any, error) {
+		switch t := x.(type) {
+		case map[string]any:
+			// An output object's own path first, so outputs publish in the order the
+			// result lists them.
+			keys := make([]string, zero, len(t))
+			for k := range t {
+				if k != "path" {
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			if _, ok := t["path"]; ok {
+				keys = append([]string{"path"}, keys...)
+			}
+			outMap := make(map[string]any, len(t)+one)
+			for _, k := range keys {
+				val := t[k]
+				if str, isStr := val.(string); isStr && ours(str) {
+					if id, ok := src.idOf(s, str); ok {
+						outMap[k] = id
+						continue
+					}
+					pub, err := publish(str)
+					if err != nil {
+						return nil, err
+					}
+					if k != "path" {
+						outMap[k] = pub
+						continue
+					}
+					var grant any
+					if pub.DocumentID != nil {
+						grant = *pub.DocumentID
+					}
+					outMap["outputGrant"], outMap["output"] = grant, pub
+					continue
+				}
+				if _, set := outMap[k]; set {
+					continue // outputGrant from the output's path wins
+				}
+				w, err := walk(val)
+				if err != nil {
+					return nil, err
+				}
+				outMap[k] = w
+			}
+			return outMap, nil
+		case []any:
+			outList := make([]any, zero, len(t))
+			for _, it := range t {
+				w, err := walk(it)
+				if err != nil {
+					return nil, err
+				}
+				outList = append(outList, w)
+			}
+			return outList, nil
+		default:
+			return x, nil
+		}
+	}
+	mapped, err := walk(x)
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		return nil, &serverd.OpError{Code: "OP_FAILED", Message: "The operation reported no output."}
+	}
+	m, ok := mapped.(map[string]any)
+	if !ok {
+		return map[string]any{"result": mapped, "published": list}, nil
+	}
+	m["published"] = list
+	return m, nil
+}
+
 // target reads a {"matter_id", "name"} output target.
 func target(x any) (matterID, name string) {
 	m, _ := x.(map[string]any)
@@ -565,20 +750,11 @@ func (s *Server) publishOutput(ctx context.Context, v viewer, matterID, name, pa
 // production_attorney_only is on; other outputs follow the sources' attorney-only flag.
 func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, jobToken string, args map[string]any) {
 	ctx := r.Context()
-	matterID, _ := target(args["outputDir"])
-	if matterID == "" {
-		matterID, _ = target(args["output_dir"])
-	}
-	if matterID == "" {
-		s.fail(w, r, invalid("Pick the matter for the outputs (outputDir.matter_id)."))
-		return
-	}
-	if _, err := s.getMatter(ctx, v.Token, matterID); err != nil {
+	matterID, err := s.outputMatter(ctx, v, args)
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
-	delete(args, "outputDir")
-	delete(args, "output_dir")
 	in, src, err := s.toPaths(ctx, v, args)
 	if err != nil {
 		s.fail(w, r, err)
