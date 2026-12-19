@@ -153,16 +153,51 @@ fn sample_fields(doctype: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The sample body reduced to its top-level headings.
+/// The sample body reduced to its top-level headings and the structural
+/// markers (`{{name}}`, such as the E.D. Mo. bankruptcy complaint's
+/// `{{consent}}`) its template requires, each marker alone in a paragraph
+/// where the sample has it. No sample filing text is kept.
 fn skeleton_body(doctype: &Path) -> String {
     let Some(text) = sample_file(doctype).and_then(|path| fs::read_to_string(path).ok()) else {
         return String::new();
     };
     let body = split_frontmatter(&text).map_or("", |(_, body)| body);
-    body.lines()
-        .filter(|line| line.starts_with("# "))
-        .map(|line| format!("{line}\n\n"))
-        .collect()
+    let mut out = String::new();
+    for line in body.lines() {
+        if line.starts_with("# ") {
+            out.push_str(line);
+            out.push_str("\n\n");
+            continue;
+        }
+        let markers = structural_markers(line);
+        if !markers.is_empty() {
+            out.push_str(&markers.join(" "));
+            out.push_str("\n\n");
+        }
+    }
+    out
+}
+
+/// The `{{name}}` markers in a line (a name of letters, digits and underscores).
+fn structural_markers(line: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        let name = &after[..end];
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            found.push(&rest[start..start + 2 + end + 2]);
+        }
+        rest = &after[end + 2..];
+    }
+    found
 }
 
 /// YAML header text: one `"key": <JSON>` line per field. JSON is YAML flow
@@ -378,6 +413,26 @@ pub fn list_for(state: &Arc<AppState>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_skeleton_keeps_headings_and_markers_but_no_sample_text() {
+        let doctype = std::env::temp_dir().join(format!(
+            "claude-pdf-skeleton-{}-{}",
+            std::process::id(),
+            &engine_sidecar_core::generate_auth_token()[..12]
+        ));
+        fs::create_dir_all(doctype.join("usage")).expect("usage dir");
+        fs::write(
+            doctype.join("usage/INPUT-complaint.md"),
+            "---\ncase_number: \"1\"\n---\n# JURISDICTION\n\nThis is a core proceeding. {{consent}}\n\nPlaintiff Avery Sample says {not a marker} and {{ spaced }}.\n\n# COUNT I\n\nSample text.\n",
+        )
+        .expect("sample");
+        assert_eq!(
+            skeleton_body(&doctype),
+            "# JURISDICTION\n\n{{consent}}\n\n# COUNT I\n\n"
+        );
+        let _ = fs::remove_dir_all(&doctype);
+    }
 
     #[test]
     fn header_is_json_flow_yaml() {
