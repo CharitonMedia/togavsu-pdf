@@ -21,7 +21,7 @@ use std::{
         Arc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::tools;
@@ -46,9 +46,6 @@ pub struct OneShot<'a> {
     /// Explicit NODE_OPTIONS base (the shell's heap cap for build_binder and
     /// apply_edits); `None` keeps the ambient NODE_OPTIONS.
     pub node_options: Option<String>,
-    /// The shell's deadline for the lanes it runs; `None` for MCP tools, which
-    /// run without one in RaioPDF's MCP server too.
-    pub timeout: Option<Duration>,
     pub cancel: Arc<AtomicBool>,
 }
 
@@ -59,7 +56,6 @@ pub enum LaneError {
     /// The child could not be started or read.
     Spawn(String),
     Cancelled,
-    TimedOut,
     /// The child exited non-zero; code and message recovered from stderr.
     Failed {
         code: String,
@@ -90,7 +86,7 @@ pub fn run(env: &LaneEnv, request: OneShot<'_>) -> Result<Value, LaneError> {
         .spawn()
         .map_err(|error| LaneError::Spawn(format!("failed to start Node: {error}")))?;
     let pid = child.id();
-    let output = match drive(child, payload, request.timeout, &request.cancel) {
+    let output = match drive(child, payload, &request.cancel) {
         Ok(output) => output,
         Err(error) => {
             remove_child_outputs(request.input, pid);
@@ -167,11 +163,11 @@ struct ChildOutput {
 
 /// Write the request from a thread, drain stdout and stderr concurrently (so
 /// neither side blocks on a full pipe), and stop the whole process tree on
-/// cancel or on the lane's deadline.
+/// cancel. There is no deadline: the child runs until it exits or is
+/// cancelled (docs/contracts/serverd.md, "No deadline").
 fn drive(
     mut child: Child,
     payload: Vec<u8>,
-    timeout: Option<Duration>,
     cancel: &Arc<AtomicBool>,
 ) -> Result<ChildOutput, LaneError> {
     let mut stdin = child.stdin.take().expect("piped stdin");
@@ -200,7 +196,6 @@ fn drive(
         )
     };
 
-    let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -215,16 +210,11 @@ fn drive(
                 });
             }
             Ok(None) => {
-                let timed_out = timeout.is_some_and(|limit| started.elapsed() >= limit);
-                if cancel.load(Ordering::Relaxed) || timed_out {
+                if cancel.load(Ordering::Relaxed) {
                     engine_sidecar_core::kill_process_tree(&mut child);
                     let _ = child.wait();
                     let _ = join(writer, out_reader, err_reader);
-                    return Err(if timed_out && !cancel.load(Ordering::Relaxed) {
-                        LaneError::TimedOut
-                    } else {
-                        LaneError::Cancelled
-                    });
+                    return Err(LaneError::Cancelled);
                 }
                 thread::sleep(Duration::from_millis(100));
             }

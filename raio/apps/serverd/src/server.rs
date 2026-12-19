@@ -315,7 +315,6 @@ fn prepare_tool(tool: &str, args: Value, state: &AppState) -> Result<ops::Prepar
                 tool: &tool,
                 input: &args,
                 node_options: None,
-                timeout: None,
                 cancel: Arc::clone(&env.cancel),
             },
         )
@@ -324,9 +323,6 @@ fn prepare_tool(tool: &str, args: Value, state: &AppState) -> Result<ops::Prepar
                 ops::CallError::new("TOOLCHAIN_MISSING", message)
             }
             node_lane::LaneError::Cancelled => ops::CallError::cancelled(),
-            node_lane::LaneError::TimedOut => {
-                ops::CallError::new("OP_FAILED", "The tool was stopped.")
-            }
             node_lane::LaneError::Failed { code, message } => ops::CallError::new(code, message),
             node_lane::LaneError::Spawn(message) => ops::CallError::new("OP_FAILED", message),
             node_lane::LaneError::BadOutput => {

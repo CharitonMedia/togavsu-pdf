@@ -826,3 +826,89 @@ fn inspection_calls_cancelled_during_their_tool_run_end_cancelled() {
         }
     }
 }
+
+/// build_binder and apply_edits run on the Node lane with no deadline: a lane
+/// that keeps working is waited for, however long it takes, and its result is
+/// published (docs/contracts/serverd.md, "No deadline"). The fake lane holds
+/// until the test releases it, so no real long wait is needed.
+#[cfg(unix)]
+#[test]
+fn node_lane_ops_have_no_deadline_and_wait_for_the_lane() {
+    let test = "node_lane_ops_have_no_deadline_and_wait_for_the_lane";
+    if !have("qpdf", test) {
+        return;
+    }
+    let scratch = unique("no-deadline");
+    let payload = fake_node_payload(
+        &scratch,
+        r#"field() { grep -o "\"$1\":\"[^\"]*\"" "$here/last-request.json" | head -n 1 | cut -d'"' -f4; }
+out=$(field outputPath)
+main=$(field mainPath)
+touch "$here/started"
+while [ ! -f "$here/release" ]; do sleep 0.05; done
+cp "$main" "$out"
+printf '{"ok":true,"output":"%s"}\n' "$out""#,
+    );
+    let server = start("no-deadline", Some(&payload));
+    let source = server.root.join("docs/source.pdf");
+    make_pdf(&source, 2);
+    let exhibit = server.root.join("docs/exhibit.pdf");
+    make_pdf(&exhibit, 1);
+    let out = server.root.join("jobs/d1");
+
+    let cases = [
+        (
+            "build_binder",
+            json!({
+                "grant": path_str(&source),
+                "exhibits": [{ "kind": "grant", "grant": path_str(&exhibit), "label": "Exhibit A" }],
+                "options": {},
+                "outputName": "binder",
+                "output_dir": path_str(&out),
+            }),
+            "binder.pdf",
+        ),
+        (
+            "apply_edits",
+            json!({
+                "grant": path_str(&source),
+                "payload": { "edits": [{ "type": "text" }], "outputName": "edited" },
+                "output_dir": path_str(&out),
+            }),
+            "edited.pdf",
+        ),
+    ];
+    for (op, args, name) in cases {
+        let _ = fs::remove_file(payload.join("started"));
+        let _ = fs::remove_file(payload.join("release"));
+        let port = server.port;
+        let job = format!("d-{op}");
+        let call = std::thread::spawn(move || call(port, op, &job, args));
+        for _ in 0..200 {
+            if payload.join("started").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(payload.join("started").exists(), "{op}: the lane started");
+        // The lane is still working: the call waits for it.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(!call.is_finished(), "{op}: the call ended before its lane");
+        fs::write(payload.join("release"), b"").unwrap();
+        let outcome = call.join().unwrap();
+        let result = result(&outcome);
+        assert_eq!(result["name"], name, "{op}: {outcome}");
+        assert_eq!(result["pageCount"], 2, "{op}: {outcome}");
+        assert!(Path::new(result["path"].as_str().unwrap()).is_file());
+        // Failure path: nothing in the report claims a time limit.
+        let notes = result["opReport"]["notes"].as_array().expect("notes");
+        assert!(
+            notes
+                .iter()
+                .all(|note| !note.as_str().unwrap_or("").starts_with("timeout")),
+            "{op}: {notes:?}"
+        );
+        no_stage_left(&out);
+    }
+    let _ = fs::remove_dir_all(scratch);
+}
