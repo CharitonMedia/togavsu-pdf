@@ -55,6 +55,9 @@ The repository holds, at that commit:
 - Node.js $("$payload/mcp/node/bin/node" --version): https://nodejs.org/download/release/$("$payload/mcp/node/bin/node" --version)/
   (the node-*.tar.gz source tarball there).
 - Typst $("$payload/typst/typst" --version | awk '{print $2}'): https://github.com/typst/typst (tag v$("$payload/typst/typst" --version | awk '{print $2}')).
+- The Typst package cmarker $(sed -n 's/^version = "\(.*\)"/\1/p' "$payload/typst/packages/preview/cmarker/0.1.10/typst.toml") ($(sed -n 's/^license = "\(.*\)"/\1/p' "$payload/typst/packages/preview/cmarker/0.1.10/typst.toml")), which formbook's templates import:
+  $(sed -n 's/^repository = "\(.*\)"/\1/p' "$payload/typst/packages/preview/cmarker/0.1.10/typst.toml"), as published at
+  https://packages.typst.org/preview/cmarker-0.1.10.tar.gz (its plugin.wasm is built from that repository).
 
 ## Python packages (OCRmyPDF and its dependencies)
 

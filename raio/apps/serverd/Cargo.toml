@@ -1,0 +1,24 @@
+# Togavsu: raio-serverd, the loopback HTTP server the Togavsu PDF module's Go
+# server starts. It reuses engine-sidecar-core and diagnostics-core as
+# libraries; the contract is docs/contracts/serverd.md in togavsu-pdf.
+[package]
+name = "raio-serverd"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Headless RaioPDF server for the Togavsu PDF module"
+
+[lib]
+name = "raio_serverd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "raio-serverd"
+path = "src/main.rs"
+
+[dependencies]
+engine-sidecar-core = { path = "../../crates/engine-sidecar-core" }
+diagnostics-core = { path = "../../crates/diagnostics-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fs2 = "0.4"

@@ -9,6 +9,8 @@
 #   runtime-base  everything except the Go server, raio-serverd and the module UI build;
 #                 scanned and tool-checked on its own while those slices land
 #   engine-check  runs RaioPDF's engine/verify-live.sh against the runtime JRE and stirling.jar
+#   serverd-test  runtime-base plus Rust and raio-serverd's compiled tests, for CI's
+#                 serverd-payload job (scripts/ci/serverd-payload-tests.sh)
 #
 # Every download is pinned by version and SHA-256. Where a publisher posts a checksum the
 # value below was checked against it; each SHA-256 was computed from the real download on
@@ -46,6 +48,13 @@ ARG PNPM_SHA256=39d7b6600239712bc9581ea219b17ffef46ba60998779cb717be2e068be029ef
 # checksum; computed from the download.
 ARG TYPST_URL=https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
 ARG TYPST_SHA256=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c
+# The Typst package @preview/cmarker:0.1.10, which formbook's templates import (its LICENSE
+# goes to /usr/share/togavsu-pdf/licenses/cmarker-LICENSE, its source in SOURCE.md). The
+# module has no network, so the image carries it in Typst's package cache layout under
+# typst/packages (docs/contracts/serverd.md, Templates). Typst Universe posts no checksum;
+# computed from the download on Dec 19 2026.
+ARG CMARKER_URL=https://packages.typst.org/preview/cmarker-0.1.10.tar.gz
+ARG CMARKER_SHA256=7e5d7a0365aa1d32273bddb4511c62e47ab9d63093c905184ba04ca62064aafc
 # Where the runtime payload lives (the engine-sidecar-core payload layout plus typst/ and
 # formbook/, docs/contracts/serverd.md). The Go server hands it to raio-serverd as
 # RAIO_SERVERD_PAYLOAD_DIR.
@@ -56,7 +65,7 @@ ARG PAYLOAD=/usr/lib/togavsu-pdf/payload
 # --------------------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE} AS fetch
 ARG TEMURIN_JRE_URL TEMURIN_JRE_SHA256 TEMURIN_JDK_URL TEMURIN_JDK_SHA256 NODE_URL NODE_SHA256 \
-    PNPM_URL PNPM_SHA256 TYPST_URL TYPST_SHA256
+    PNPM_URL PNPM_SHA256 TYPST_URL TYPST_SHA256 CMARKER_URL CMARKER_SHA256
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
@@ -68,11 +77,14 @@ RUN get() { curl -fsSL --retry 3 --retry-delay 2 -o "$1" "$2"; echo "$3  $1" | s
  && get node.tar.gz "$NODE_URL" "$NODE_SHA256" \
  && get pnpm "$PNPM_URL" "$PNPM_SHA256" \
  && get typst.tar.xz "$TYPST_URL" "$TYPST_SHA256" \
- && mkdir -p /opt/jre /opt/jdk /opt/node /opt/typst \
+ && get cmarker.tar.gz "$CMARKER_URL" "$CMARKER_SHA256" \
+ && mkdir -p /opt/jre /opt/jdk /opt/node /opt/typst /opt/typst/packages/preview/cmarker/0.1.10 \
  && tar --no-same-owner -xzf jre.tar.gz -C /opt/jre --strip-components=1 \
  && tar --no-same-owner -xzf jdk.tar.gz -C /opt/jdk --strip-components=1 \
  && tar --no-same-owner -xzf node.tar.gz -C /opt/node --strip-components=1 \
  && tar --no-same-owner -xJf typst.tar.xz -C /opt/typst --strip-components=1 \
+ && tar --no-same-owner -xzf cmarker.tar.gz -C /opt/typst/packages/preview/cmarker/0.1.10 \
+ && grep -q '^version = "0.1.10"' /opt/typst/packages/preview/cmarker/0.1.10/typst.toml \
  && install -m 0755 pnpm /opt/node/bin/pnpm \
  && /opt/jre/bin/java -version \
  && /opt/node/bin/node --version \
@@ -264,7 +276,9 @@ RUN gsdir=$(ls -d /usr/share/ghostscript/[0-9]*) \
       ocr/raiopdf-ocr-progress ocr/python/bin/python3 ocr/tesseract/bin/tesseract \
       ocr/tesseract/share/tessdata/eng.traineddata ocr/tesseract/share/tessdata/configs/hocr \
       ocr/gs/bin/gs ocr/gs/lib/PDFA_def.ps ocr/gs/iccprofiles/srgb.icc ocr/qpdf/bin/qpdf \
-      typst/typst formbook/LICENSE rules/data/packs.manifest.json rules/data/missouri-efiling.json; do \
+      typst/typst typst/packages/preview/cmarker/0.1.10/typst.toml \
+      typst/packages/preview/cmarker/0.1.10/plugin.wasm formbook/LICENSE \
+      rules/data/packs.manifest.json rules/data/missouri-efiling.json; do \
       test -e "$PAYLOAD/$f" || { echo "payload is missing $f" >&2; exit 1; }; \
     done
 
@@ -279,6 +293,7 @@ COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
 RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
  && cp "$PAYLOAD/typst/LICENSE" /usr/share/togavsu-pdf/licenses/typst-LICENSE \
  && cp "$PAYLOAD/typst/NOTICE" /usr/share/togavsu-pdf/licenses/typst-NOTICE \
+ && cp "$PAYLOAD/typst/packages/preview/cmarker/0.1.10/LICENSE" /usr/share/togavsu-pdf/licenses/cmarker-LICENSE \
  && cp "$PAYLOAD/jre/NOTICE" /usr/share/togavsu-pdf/licenses/temurin-NOTICE \
  && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" > /usr/share/togavsu-pdf/SOURCE.md \
  && rm /usr/lib/togavsu-pdf/write-source-md.sh
@@ -305,6 +320,39 @@ RUN apt-get update \
 COPY raio/engine/verify-live.sh /opt/engine-check/verify-live.sh
 USER 65532:65532
 RUN JAVA_BIN="$PAYLOAD/jre/bin/java" JAR_PATH="$PAYLOAD/engine/stirling.jar" bash /opt/engine-check/verify-live.sh
+
+# --------------------------------------------------------------------------------------
+# raio-serverd's tests against this image's payload (CI's serverd-payload job). Not part
+# of the module image. The tests are compiled here, as the module user, with the Rust
+# release raio-serverd builds with; scripts/ci/serverd-payload-tests.sh runs them with
+# `docker run` as that user with no network. RAIO_SERVERD_TEST_STRICT=1 makes a missing
+# prerequisite (payload, program, package cache) fail instead of skip.
+# --------------------------------------------------------------------------------------
+FROM ${RUST_IMAGE} AS rust-toolchain
+
+FROM runtime-base AS serverd-test
+ARG PAYLOAD
+USER root
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -o 65532 -g 65532 /src
+COPY --from=rust-toolchain --chown=65532:65532 /usr/local/rustup /usr/local/rustup
+COPY --from=rust-toolchain --chown=65532:65532 /usr/local/cargo /usr/local/cargo
+COPY --chown=65532:65532 raio/ /src/raio/
+COPY --chown=65532:65532 formbook/ /src/formbook/
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    RAIO_SERVERD_TEST_STRICT=1 \
+    RAIO_SERVERD_TEST_PAYLOAD=${PAYLOAD} \
+    RAIO_SERVERD_TEST_ENGINE_PAYLOAD=${PAYLOAD} \
+    RAIO_SERVERD_TEST_TYPST_PACKAGES=${PAYLOAD}/typst/packages \
+    RAIOPDF_TYPST=${PAYLOAD}/typst/typst
+USER 65532:65532
+WORKDIR /src/raio
+RUN cargo test --locked --manifest-path apps/serverd/Cargo.toml --no-run
+CMD ["cargo", "test", "--locked", "--offline", "--manifest-path", "apps/serverd/Cargo.toml"]
 
 # --------------------------------------------------------------------------------------
 # The module image.

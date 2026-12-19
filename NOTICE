@@ -47,4 +47,25 @@ What we changed
       renders, and dropping a preview whose
       inputs changed while it rendered.
     skills/raiopdf/SKILL.md: lists the four new packs.
+  raio/apps/serverd/  New crate raio-serverd: the loopback HTTP server the module's Go server
+             starts (path ops, Node one-shot lane, engine proxy, formbook rendering), built on
+             engine-sidecar-core and diagnostics-core. Added to the cargo workspace in raio/Cargo.toml.
+             It sets no deadline on any call; the desktop shell keeps its own deadline for
+             build_binder and apply_edits.
+  raio/crates/engine-sidecar-core/  New module op_support.rs holding helpers moved with the same behavior
+             from the desktop shell (input snapshots, output naming, sha256_file, Node lane
+             limits and NODE_OPTIONS handling, one-shot error mapping, apply_edits temp files,
+             the selected-page replace checks, filing steps, large-document threshold); the
+             shell now imports them. lib.rs: configurable JVM heap (RAIOPDF_ENGINE_MAX_HEAP_MB,
+             with_engine_max_heap_mb; the initial heap is lowered to a configured heap below
+             128 MB), /local/ocr cancelled when its client goes away and counted so a stopping
+             server can wait for it (wait_for_local_ocr), with_idle_shutdown_minutes,
+             set_idle_shutdown_minutes,
+             and constant_time_eq made public. Cargo.toml: sha2 added.
+  raio/apps/shell/src-tauri/  path_ops.rs, mcp.rs, range_read.rs import the moved helpers
+             instead of defining them. Behavior unchanged.
+  raio/apps/mcp/  One-shot mode runs every MCP tool (plus build_binder and apply_edits), each
+             checked against its MCP input schema, with the tools' path checks kept and the
+             enable gate still off for one-shot; the engine host is disposed after each run.
+             New test/oneShotTools.test.ts.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
