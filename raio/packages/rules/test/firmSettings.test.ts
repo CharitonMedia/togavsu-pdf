@@ -424,6 +424,28 @@ describe("resetFirmValue", () => {
     }
   });
 
+  it("resets a field an earlier override of its whole object also set", () => {
+    const overrides = [
+      change("/ocr", { ...base.ocr, stance: "required", note: "Testcounty wants searchable text." }, "2026-12-01"),
+      change("/ocr/stance", "accepted"),
+    ];
+    const result = resetFirmValue(base, overrides, "/ocr/stance");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.removed).toBe(true);
+    expect(result.pack.ocr.stance).toBe(base.ocr.stance);
+    // Failure path: the object's other firm values stay.
+    expect(result.pack.ocr.note).toBe("Testcounty wants searchable text.");
+    expect(result.overrides).toEqual([{ ...overrides[0], value: { ...base.ocr, stance: base.ocr.stance, note: "Testcounty wants searchable text." } }]);
+
+    // A parent override alone: resetting the field still restores it.
+    const alone = resetFirmValue(base, [overrides[0]!], "/ocr/stance");
+    expect(alone.ok).toBe(true);
+    if (!alone.ok) return;
+    expect(alone.removed).toBe(true);
+    expect(alone.pack.ocr.stance).toBe(base.ocr.stance);
+  });
+
   it("reports nothing removed for a pointer with no firm value", () => {
     const result = resetFirmValue(base, [], "/maxFileBytes");
     expect(result.ok && result.removed).toBe(false);

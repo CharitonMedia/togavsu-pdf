@@ -28,7 +28,8 @@ What we changed
       each added constraint is its own firm value; a policy and the constraint that
       backs it share a firm-set authority; a value set over a whole object drops the
       marks of earlier firm values inside it; a constraint's value set by index or by
-      id is one firm value for marks and reset);
+      id is one firm value for marks and reset; resetting a field also restores it inside
+      a firm value set over its whole object);
       a host-set default pack id (registry.ts); the clerk stamp check now names each
       pack's own reserved area, and a check whose constraint label the firm set shows that
       label (preflight.ts); tests extended for the new packs.

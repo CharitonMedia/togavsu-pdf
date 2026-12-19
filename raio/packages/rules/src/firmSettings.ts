@@ -206,13 +206,69 @@ export function resetFirmValue(
     const appendedId = appendedConstraintId(safeTokens(override.pointer), override.value);
     return !(appendedId !== null && target.length === 2 && target[0] === "constraints" && target[1] === appendedId);
   });
-  const result = applyFirmOverrides(base, remaining);
+  // Togavsu: an override of an object that holds the field (/ocr over /ocr/stance)
+  // also supplies the field; it keeps its other values and takes the bundled value
+  // for this one, so the reset restores what the bundled pack says.
+  const canonicalTarget = canonicalTokens(reference, target);
+  let rewritten = false;
+  const restored = remaining.map((override) => {
+    const tokens = canonicalTokens(reference, safeTokens(override.pointer));
+    const encloses = tokens.length < canonicalTarget.length && tokens.every((token, at) => canonicalTarget[at] === token);
+    if (!encloses) {
+      return override;
+    }
+    const value = valueWithBundledField(base, tokens, override.value, canonicalTarget);
+    if (value === undefined) {
+      return override;
+    }
+    rewritten = true;
+    return { ...override, value };
+  });
+  const result = applyFirmOverrides(base, restored);
 
   if (!result.ok) {
     return result;
   }
 
-  return { ok: true, pack: result.pack, overrides: remaining, removed: remaining.length !== overrides.length };
+  return { ok: true, pack: result.pack, overrides: restored, removed: rewritten || restored.length !== overrides.length };
+}
+
+/**
+ * Togavsu: the value an override at `outer` holds, with the field at `inner` (a
+ * pointer inside it) set back to the bundled pack's value, or taken out where the
+ * bundled pack has none. Undefined when the field can't be reached.
+ */
+function valueWithBundledField(
+  base: JurisdictionPack,
+  outer: readonly string[],
+  value: unknown,
+  inner: readonly string[],
+): unknown {
+  const root = cloneJson(base) as unknown as Record<string, unknown>;
+  delete root.firmSettings;
+  try {
+    writeAt(root, outer, cloneJson(value));
+    const bundled = readAt(base, inner);
+    if (bundled.found) {
+      writeAt(root, inner, cloneJson(bundled.value));
+    } else {
+      const parent = readAt(root, inner.slice(0, -1));
+      const key = inner[inner.length - 1]!;
+      if (!parent.found) return undefined;
+      if (Array.isArray(parent.value)) {
+        const position = arrayIndex(parent.value, key, inner.length === 2 && inner[0] === "constraints");
+        if (position === null) return undefined;
+        parent.value.splice(position, 1);
+      } else if (typeof parent.value === "object" && parent.value !== null) {
+        delete (parent.value as Record<string, unknown>)[key];
+      } else {
+        return undefined;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return readAt(root, outer).value;
 }
 
 /**
