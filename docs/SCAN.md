@@ -179,7 +179,7 @@ On a machine with Docker, from a checkout of this repository:
 
 ```sh
 docker buildx build --target runtime-base --load -t claude-pdf-base:scan .
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+docker run --rm --name claude-pdf-trivy-scan -v /var/run/docker.sock:/var/run/docker.sock \
   aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
   image --scanners vuln --severity HIGH,CRITICAL claude-pdf-base:scan
 ```

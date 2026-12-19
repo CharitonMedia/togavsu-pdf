@@ -11,7 +11,7 @@ set -euo pipefail
 
 image=${1:?usage: image-tools-check.sh <image>}
 
-docker run --rm -i --network none --user 65532:65532 --cap-drop ALL \
+docker run --rm -i --name "claude-pdf-tools-check-$$-$RANDOM" --network none --user 65532:65532 --cap-drop ALL \
   --security-opt no-new-privileges:true --entrypoint /bin/sh "$image" -s <<'INNER'
 set -eu
 P=${RAIO_SERVERD_PAYLOAD_DIR:?RAIO_SERVERD_PAYLOAD_DIR is not set in the image}

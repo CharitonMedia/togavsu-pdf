@@ -11,7 +11,7 @@ trivy=${TRIVY_IMAGE:?TRIVY_IMAGE is not set}
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$trivy" image --quiet \
+docker run --rm --name "claude-pdf-trivy-$$-$RANDOM" -v /var/run/docker.sock:/var/run/docker.sock "$trivy" image --quiet \
   --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format json "$image" > "$out"
 python3 - "$out" <<'PY'
 import json, sys
