@@ -2,7 +2,7 @@
 // add, save to a matter, and pick the matter for outputs. Rendered only in the
 // module build; the host asks for a pick through the picker service.
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { MatterFile, MatterSummary, TogavsuApi } from "../lib/host/togavsuApi";
 import { matterLabel, type PickerRequest } from "../lib/host/togavsuPickers";
 import { FloatingDialog } from "./FloatingDialog";
@@ -103,9 +103,11 @@ function TogavsuPickerDialog({ request, api }: { request: PickerRequest; api: To
     return true;
   }, [matter, name, request.kind, selected.size]);
 
-  function cancel() {
+  // Stable across renders: FloatingDialog refocuses itself whenever onClose
+  // changes, which would pull focus out of the search and name fields.
+  const cancel = useCallback(() => {
     request.resolve(null);
-  }
+  }, [request]);
 
   function confirm() {
     if (!matter || !canConfirm) {

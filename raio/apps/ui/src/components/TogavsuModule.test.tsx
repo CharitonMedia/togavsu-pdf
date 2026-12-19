@@ -185,6 +185,38 @@ describe("Togavsu picker", () => {
     await expect(continuation).resolves.toEqual({ nextNumber: 12 });
   });
 
+  function typeInto(input: HTMLInputElement, text: string) {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const character of text) {
+      act(() => {
+        setValue.call(input, input.value + character);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+  }
+
+  it("keeps focus in the search and file name fields while the user types", async () => {
+    const service = createPickerService();
+    mount(<TogavsuPickerHost pickers={service} api={api} />);
+    void service.pickSaveTarget({ title: "Save to a matter", suggestedName: "Brief" });
+    await settle();
+
+    const search = document.querySelector<HTMLInputElement>("input[type='search']")!;
+    act(() => search.focus());
+    typeInto(search, "2026");
+    await settle();
+    expect(search.value).toBe("2026");
+    expect(document.activeElement).toBe(search);
+
+    const fileName = [...document.querySelectorAll<HTMLInputElement>("input")].find((input) => input.type !== "search")!;
+    act(() => fileName.focus());
+    typeInto(fileName, " v2");
+    await settle();
+    expect(fileName.value).toBe("Brief v2");
+    expect(document.activeElement).toBe(fileName);
+    clickText("Cancel");
+  });
+
   it("asks for a matter and a file name to save to, and resolves null on cancel", async () => {
     const service = createPickerService();
     mount(<TogavsuPickerHost pickers={service} api={api} />);
