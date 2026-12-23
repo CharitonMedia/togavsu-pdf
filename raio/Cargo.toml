@@ -3,6 +3,8 @@ resolver = "2"
 members = [
   "apps/engine-host",
   "apps/mcp-launcher",
+  # Togavsu: headless server for the Togavsu PDF module (docs/contracts/serverd.md).
+  "apps/serverd",
   "apps/shell/src-tauri",
   "crates/diagnostics-core",
   "crates/engine-sidecar-core",

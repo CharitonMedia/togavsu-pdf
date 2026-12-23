@@ -1,5 +1,8 @@
 export {
   DEFAULT_PACK_ID,
+  // Togavsu: host-set default pack id.
+  getDefaultPackId,
+  setDefaultPackId,
   getPack,
   getPackIntegrityBanner,
   getPackIntegrityIssues,
@@ -14,6 +17,37 @@ export {
   verifyBundledPackIntegrity,
 } from "./packIntegrity.js";
 export { preflight, shouldConvertToPdfA } from "./preflight.js";
+// Togavsu: the module host validates a firm pack before merging its firm values.
+export { validateJurisdictionPack } from "./packLoader.js";
+// Togavsu: firm settings over packs (Togavsu PDF module).
+export {
+  applyFirmOverrides,
+  checkFirmOverrides,
+  copyPackAsFirmPack,
+  effectivePackFromBundledJson,
+  FIRM_PACK_ID_PATTERN,
+  firmCitationsIn,
+  firmSettingsForCheck,
+  firmSettingsForField,
+  firmSettingsOf,
+  formatFirmSettingCitation,
+  formatJsonPointer,
+  isEffectivePack,
+  loadEffectiveBundledPack,
+  parseJsonPointer,
+  PROTECTED_POINTERS,
+  resetFirmValue,
+  validateEffectivePack,
+} from "./firmSettings.js";
+export type {
+  EffectivePack,
+  FirmOverride,
+  FirmOverrideError,
+  FirmOverridesResult,
+  FirmPackResult,
+  FirmResetResult,
+  FirmSettingMark,
+} from "./firmSettings.js";
 export {
   buildDocumentFacts,
   detectEncryptionState,

@@ -125,8 +125,10 @@ export interface PdfSecurityPanelProps {
     request: CreateProtectedCopyRequest,
   ) => CreateProtectedCopyResult | Promise<CreateProtectedCopyResult>;
   onSaveUnlockedCopy: () => void | Promise<void>;
-  onOpenProtectedCopy: (output: PdfSecurityOutputReference) => void | Promise<void>;
-  onShowProtectedCopyInFolder: (output: PdfSecurityOutputReference) => void | Promise<void>;
+  // Togavsu: optional; the module build has no new windows or file manager,
+  // so it leaves these out and the buttons are not shown.
+  onOpenProtectedCopy?: ((output: PdfSecurityOutputReference) => void | Promise<void>) | undefined;
+  onShowProtectedCopyInFolder?: ((output: PdfSecurityOutputReference) => void | Promise<void>) | undefined;
 }
 
 export function PdfSecurityPanel({
@@ -473,22 +475,29 @@ export function PdfSecurityPanel({
                   When practical, send the PDF and its password through different channels.
                 </p>
               </div>
-              <div className="pdf-security-panel__actions pdf-security-panel__actions--success">
-                <button
-                  type="button"
-                  className="pdf-security-panel__primary-button"
-                  onClick={() => void onOpenProtectedCopy(success.output)}
-                >
-                  Open Protected Copy
-                </button>
-                <button
-                  type="button"
-                  className="pdf-security-panel__secondary-button"
-                  onClick={() => void onShowProtectedCopyInFolder(success.output)}
-                >
-                  Show in folder
-                </button>
-              </div>
+              {/* Togavsu: each button shows only when the host supports it. */}
+              {onOpenProtectedCopy || onShowProtectedCopyInFolder ? (
+                <div className="pdf-security-panel__actions pdf-security-panel__actions--success">
+                  {onOpenProtectedCopy ? (
+                    <button
+                      type="button"
+                      className="pdf-security-panel__primary-button"
+                      onClick={() => void onOpenProtectedCopy(success.output)}
+                    >
+                      Open Protected Copy
+                    </button>
+                  ) : null}
+                  {onShowProtectedCopyInFolder ? (
+                    <button
+                      type="button"
+                      className="pdf-security-panel__secondary-button"
+                      onClick={() => void onShowProtectedCopyInFolder(success.output)}
+                    >
+                      Show in folder
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </section>
           ) : (
             <div className="pdf-security-panel__form-shell">

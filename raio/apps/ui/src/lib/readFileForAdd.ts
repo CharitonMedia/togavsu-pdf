@@ -44,7 +44,7 @@
  */
 import {
   claimFolderScan,
-  isTauriRuntime,
+  hasHostFiles, // Togavsu
   pickBrowserFile,
   pickPdfsForAdd as pickPdfsForAddPrimitive,
   readBrowserFile,
@@ -57,6 +57,8 @@ import {
 } from "./filePort";
 
 export type { FolderScanSummary, SkippedPickForAdd } from "./filePort";
+// Togavsu: host layer.
+import { hostCapabilities, hostInvoke, hostListen } from "./host";
 import {
   getLargeDocThresholdBytes,
   setLargeDocThresholdBytes,
@@ -183,7 +185,7 @@ export async function readFileForAdd(input: FileAddInput): Promise<FileAddResult
 export async function pickPdfsForAdd(
   options: PickPdfsForAddOptions = {},
 ): Promise<PickedPdfForAdd[] | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     return null;
   }
 
@@ -243,7 +245,7 @@ export async function pickPdfsForAdd(
 export async function pickFilesForAdd(
   options: PickPdfsForAddOptions = {},
 ): Promise<FileAddResult[] | null> {
-  if (!isTauriRuntime()) {
+  if (!hasHostFiles()) { // Togavsu: host capability
     // Browser: pick the DOM File ourselves so the size check runs BEFORE any
     // read [R2-4]. The browser has no native multi-select surface here (one
     // DOM `<input type=file>`, matching the pre-existing single-pick UX).
@@ -322,7 +324,7 @@ export interface AddFolderFilesOptions {
 export async function addFolderFilesForAdd(
   options: AddFolderFilesOptions = {},
 ): Promise<FileAddResult[] | null> {
-  if (!isTauriRuntime()) {
+  if (!hostCapabilities().folderScan) { // Togavsu: host capability
     // The browser has no folder picker that yields readable paths; callers hide
     // the entry point rather than offering a broken one.
     return null;
@@ -806,8 +808,9 @@ async function convertDocxForAdd(
   markup: DocxMarkupMode,
   onProgress: (event: DocxProgressEvent) => void,
 ): Promise<DocxAddBatchResult> {
-  const { invoke } = await import("@tauri-apps/api/core");
-  const { listen } = await import("@tauri-apps/api/event");
+  // Togavsu: through the host layer.
+  const invoke = hostInvoke();
+  const listen = hostListen();
 
   const unlistenProgress = await listen<{
     index: number;
@@ -941,7 +944,8 @@ function escapeHtml(value: string): string {
  */
 async function tryPageCountByGrant(grant: string): Promise<number | null> {
   try {
-    const { invoke } = await import("@tauri-apps/api/core");
+    // Togavsu: through the host layer.
+    const invoke = hostInvoke();
     const response = await invoke<{ pageCount: number }>("path_op_page_count", { grant });
     const count = response.pageCount;
     return Number.isInteger(count) && count >= 0 ? count : null;

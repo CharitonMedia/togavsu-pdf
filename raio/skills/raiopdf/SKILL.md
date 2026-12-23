@@ -41,8 +41,10 @@ per-file size limit.
 
 1. **Ask which court**, and map it to a rule pack: `florida` (Florida e-Portal),
    `federal-cmecf` (federal CM/ECF), `georgia-efilega`, `georgia-peachcourt`,
-   `indiana-iefs`. If none fits, say so and use the closest pack only for page-size
-   checks.
+   `indiana-iefs`, and (Togavsu) `missouri-efiling` (Missouri eFiling System),
+   `federal-moed-cmecf` (E.D. Mo.), `federal-mowd-cmecf` (W.D. Mo.),
+   `eighth-circuit-cmecf` (8th Cir.). If none fits, say so and use the closest pack
+   only for page-size checks.
 2. **Ask for the size cap.** "What's the largest file the portal accepts, in MB?"
    If the user doesn't know, leave the cap out and the pack's own limit is used —
    tell them which limit that was. `federal-cmecf` has no limit of its own (each

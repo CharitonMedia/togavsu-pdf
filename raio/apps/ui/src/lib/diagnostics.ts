@@ -10,6 +10,8 @@
  */
 
 import { getTauriInvoke } from "./tauriInvoke";
+// Togavsu: host capability flags.
+import { hostCapabilities } from "./host";
 // Value import is safe: errorReportMailto only imports a TYPE from here, which is
 // erased, so there is no runtime cycle.
 import { scrubFilePaths } from "./errorReportMailto";
@@ -185,7 +187,8 @@ export async function scrubDiagnosticText(text: string): Promise<string> {
     return text;
   }
 
-  const inShell = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  // Togavsu: any host that scrubs (the shell, or the module) fails closed.
+  const inShell = typeof window !== "undefined" && hostCapabilities().diagnostics;
 
   try {
     const invoke = await getTauriInvoke();

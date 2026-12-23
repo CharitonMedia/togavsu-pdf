@@ -26,6 +26,8 @@ import type {
 } from "@raiopdf/engine-api";
 import type { PrepPlanStepId, SignatureDetectionFacts } from "@raiopdf/rules";
 import type { FileGrant } from "./filePort";
+// Togavsu: path ops go through the host layer.
+import { hostCapabilities, hostInvoke, hostListen } from "./host";
 
 /** A shell file grant — the branded `FileGrant` from `filePort.ts` [R1-9]. */
 export type PathOpsFileGrant = FileGrant;
@@ -345,7 +347,8 @@ export function isPathOpAvailableForInput(
 // ---------------------------------------------------------------------------
 
 export function isPathOpsRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
+  // Togavsu: a host capability (the Tauri shell, or the Togavsu module).
+  return hostCapabilities().pathOps;
 }
 
 /** Shared invoke plumbing — also used by the print pipeline (`printPipeline.ts`). */
@@ -356,10 +359,15 @@ export async function invokePathOp<T>(
   if (!isPathOpsRuntime()) {
     throw new PathOpsUnavailableError();
   }
-  const { invoke } = await import("@tauri-apps/api/core");
+  // Togavsu: through the host layer; a command the host doesn't serve is the
+  // same "unavailable" error the browser build already handles.
+  const invoke = hostInvoke();
   try {
     return await invoke<T>(command, payload);
   } catch (error) {
+    if (isPathOpErrorPayload(error) && (error.code as string) === "UNAVAILABLE") {
+      throw new PathOpsUnavailableError();
+    }
     if (isPathOpErrorPayload(error)) {
       throw new PathOpsError(error);
     }
@@ -449,7 +457,8 @@ export async function listenProtectProgress(
   jobToken: string,
   onProgress: (event: ProtectProgressEvent) => void,
 ): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
+  // Togavsu: through the host layer.
+  const listen = hostListen();
   return listen<ProtectProgressEvent>("raiopdf-protect-progress", (event) => {
     if (event.payload.jobToken === jobToken) {
       onProgress(event.payload);

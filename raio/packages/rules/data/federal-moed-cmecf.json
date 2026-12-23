@@ -1,0 +1,230 @@
+{
+  "id": "federal-moed-cmecf",
+  "schemaVersion": 2,
+  "name": "E.D. Mo. CM/ECF",
+  "packVersion": "1.0.0",
+  "jurisdiction": "Federal (E.D. Mo.)",
+  "courtSystem": "U.S. District Court, Eastern District of Missouri",
+  "portal": "CM/ECF",
+  "scopeNote": "Eastern District of Missouri local rules and CM/ECF Procedures Manual, on top of the national CM/ECF PDF rules. A judge's own procedures may add requirements.",
+  "guidanceNote": "These checks are guidance only, not legal advice. Confirm the court's current local rules, the CM/ECF Procedures Manual and the assigned judge's procedures before you file.",
+  "constraints": [
+    {
+      "id": "page-size-orientation",
+      "label": "Letter-size pages",
+      "kind": "rule",
+      "authority": "E.D. Mo. L.R. 2.01(A)(1)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "clerk-stamp-space",
+      "label": "First-page blank corners",
+      "kind": "rule",
+      "authority": "E.D. Mo. L.R. 2.01(A)(2)",
+      "lastVerified": "2026-12-18",
+      "note": "Blank areas of at least 2 x 2 inches are left in the upper left and upper right corners of the first page. RaioPDF's pack format checks one corner, the upper right; check the upper left yourself.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "file-size",
+      "label": "PDF file size cap",
+      "kind": "portal",
+      "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D, II.C",
+      "lastVerified": "2026-12-18",
+      "note": "The system rejects any single PDF over 35 megabytes. RaioPDF uses 35,000,000 bytes.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "envelope-size",
+      "label": "Docket entry size cap",
+      "kind": "portal",
+      "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D",
+      "lastVerified": "2026-12-18",
+      "note": "The main document and all attachments for one docket entry may not exceed 350 megabytes. RaioPDF uses 350,000,000 bytes.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "searchable-text",
+      "label": "Searchable text",
+      "kind": "portal",
+      "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D, II.F",
+      "lastVerified": "2026-12-18",
+      "note": "Documents are printed to PDF or scanned at 300 dpi. The manual does not require searchable text.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "metadata-scrub",
+      "label": "Remove metadata",
+      "kind": "portal",
+      "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D",
+      "lastVerified": "2026-12-18",
+      "note": "The filing attorney verifies legibility and removes all metadata before filing.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "active-content",
+      "label": "JavaScript, scripts, audio and video",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "encryption",
+      "label": "Encrypted or password-protected PDFs",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "embedded-files",
+      "label": "Internal attachments",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "pdfa",
+      "label": "PDF/A acceptance",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "flatten-forms",
+      "label": "Lock fillable form fields",
+      "kind": "portal",
+      "authority": "No E.D. Mo. source found",
+      "lastVerified": "2026-12-18",
+      "note": "Neither the local rules nor the Procedures Manual read for this build address fillable form fields.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "redaction",
+      "label": "Redaction of personal identifiers",
+      "kind": "rule",
+      "authority": "Fed. R. Civ. P. 5.2; E.D. Mo. L.R. 2.17; E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) II.M",
+      "lastVerified": "2026-12-18",
+      "note": "Only the last four digits of Social Security, taxpayer and financial account numbers, minors' initials, the year of birth, and no non-party home address. The filer alone is responsible. RaioPDF does not check this.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "signature",
+      "label": "Signature block",
+      "kind": "rule",
+      "authority": "E.D. Mo. L.R. 2.01(A)(1); E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) II.H",
+      "lastVerified": "2026-12-18",
+      "note": "Use /s/ Name or a facsimile signature in a signature block; documents without one may be stricken. RaioPDF does not check signatures.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "exhibits",
+      "label": "Exhibits as separate attachments",
+      "kind": "portal",
+      "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) II.F",
+      "lastVerified": "2026-12-18",
+      "note": "Each exhibit is a separate PDF attachment named with its exhibit designation and a brief description.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    }
+  ],
+  "pageSize": {
+    "w": 8.5,
+    "h": 11,
+    "in": true
+  },
+  "orientation": "portrait",
+  "clerkStampSpace": {
+    "firstPage": {
+      "x": 6.5,
+      "y": 9,
+      "w": 2,
+      "h": 2
+    },
+    "laterPages": null
+  },
+  "maxFileBytes": 35000000,
+  "maxEnvelopeBytes": 350000000,
+  "pdfa": {
+    "stance": "accepted",
+    "prepDefault": "off",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF accepts PDFs that meet the PDF/A standard but does not require them.",
+    "flavor": "pdfa-2b"
+  },
+  "activeContent": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects PDFs with JavaScript, scripts that can launch another program, audio or video."
+  },
+  "encryption": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects encrypted or password-protected PDFs."
+  },
+  "embeddedFiles": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects PDFs with internal attachments."
+  },
+  "metadataScrub": {
+    "stance": "required",
+    "prepDefault": "on",
+    "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D",
+    "lastVerified": "2026-12-18",
+    "note": "The filing attorney removes all metadata before filing."
+  },
+  "ocr": {
+    "stance": "accepted",
+    "prepDefault": "off",
+    "authority": "E.D. Mo. CM/ECF Procedures Manual (rev. 12/1/2026) I.D, II.F",
+    "lastVerified": "2026-12-18",
+    "note": "The manual accepts documents printed to PDF and scans at 300 dpi; it does not require searchable text."
+  },
+  "flattenForms": {
+    "stance": "unknown",
+    "prepDefault": "off",
+    "authority": "No E.D. Mo. source found",
+    "lastVerified": "2026-12-18",
+    "note": "Neither the local rules nor the Procedures Manual read for this build address fillable form fields."
+  },
+  "splitNaming": "{name} - Part {n} of {total}"
+}

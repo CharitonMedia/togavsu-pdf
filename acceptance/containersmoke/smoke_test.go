@@ -1,0 +1,450 @@
+//go:build containersmoke
+
+// Package containersmoke is the module's container smoke test (docs/PRD.md section 12):
+// the real module image, started the way the supervisor starts a module (user 65532,
+// every capability dropped, no-new-privileges, the module's secrets as files and a data
+// volume at /var/lib/togavsu-pdf), wired to the core from the kit's coretest. Through the
+// core's /m/pdf/ route it opens a fixture PDF, runs OCR, Bates numbering and verified
+// redaction on it, and checks the outputs that come back as core files.
+//
+// Run it with scripts/ci/container-smoke.sh <image>, which builds nothing and sets
+// PDF_SMOKE_IMAGE. It needs Docker and TOGAVSU_TEST_DATABASE_URL (Postgres reachable on
+// the host network), like the acceptance suite.
+//
+// testdata/scan.pdf is synthetic (the core's fixture names): a one-page caption set in
+// Typst with formbook's Liberation Serif and rasterized by Ghostscript's pdfimage8 device
+// at 150 dpi, so it has no text layer until OCR runs.
+package containersmoke
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
+)
+
+const moduleID = "pdf"
+
+// Poll interval while waiting for the container to answer /healthz. There is no
+// deadline: the wait ends when the module answers or its container stops.
+const healthPoll = 500 * time.Millisecond
+
+type container struct {
+	name   string
+	volume string
+	base   *url.URL
+	err    error
+}
+
+func TestContainerSmoke(t *testing.T) {
+	image := os.Getenv("PDF_SMOKE_IMAGE")
+	if image == "" {
+		t.Fatal("PDF_SMOKE_IMAGE is not set; run scripts/ci/container-smoke.sh <image>")
+	}
+	name := os.Getenv("PDF_SMOKE_NAME")
+	if name == "" {
+		name = "claude-pdf-smoke"
+	}
+
+	c := coretest.New(t)
+	dbHost, dbName := database(t, c.DatabaseURL)
+
+	var (
+		mu  sync.Mutex
+		run *container
+	)
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if run != nil {
+			stop(t, run)
+		}
+	})
+	c.Serve(moduleID, func(m coretest.Module) http.Handler {
+		mu.Lock()
+		defer mu.Unlock()
+		if run != nil {
+			stop(t, run)
+		}
+		run = start(t, image, name, m, dbHost, dbName)
+		if run.err != nil {
+			err := run.err
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "module container did not start: "+err.Error(), http.StatusBadGateway)
+			})
+		}
+		return httputil.NewSingleHostReverseProxy(run.base)
+	})
+
+	files, err := modulekit.ReadDir(filepath.Join("..", "..", "package"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, _, err := modulekit.BuildInstallable(priv, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.TrustKey("PDF smoke test key", pub)
+	c.Install(signed)
+	c.ApproveAll(moduleID)
+	mu.Lock()
+	started := run
+	mu.Unlock()
+	if started == nil {
+		t.Fatal("the core never deployed the module")
+	}
+	if started.err != nil {
+		t.Fatalf("module container: %v", started.err)
+	}
+
+	s := &smoke{t: t, c: c, matter: c.Open}
+	s.ctx = s.contextToken(coretest.Attorney)
+
+	scan, err := os.ReadFile(filepath.Join("testdata", "scan.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := s.publish(coretest.Attorney, "smoke-scan.pdf", scan)
+
+	// Open the file as a workspace document and read a byte range of it.
+	doc := s.call("POST", "/api/documents", map[string]any{"file_id": source}, http.StatusOK, http.StatusCreated)
+	docID, _ := doc["id"].(string)
+	if docID == "" {
+		t.Fatalf("open document: no id in %v", doc)
+	}
+	head := s.raw("GET", "/api/documents/"+docID+"/content", nil, "Range", "bytes=0-4")
+	if head.Code != http.StatusPartialContent || head.Body != "%PDF-" {
+		t.Fatalf("range read: %d %q", head.Code, head.Body)
+	}
+
+	// The fixture is a scan: no text layer yet.
+	if n := s.locate(source, "Placeholder"); n != 0 {
+		t.Fatalf("the scanned fixture already has %d text matches", n)
+	}
+
+	// OCR makes it searchable.
+	ocr := s.tool("ocr_pdf", map[string]any{"input": source, "output_name": "smoke-ocr.pdf", "languages": []string{"eng"}})
+	ocrFile := s.output(ocr)
+	if v, _ := ocr["verifiedPages"].(float64); v < 1 {
+		t.Fatalf("OCR verified no pages: %v", ocr)
+	}
+	if n := s.locate(ocrFile, "Placeholder"); n < 1 {
+		t.Fatal("OCR output has no searchable text")
+	}
+
+	// Bates numbering.
+	bates := s.output(s.tool("bates_stamp", map[string]any{"input": ocrFile, "output_name": "smoke-bates.pdf", "prefix": "SMOKE"}))
+	if n := s.locate(bates, "SMOKE000001"); n < 1 {
+		t.Fatal("Bates output has no SMOKE000001 stamp")
+	}
+	if !strings.HasPrefix(s.download(coretest.Attorney, bates), "%PDF-") {
+		t.Fatal("the Bates output core file is not a PDF")
+	}
+
+	// Verified redaction: the term is gone from the text layer.
+	red := s.tool("redact_terms", map[string]any{"input": ocrFile, "output_name": "smoke-redacted.pdf", "terms": []string{"Placeholder"}})
+	if surviving, _ := red["survivingTerms"].([]any); len(surviving) != 0 {
+		t.Fatalf("redaction left terms: %v", surviving)
+	}
+	if n := s.locate(s.output(red), "Placeholder"); n != 0 {
+		t.Fatalf("redacted output still has %d matches", n)
+	}
+
+	// The source file is unchanged: still one version.
+	var versions struct {
+		Data []any `json:"data"`
+	}
+	s.coreJSON(coretest.Attorney, "/api/v1/files/"+source+"/versions", &versions)
+	if len(versions.Data) != 1 {
+		t.Fatalf("source file has %d versions, want 1", len(versions.Data))
+	}
+}
+
+// --- the container ---
+
+func start(t *testing.T, image, name string, m coretest.Module, dbHost, dbName string) *container {
+	run := &container{name: name, volume: name + "-data"}
+	secrets := t.TempDir()
+	if err := os.Chmod(secrets, 0o755); err != nil {
+		run.err = err
+		return run
+	}
+	for k, v := range m.Deployment.Secrets {
+		// World-readable: the module runs as 65532, the test as the CI user. Test secrets only.
+		if err := os.WriteFile(filepath.Join(secrets, k), []byte(v), 0o644); err != nil {
+			run.err = err
+			return run
+		}
+	}
+	port, err := freePort()
+	if err != nil {
+		run.err = err
+		return run
+	}
+	_ = docker("rm", "-f", name)
+	if out, err := dockerOut("volume", "create", run.volume); err != nil {
+		run.err = fmt.Errorf("volume create: %v: %s", err, out)
+		return run
+	}
+	args := []string{"run", "-d", "--name", name, "--network", "host",
+		"--user", "65532:65532", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+		"-v", secrets + ":/run/secrets:ro", "-v", run.volume + ":/var/lib/togavsu-pdf",
+		image,
+		"-listen", "127.0.0.1:" + strconv.Itoa(port), "-core", m.CoreURL, "-secrets", "/run/secrets",
+		"-db-host", dbHost, "-db-name", dbName}
+	if out, err := dockerOut(args...); err != nil {
+		run.err = fmt.Errorf("docker run: %v: %s", err, out)
+		return run
+	}
+	run.base = &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(port)}
+	for {
+		resp, err := http.Get(run.base.String() + "/healthz")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return run
+			}
+		}
+		state, _ := dockerOut("inspect", "-f", "{{.State.Running}}", name)
+		if strings.TrimSpace(state) != "true" {
+			logs, _ := dockerOut("logs", name)
+			run.err = fmt.Errorf("the module container stopped before /healthz answered 200:\n%s", logs)
+			return run
+		}
+		time.Sleep(healthPoll)
+	}
+}
+
+func stop(t *testing.T, run *container) {
+	if t.Failed() {
+		if logs, err := dockerOut("logs", run.name); err == nil {
+			t.Logf("module container log:\n%s", logs)
+		}
+	}
+	_ = docker("rm", "-f", run.name)
+	_ = docker("volume", "rm", "-f", run.volume)
+}
+
+func docker(args ...string) error {
+	_, err := dockerOut(args...)
+	return err
+}
+
+func dockerOut(args ...string) (string, error) {
+	out, err := exec.Command("docker", args...).CombinedOutput()
+	return string(out), err
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// database is the Postgres host:port and database name the module connects to.
+func database(t *testing.T, dsn string) (host, name string) {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Host, strings.TrimPrefix(u.Path, "/")
+}
+
+// --- calls ---
+
+type smoke struct {
+	t      *testing.T
+	c      *coretest.Core
+	matter string
+	ctx    string
+}
+
+func (s *smoke) contextToken(who string) string {
+	s.t.Helper()
+	r := s.c.As(who).Do("POST", "/api/v1/modules/"+moduleID+"/context-tokens", map[string]any{"matter_id": s.matter})
+	if r.Code != http.StatusCreated {
+		s.t.Fatalf("context token: %d %s", r.Code, r.Body)
+	}
+	tok, _ := r.JSON["token"].(string)
+	return tok
+}
+
+// resp is a module answer.
+type resp struct {
+	Code int
+	Body string
+}
+
+// raw calls the module through the core's /m/pdf/ route the way an agent (or the app in
+// its opaque-origin frame) does: the attorney's context token in X-Togavsu-Context-Token
+// and no session cookie, so the core asks for no CSRF token.
+func (s *smoke) raw(method, path string, body []byte, headers ...string) resp {
+	s.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, s.c.URL+"/m/"+moduleID+path, rd)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	req.Header.Set(coretest.ContextHeader, s.ctx)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return resp{Code: res.StatusCode, Body: string(b)}
+}
+
+func (s *smoke) call(method, path string, body any, codes ...int) map[string]any {
+	s.t.Helper()
+	var b []byte
+	if body != nil {
+		var err error
+		if b, err = json.Marshal(body); err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	r := s.raw(method, path, b)
+	ok := false
+	for _, code := range codes {
+		ok = ok || r.Code == code
+	}
+	if !ok {
+		s.t.Fatalf("%s %s: %d %s", method, path, r.Code, r.Body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &out); err != nil {
+		s.t.Fatalf("%s %s: not JSON: %s", method, path, r.Body)
+	}
+	return out
+}
+
+// tool runs an MCP tool through the agent API and waits for it. Inputs name core file
+// ids; a tool that writes names its output with output_name (the agent API takes no
+// paths), and its output goes on the smoke matter.
+func (s *smoke) tool(name string, args map[string]any) map[string]any {
+	s.t.Helper()
+	if _, ok := args["output_name"]; ok {
+		args["matter_id"] = s.matter
+	}
+	out := s.call("POST", "/api/tools/"+name+"?wait=true", args, http.StatusOK)
+	if res, ok := out["result"].(map[string]any); ok {
+		out = res
+	}
+	if okv, present := out["ok"]; present && okv != true {
+		s.t.Fatalf("tool %s failed: %v", name, out)
+	}
+	return out
+}
+
+// output is the core file id of a tool's output.
+func (s *smoke) output(result map[string]any) string {
+	s.t.Helper()
+	id, _ := result["output"].(string)
+	if id == "" {
+		s.t.Fatalf("no output file id in %v", result)
+	}
+	return id
+}
+
+func (s *smoke) locate(fileID, query string) int {
+	s.t.Helper()
+	res := s.tool("locate_text", map[string]any{"input": fileID, "query": query})
+	n, _ := res["matchCount"].(float64)
+	return int(n)
+}
+
+// publish uploads data as a new core file on the smoke matter, as a person would.
+func (s *smoke) publish(who, name string, data []byte) string {
+	s.t.Helper()
+	sum := sha256.Sum256(data)
+	u := s.c.As(who)
+	up := u.Must(http.StatusCreated, "POST", "/api/v1/file-uploads", map[string]any{
+		"file_name": name, "size_bytes": len(data), "sha256": hex.EncodeToString(sum[:]),
+		"media_type": "application/pdf", "matter_id": s.matter})
+	id, _ := up.JSON["id"].(string)
+	// The core takes the bytes in chunks of the size it answers, then a complete.
+	chunk, _ := up.JSON["chunk_size_bytes"].(float64)
+	if chunk < 1 {
+		s.t.Fatalf("upload: no chunk size in %v", up.JSON)
+	}
+	for off := 0; off < len(data); off += int(chunk) {
+		end := min(off+int(chunk), len(data))
+		r := u.Raw("PUT", "/api/v1/file-uploads/"+id, data[off:end], "Content-Type", "application/octet-stream",
+			"Content-Range", fmt.Sprintf("bytes %d-%d/%d", off, end-1, len(data)))
+		if r.Code/100 != 2 {
+			s.t.Fatalf("upload: %d %s", r.Code, r.Body)
+		}
+	}
+	u.Must(http.StatusOK, "POST", "/api/v1/file-uploads/"+id+"/complete", map[string]any{})
+	f := u.Must(http.StatusCreated, "POST", "/api/v1/files", map[string]any{"upload_id": id, "matter_id": s.matter, "name": name})
+	fid, _ := f.JSON["id"].(string)
+	return fid
+}
+
+func (s *smoke) coreJSON(who, path string, v any) {
+	s.t.Helper()
+	r := s.c.As(who).Do("GET", path, nil)
+	if r.Code != http.StatusOK {
+		s.t.Fatalf("GET %s: %d %s", path, r.Code, r.Body)
+	}
+	if err := json.NewDecoder(bytes.NewReader([]byte(r.Body))).Decode(v); err != nil && err != io.EOF {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *smoke) download(who, fileID string) string {
+	s.t.Helper()
+	var vs struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	s.coreJSON(who, "/api/v1/files/"+fileID+"/versions", &vs)
+	if len(vs.Data) == 0 {
+		s.t.Fatalf("file %s has no versions", fileID)
+	}
+	r := s.c.As(who).Do("GET", "/api/v1/files/"+fileID+"/versions/"+vs.Data[0].ID+"/download", nil)
+	if r.Code != http.StatusOK {
+		s.t.Fatalf("download %s: %d", fileID, r.Code)
+	}
+	return r.Body
+}

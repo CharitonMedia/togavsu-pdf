@@ -1,9 +1,11 @@
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react"; // Togavsu: ReactNode
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { RpIconSprite } from "./icons/RpIcon";
 import { recordDiagnosticEvent } from "./lib/diagnostics";
+// Togavsu: the host layer decides which runtime features exist.
+import { hostCapabilities } from "./lib/host";
 import "./styles.css";
 
 declare global {
@@ -18,6 +20,12 @@ if (!root) {
   throw new Error("RaioPDF root element was not found.");
 }
 
+// Togavsu: the module build installs error logging after its host is ready.
+// Declared before the first installLocalErrorLogging() call: a later `let`
+// would still be in its temporal dead zone there and throw on the desktop,
+// where diagnostics is on from the start.
+let errorLoggingInstalled = false;
+
 installLocalErrorLogging();
 
 void mountApp();
@@ -31,6 +39,21 @@ async function mountApp(): Promise<void> {
     await import("@wdio/tauri-plugin");
   }
 
+  // Togavsu: the module build (`--mode togavsu`) installs the Togavsu host,
+  // loads preferences and starts pdf.js before the first render, and renders
+  // the in-app picker beside the app. `MODE` is inlined at build time, so the
+  // desktop build drops this branch and its imports.
+  let moduleExtras: ReactNode = null;
+  if (import.meta.env.MODE === "togavsu") {
+    const [{ bootTogavsu }, { TogavsuPickerHost }] = await Promise.all([
+      import("./lib/host/togavsuBoot"),
+      import("./components/TogavsuPickerDialog"),
+    ]);
+    const boot = await bootTogavsu();
+    installLocalErrorLogging();
+    moduleExtras = <TogavsuPickerHost pickers={boot.pickers} api={boot.host.api} />;
+  }
+
   createRoot(root!).render(
     <StrictMode>
       <RpIconSprite />
@@ -39,14 +62,17 @@ async function mountApp(): Promise<void> {
       <AppErrorBoundary>
         <App />
       </AppErrorBoundary>
+      {moduleExtras}
     </StrictMode>,
   );
 }
 
 function installLocalErrorLogging(): void {
-  if (!isTauriRuntime()) {
+  // Togavsu: gate on the host's diagnostics, not on the Tauri runtime.
+  if (!hostCapabilities().diagnostics || errorLoggingInstalled) {
     return;
   }
+  errorLoggingInstalled = true;
 
   window.addEventListener("error", (event) => {
     recordDiagnosticEvent("window.error", event.message || "Uncaught UI error", [
@@ -77,8 +103,4 @@ function reasonMessage(reason: unknown): string {
 
 function reasonStack(reason: unknown): string | null {
   return reason instanceof Error && reason.stack ? reason.stack : null;
-}
-
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
 }

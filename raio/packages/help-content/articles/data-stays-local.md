@@ -4,6 +4,7 @@ title: Your data never leaves your computer
 group: getting-started
 summary: Every document operation runs on your own machine. Your files aren't uploaded, and there's no account.
 order: 20
+moduleNote: "In Togavsu, documents open from your matters and the work runs inside the PDF module on your firm's Togavsu server. Nothing goes to an outside service. Crash reports and Open Raio to AI are not part of the module; agents use the module's API instead."
 ---
 
 # Your data never leaves your computer

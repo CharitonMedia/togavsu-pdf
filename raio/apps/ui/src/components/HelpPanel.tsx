@@ -11,6 +11,8 @@ import { helpArticles, type HelpArticle } from "@raiopdf/help-content";
 import { SearchIcon } from "../icons";
 import { FloatingDialog } from "./FloatingDialog";
 import "./HelpPanel.css";
+// Togavsu: external links go through the host in the module build.
+import { getHost, isTogavsuHost } from "../lib/host";
 
 const HELP_GROUPS = [
   { id: "getting-started", label: "Getting Started" },
@@ -162,6 +164,12 @@ export function HelpPanel({ onClose, initialArticleId }: HelpPanelProps) {
           {article ? (
             <>
               <h3 id={articleRegionId} className="help-panel__region-label">Article</h3>
+              {/* Togavsu: the module build shows the article's module note first. */}
+              {isTogavsuHost() && (article as HelpArticle).moduleNote ? (
+                <p className="help-panel__module-note" role="note">
+                  {(article as HelpArticle).moduleNote}
+                </p>
+              ) : null}
               <div
                 className="help-panel__article-body"
                 dangerouslySetInnerHTML={{ __html: article.html }}
@@ -181,9 +189,16 @@ export function HelpPanel({ onClose, initialArticleId }: HelpPanelProps) {
   );
 }
 
+// Togavsu: the module build leaves out articles about desktop-only features.
+function listedArticles(): readonly (typeof helpArticles)[number][] {
+  return isTogavsuHost()
+    ? helpArticles.filter((article) => !(article as HelpArticle).desktopOnly)
+    : helpArticles;
+}
+
 function groupArticles(query: string) {
   const normalizedQuery = normalize(query);
-  const ranked = helpArticles
+  const ranked = listedArticles() // Togavsu: was helpArticles
     .map((article) => ({
       article,
       rank: getSearchRank(article, normalizedQuery),
@@ -196,7 +211,7 @@ function groupArticles(query: string) {
     ))
     .map(({ article }) => article);
 
-  const source = normalizedQuery ? ranked : [...helpArticles].sort(compareArticles);
+  const source = normalizedQuery ? ranked : [...listedArticles()].sort(compareArticles); // Togavsu: was helpArticles
 
   return HELP_GROUPS.map((group) => ({
     ...group,
@@ -257,6 +272,12 @@ async function openExternalHttpsLink(
   }
 
   try {
+    // Togavsu: the module opens external links with window.open.
+    if (isTogavsuHost()) {
+      await getHost().openExternal(url.href);
+      setExternalLinkNote(null);
+      return;
+    }
     const { open } = await import("@tauri-apps/plugin-shell");
     await open(url.href);
     setExternalLinkNote(null);

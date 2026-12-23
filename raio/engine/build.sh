@@ -115,10 +115,21 @@ fi
 
 mkdir -p -- "$DIST_DIR"
 
+# Togavsu: engine/dependency-overrides.gradle raises the bundled Java libraries that have
+# HIGH or CRITICAL CVEs to fixed releases, without changing the vendored tree.
+DEPENDENCY_OVERRIDES="$SCRIPT_DIR/dependency-overrides.gradle"
+if [[ ! -s "$DEPENDENCY_OVERRIDES" ]]; then
+  echo "Missing dependency overrides: $DEPENDENCY_OVERRIDES" >&2
+  exit 1
+fi
+# Togavsu: record the overrides Gradle starts with.
+DEPENDENCY_OVERRIDES_SHA=$(sha256_file "$DEPENDENCY_OVERRIDES")
+
 (
   cd "$UPSTREAM_DIR"
   env -u DISABLE_ADDITIONAL_FEATURES -u DOCKER_ENABLE_SECURITY \
     STIRLING_FLAVOR=core ./gradlew :stirling-pdf:bootJar \
+    --init-script "$DEPENDENCY_OVERRIDES" \
     "-PjpdfiumPlatforms=$PLATFORM" \
     -x test -x spotlessCheck
 )
@@ -157,7 +168,14 @@ tag=$PINNED_TAG
 commit=$PINNED_COMMIT
 platform=$PLATFORM
 sha256=$DIST_SHA
+dependency_overrides_sha256=$DEPENDENCY_OVERRIDES_SHA
 EOF
+
+# Togavsu: reject a build if its overrides changed while Gradle was running.
+if ! bash "$SCRIPT_DIR/verify-dist.sh" "$DIST_JAR" "$PLATFORM"; then
+  echo "Built JAR failed verification: $DIST_JAR" >&2
+  exit 1
+fi
 
 printf 'Built JAR: %s\n' "$JAR_PATH"
 printf 'JAR size: %s\n' "$(du -h "$JAR_PATH" | awk '{print $1}')"

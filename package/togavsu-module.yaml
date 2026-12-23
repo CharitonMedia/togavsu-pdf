@@ -1,0 +1,240 @@
+# PDF: RaioPDF, Macrify LLC's free PDF suite for law firms, inside Togavsu. View, search,
+# annotate, fill and sign, organize pages, OCR, verified redaction, Bates numbering,
+# production sets, exhibit binders, Prepare for Filing with court rule packs, case
+# captions and table of authorities, on matter files.
+#
+# Built on RaioPDF by Macrify LLC (GPL-3.0, https://github.com/Macrify-LLC/raiopdf, through
+# the fork https://github.com/CharitonMedia/raiopdf) and formbook by David Awad (GPL-3.0,
+# https://github.com/davidawad/formbook). The help page "About and credits" says more.
+id: pdf
+name: PDF
+version: "1.0.1"
+author: Chariton Media
+homepage: https://github.com/CharitonMedia/togavsu-pdf
+license: GPL-3.0
+price: Free
+container:
+  image: ghcr.io/charitonmedia/togavsu-pdf
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  port: 8080
+  data_dir: /var/lib/togavsu-pdf
+  quiesce: /quiesce
+network: []
+permissions:
+  - scope: matters:read
+    reason: List the matters you can see in the Open, Save As and output pickers.
+  - scope: files:read
+    reason: Open a matter PDF as a working copy and list the PDFs on a matter.
+  - scope: files:write
+    reason: Save a new version, Save As a new file, and publish the outputs of builders on the matter.
+  - scope: settings:read
+    reason: Read this module's settings (job limits, retention, engine memory, default court pack).
+  - scope: module_settings:write
+    reason: Let an admin save this module's settings from its own settings page.
+  - scope: users:directory
+    reason: Name the person who changed a court pack value next to the rule it changed.
+tabs:
+  - id: home
+    title: PDF
+    placement: home
+    path: /home
+  - id: app
+    title: PDF app
+    placement: home
+    path: /app/
+  - id: matter
+    title: PDF
+    placement: matter
+    path: /matter
+matter_items:
+  - id: open-pdf-tools
+    kind: action
+    title: Open PDF tools
+    path: /matter/tools
+sidebar:
+  - id: pdf
+    title: PDF
+    path: /home
+    section: documents
+    icon: file
+    order: 230
+settings:
+  - key: default_pack
+    label: Court pack chosen first in Prepare for Filing and filing packets
+    type: string
+    default: "missouri-efiling"
+  - key: ocr_languages
+    label: OCR languages offered (Tesseract codes, comma-separated; installed eng)
+    type: string
+    default: "eng"
+  - key: production_attorney_only
+    label: Publish production set outputs and privilege logs attorney-only
+    type: bool
+    default: "true"
+  - key: engine_max_heap_mb
+    label: PDF engine memory ceiling (MB)
+    type: int
+    default: "2048"
+  - key: engine_idle_minutes
+    label: Stop the PDF engine after this many minutes unused
+    type: int
+    default: "15"
+  - key: max_parallel_jobs
+    label: Jobs that run at once
+    type: int
+    default: "2"
+  - key: node_lane_max_mb
+    label: Largest input the builder lane takes (MB)
+    type: int
+    default: "400"
+  - key: max_input_mb
+    label: Largest single file the module opens (MB)
+    type: int
+    default: "500"
+  - key: work_retention_hours
+    label: Remove unused working copies after this many hours
+    type: int
+    default: "24"
+  - key: large_doc_threshold_mb
+    label: Switch the viewer to the large-document lane at this size (MB)
+    type: int
+    default: "50"
+help:
+  heading: PDF
+  pages:
+    - id: overview
+      title: PDF
+      keywords: [pdf, raiopdf, annotate, ocr, redaction, bates, binder, filing]
+      covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/app, /modules/pdf/tabs/matter]
+      body: |
+        PDF brings RaioPDF, a free PDF suite built for law firms, into Togavsu. View, search, annotate, fill and sign, organize pages, run OCR, redact with verification, Bates number, build production sets and exhibit binders, and prepare files for filing with court rule packs.
+
+        **Where it is:** **PDF** in the sidebar (recent documents and Open a matter file), the **PDF** tab on a matter (the matter's PDFs and its builders), and **Open PDF tools** on a matter.
+
+        Your files stay in Togavsu. The module opens a working copy of a file version and saves back to the matter as a new version or a new file. Working copies are removed after the hours set in **Remove unused working copies**.
+
+        Admins, attorneys and staff use PDF on every matter. Attorney-only files apply to every file it opens.
+    - id: opening-saving
+      title: Opening and saving
+      keywords: [open, save, save as, version, upload, download, print]
+      covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/app]
+      body: |
+        **Open** lists the matters you can see and the PDFs on them. Opening a file makes a working copy of that version for you alone.
+
+        **Save** writes a new version of the same file when you may change it. The version you opened is never changed. **Save As** publishes a new file on the matter you pick.
+
+        A PDF you drop in from your computer opens unsaved. **Save** then asks which matter it goes on.
+
+        **Print** opens the PDF in a new browser tab, where your browser prints it. **Download** keeps a copy on your computer.
+    - id: filing
+      title: Prepare for Filing and court packs
+      keywords: [filing, preflight, court pack, missouri, federal, eighth circuit, rules]
+      covers: [/modules/pdf/tabs/app, /modules/pdf/tabs/matter]
+      body: |
+        **Prepare for Filing** checks a PDF against a court pack (page size, file size, searchable text, metadata and more), fixes what it can and splits a file that is too large. The split parts are published on the matter you pick. Each check names the rule it comes from.
+
+        Packs: Missouri eFiling, the Eastern and Western Districts of Missouri, the Eighth Circuit, federal CM/ECF, Florida, Georgia (two portals) and Indiana. The firm's first choice is the **Court pack chosen first** setting.
+
+        **Every rule is a firm setting.** An admin can change any value in a pack, or reset it to the shipped value, under **Court packs** on the PDF admin pages. A check that uses a changed value names the firm setting, who changed it and when, next to the original rule. An admin can also copy a pack into a firm pack for a court no pack covers.
+
+        These checks are guidance, not legal advice. Check your court's current rules.
+    - id: redaction
+      title: Redaction
+      keywords: [redaction, redact, verified, privacy]
+      covers: [/modules/pdf/tabs/app]
+      body: |
+        Verified redaction removes the text under each area or search hit, not just covers it. After it runs, the tool extracts the text again and checks that nothing redacted is left. If that check fails, it writes no output and tells you what it found.
+
+        What it does not promise: it can't find text that is only in a picture unless OCR has run first, and it doesn't remove what you didn't select. Review the result before you file or produce it.
+    - id: bates-productions
+      title: Bates and productions
+      keywords: [bates, production, privilege log, dat, load file]
+      covers: [/modules/pdf/tabs/matter]
+      body: |
+        **Bates numbering** stamps a prefix and number on every page. A **production set** Bates-numbers a group of matter PDFs and publishes the numbered PDFs, an index, a DAT load file, a draft privilege log and one ZIP of the whole package on the matter.
+
+        Production outputs and privilege logs are published attorney-only while the setting **Publish production set outputs and privilege logs attorney-only** is on (the default). Other outputs follow the source file's attorney-only flag.
+    - id: exhibits-binders
+      title: Exhibits and binders
+      keywords: [exhibit, binder, stamp, cover page, table of contents]
+      covers: [/modules/pdf/tabs/matter, /modules/pdf/tabs/app]
+      body: |
+        **Exhibit stamps** put a label on the first page of each exhibit. An **exhibit binder** joins a main document and its exhibits with cover pages, stamps and a table of contents, and publishes the binder on the matter.
+
+        Stamp designs and case profiles are yours. An admin can publish a set as the firm default, which anyone with no set of their own then uses. Saved signatures are yours alone and are never shared.
+    - id: court-templates
+      title: Court templates
+      keywords: [caption, cover page, template, formbook, missouri]
+      covers: [/modules/pdf/tabs/app]
+      body: |
+        The **Case caption and cover page** tool has a **Court template** choice: Missouri state courts, the Eastern and Western Districts of Missouri, both bankruptcy courts there, the Eighth Circuit and its Bankruptcy Appellate Panel. Fill in the caption fields (or pick a case profile) and the tool renders a caption or cover page you can save or put at the front of the open document.
+
+        These templates come from formbook. formbook marks every court as checked by machine, not reviewed by a lawyer. Check the result against your court's rules before you file.
+    - id: agents
+      title: Agents
+      keywords: [api, openapi, agent, endpoint, json, tools, ops, mcp]
+      covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/matter]
+      body: |
+        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role and attorney-only files.
+
+        **Files in, files out.** Name a PDF by the id of one of your open documents or by a core file id. Name the matter for outputs with `matter_id`. Outputs are published on that matter as core files, and the answer gives their file ids. Paths are never taken or given back.
+
+        **Tools.** `GET /m/pdf/api/tools` lists RaioPDF's 28 tools, each with its input schema. Run one with `POST /m/pdf/api/tools/{tool}` and the tool's fields. A tool that writes also takes `matter_id` and, if you like, `output_name`. The answer keeps RaioPDF's fields with each output as a file id, plus `published`: each output's `file_id`, `name` and `document_id`, a working copy you can pass to the next call. Production sets, batch cleanup and filing packets also publish one ZIP of the package (`package_zip`).
+
+        **Ops.** `GET /m/pdf/api/ops` lists the engine's operations: watermark, protect, normalize, repair, linearize, insert and replace pages, area redaction, apply edits (annotations, form fill and flatten), Prepare for Filing plans, binders, productions and more. Run one with `POST /m/pdf/api/ops/{op}` and the arguments it lists. File arguments take document or file ids. With `matter_id` the outputs are published on the matter. Without it they come back as unsaved document ids, which you can pass on or publish with Save As. An argument the schema shows with a `default` gets RaioPDF's own default when you leave it out. Batch cleanup's `operations` and the filing packet's `selectedStepIds` have no fixed default in the ops, because RaioPDF picks them from the court pack; the tools `batch_cleanup` and `build_filing_packet` do that for you.
+
+        **Jobs.** Long calls answer `202` with a job id. Read `GET /m/pdf/api/jobs/{id}`, stream progress as NDJSON from `GET /m/pdf/api/jobs/{id}/events`, cancel with `POST /m/pdf/api/jobs/{id}/cancel`, or add `?wait=true` to wait for the result.
+
+        **Court packs.** A filing tool with no pack named uses the setting **Court pack chosen first**. A pack the firm changed, or a firm pack, is refused by the tools and by the batch cleanup and filing packet ops with `FIRM_PACK_VALUES` rather than run on rules the firm didn't choose. Use Prepare for Filing in the app for those.
+
+        **Passwords** for protect, decrypt and remove encryption go in the request body only. They are never logged or stored.
+
+        **Ask the person** for legal choices (the court, a size limit, the Bates prefix and starting number, designations, what to redact, what to withhold) instead of guessing. The attorney has the final word: report what was checked, what wasn't, and what the tools flagged.
+
+        Example: make a matter file searchable and publish the copy on its matter.
+
+        ```
+        POST /m/pdf/api/tools/ocr_pdf?wait=true
+        X-Togavsu-Context-Token: <token>
+        Content-Type: application/json
+
+        {"input": "<file id>", "matter_id": "<matter id>", "output_name": "Searchable copy.pdf"}
+        ```
+
+        The answer looks like `{"ok": true, "output": "<new file id>", "verifiedPages": 3, "garbledPages": 0, "published": [{"file_id": "<new file id>", "name": "Searchable copy.pdf", "document_id": "<document id>"}]}`.
+
+        Workflows:
+
+        - **E-filing prep:** ask which court and the portal's size limit. Run `prepare_for_filing` with `input` and `pack` and note every warning and its rule. Then `build_filing_packet` with `sources` and `matter_id` (and `splitSizeMb` and `maxFileBytes` for the limit). Upload the parts in order and check each one's size.
+        - **Verified redaction:** get the exact terms. Make sure the pages have searchable text (run `ocr_pdf` first on a scan). Run `redact_terms`; it writes nothing unless no term survives. Confirm with `locate_text` on the output.
+        - **Bates:** `bates_stamp` for one document, `bates_stamp_folder` for one continuous sequence over several. Ask for the prefix and the starting number.
+        - **Productions:** `build_production_set` with the sources in order, the prefix and each source's designation and status. The privilege log is a draft for the attorney to finish. To continue an earlier production, pass its package ZIP's file id as `continueFrom`. Outputs are attorney-only while that setting is on.
+        - **Binders:** `build_exhibit_binder` with `main` and `exhibits`, each `{path, label}` with path a document or file id. `build_cover_page` makes a caption page; the `render_template` op renders a formbook court template.
+
+        Endpoints by operationId:
+
+        - Pickers: `listMatters` (GET /api/matters), `listMatterFiles` (GET /api/matters/{matter_id}/files)
+        - Documents: `openDocument` (POST /api/documents), `listDocuments` (GET /api/documents), `getDocument` (GET /api/documents/{id}), `readDocumentContent` (GET /api/documents/{id}/content, with Range), `saveDocument` (POST /api/documents/{id}/save), `saveDocumentAs` (POST /api/documents/{id}/save-as), `closeDocument` (DELETE /api/documents/{id}), `printDocument` (POST /api/documents/{id}/print), `printBytes` (POST /api/print), `openPrintLink` (GET /api/print/{token}, the link those two answer; its token is the credential)
+        - Autosave: `putWorkingCopy` (PUT /api/documents/{id}/working), `getDraft` (GET /api/documents/{id}/draft), `putDraft` (PUT /api/documents/{id}/draft), `deleteDraft` (DELETE /api/documents/{id}/draft)
+        - Recovery: `claimDocumentRecovery` (PUT /api/documents/{id}/recovery-claim), `releaseDocumentRecovery` (DELETE /api/documents/{id}/recovery-claim). If a previous tab closed without releasing its claim, use Open here in the recent documents list.
+        - Uploads: `startUpload` (POST /api/uploads), `putUploadChunk` (PUT /api/uploads/{upload_id}), `finishUpload` (POST /api/uploads/{upload_id}/finish), `abortUpload` (DELETE /api/uploads/{upload_id})
+        - Tools: `listTools` (GET /api/tools), `getTool` (GET /api/tools/{tool}), `runTool` (POST /api/tools/{tool})
+        - Ops: `listOps` (GET /api/ops), `runOp` (POST /api/ops/{op})
+        - App commands: `runHostCommand` (POST /api/host/{command}), what the PDF app itself calls; the engine itself is at `/api/engine/`
+        - Jobs: `listJobs` (GET /api/jobs), `getJob` (GET /api/jobs/{id}), `streamJobEvents` (GET /api/jobs/{id}/events), `cancelJob` (POST /api/jobs/{id}/cancel)
+        - Preferences: `getPrefs` (GET /api/prefs), `putPref` (PUT /api/prefs/{key}), `deletePref` (DELETE /api/prefs/{key}), `listFirmPrefs` (GET /api/prefs/firm), `publishFirmPref` (PUT /api/prefs/{key}/firm), `deleteFirmPref` (DELETE /api/prefs/{key}/firm)
+        - Court packs: `listPacks` (GET /api/packs), `getPack` (GET /api/packs/{id}), `setPackValues` (PUT /api/packs/{id}/values), `resetPackValue` (DELETE /api/packs/{id}/values), `createFirmPack` (POST /api/packs), `deleteFirmPack` (DELETE /api/packs/{id})
+        - Court templates: `listTemplates` (GET /api/templates), `renderTemplate` (POST /api/templates/render)
+        - Settings: `getAppConfig` (GET /api/config)
+        - Admin: `getSettings` (GET /api/settings), `saveSettings` (PUT /api/settings), `getDiagnostics` (GET /api/diagnostics)
+    - id: about
+      title: About and credits
+      keywords: [about, credits, license, raiopdf, formbook, macrify, source]
+      covers: [/modules/pdf/tabs/home]
+      body: |
+        PDF is built on the work of others.
+
+        - **RaioPDF** by Macrify LLC, GPL-3.0: the engine, the legal workflows and the screens. [Macrify-LLC/raiopdf](https://github.com/Macrify-LLC/raiopdf), through our fork [CharitonMedia/raiopdf](https://github.com/CharitonMedia/raiopdf). RaioPDF bundles Stirling-PDF (MIT core), Tesseract, OCRmyPDF, qpdf, Ghostscript and PDF.js, each under its own license.
+        - **formbook** by David Awad, GPL-3.0: the court templates and rule notes for Missouri and the federal courts in Missouri. [davidawad/formbook](https://github.com/davidawad/formbook).
+
+        This module is GPL-3.0, from Chariton Media. Its source, with the NOTICE file that lists what came from each project and what we changed, is at [CharitonMedia/togavsu-pdf](https://github.com/CharitonMedia/togavsu-pdf). The container image holds the notices and SOURCE.md, which names the source of every bundled program, Ghostscript (AGPL-3.0) included.

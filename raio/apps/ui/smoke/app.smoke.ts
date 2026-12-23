@@ -145,7 +145,16 @@ test("settings offers every jurisdiction pack in an enabled default-jurisdiction
 
   const jurisdictionSelect = settingsDialog.getByRole("combobox", { name: "Default jurisdiction" });
   await expect(jurisdictionSelect).toBeEnabled();
-  await expect(jurisdictionSelect.locator("option")).toHaveCount(5);
+  // Togavsu: every bundled pack, read from the rules package's manifest (the
+  // module adds four Missouri and federal packs to RaioPDF's five).
+  const manifest = JSON.parse(
+    await readFile(new URL("../../../packages/rules/data/packs.manifest.json", import.meta.url), "utf8"),
+  ) as { packs: Record<string, unknown> };
+  const packIds = Object.keys(manifest.packs).sort();
+  await expect(jurisdictionSelect.locator("option")).toHaveCount(packIds.length);
+  expect((await jurisdictionSelect.locator("option").evaluateAll(
+    (options) => options.map((option) => (option as HTMLOptionElement).value),
+  )).sort()).toEqual(packIds);
   await expect(jurisdictionSelect).toHaveValue("florida");
 });
 

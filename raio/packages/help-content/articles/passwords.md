@@ -4,6 +4,7 @@ title: PDF Security
 group: legal
 summary: Create a copy that needs a password to open, or save an unlocked copy.
 order: 90
+moduleNote: "In Togavsu, the PDF module creates protected copies too. You pick the matter the copy is saved to."
 ---
 
 # PDF Security

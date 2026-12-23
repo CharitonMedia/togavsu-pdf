@@ -3,8 +3,12 @@ import { MacrifyMarkIcon } from "../icons";
 import { useSectionFocus } from "../hooks/useSectionFocus";
 import "./SettingsSectionCard.css";
 import "./AboutMacrifySection.css";
+// Togavsu: the module build adds its credit line and opens its source.
+import { getHost, hostCapabilities, hostInvoke, isTogavsuHost } from "../lib/host";
 
 const CONNECT_URL = "https://macrify.me/connect";
+// Togavsu: the module's source, NOTICE and LICENSE (credits RaioPDF and formbook).
+export const TOGAVSU_PDF_SOURCE_URL = "https://github.com/CharitonMedia/togavsu-pdf";
 
 export interface AboutMacrifySectionProps {
   /**
@@ -25,11 +29,16 @@ export function AboutMacrifySection({ focused = false, onFocusHandled }: AboutMa
 
     void (async () => {
       try {
-        if (!isTauriRuntime()) {
+        // Togavsu: in the module, the notices live with the module's source.
+        if (isTogavsuHost()) {
+          await getHost().openExternal(TOGAVSU_PDF_SOURCE_URL);
+          return;
+        }
+        if (!hostCapabilities().windows) { // Togavsu: host capability
           setLicenseStatus("Open source notices are bundled with installed RaioPDF builds.");
           return;
         }
-        const { invoke } = await import("@tauri-apps/api/core");
+        const invoke = hostInvoke(); // Togavsu: through the host layer
         await invoke("open_source_licenses");
       } catch {
         setLicenseStatus("Open source notices could not be opened.");
@@ -62,6 +71,22 @@ export function AboutMacrifySection({ focused = false, onFocusHandled }: AboutMa
         does for a living.
       </p>
 
+      {/* Togavsu: credit the module, both upstream projects and the RaioPDF fork. */}
+      {isTogavsuHost() ? (
+        <p className="settings-section__lede about-macrify__togavsu" data-testid="togavsu-credit">
+          Togavsu PDF by Chariton Media uses{" "}
+          <a href="https://github.com/Macrify-LLC/raiopdf" target="_blank" rel="noreferrer">RaioPDF</a>
+          {" "}by Macrify LLC through the{" "}
+          <a href="https://github.com/CharitonMedia/raiopdf" target="_blank" rel="noreferrer">Chariton Media fork</a>
+          {" "}and{" "}
+          <a href="https://github.com/davidawad/formbook" target="_blank" rel="noreferrer">formbook</a>
+          {" "}by David Awad.{" "}
+          <a href={TOGAVSU_PDF_SOURCE_URL} target="_blank" rel="noreferrer">
+            Module source and credits
+          </a>
+        </p>
+      ) : null}
+
       <div className="about-macrify__actions">
         <a className="about-macrify__cta" href={CONNECT_URL} target="_blank" rel="noreferrer">
           See what Macrify builds
@@ -90,6 +115,3 @@ export function AboutMacrifySection({ focused = false, onFocusHandled }: AboutMa
   );
 }
 
-function isTauriRuntime(): boolean {
-  return "__TAURI_INTERNALS__" in window;
-}

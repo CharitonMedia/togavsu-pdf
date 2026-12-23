@@ -11,6 +11,24 @@ This module is built on the work of others, and we are grateful for it.
 
 [NOTICE](NOTICE) lists what came from each project, at which commit, and what we changed.
 
+## Agents
+
+Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in [`docs/openapi.json`](docs/openapi.json) (the module serves the same document at `/m/pdf/api/openapi.json`). An agent sends a Togavsu context token in `X-Togavsu-Context-Token` and gets exactly what the person behind the token gets: the same role and attorney-only files.
+
+- `GET /m/pdf/api/tools` lists RaioPDF's 28 tools with their input schemas; `POST /m/pdf/api/tools/{tool}` runs one.
+- `GET /m/pdf/api/ops` lists the engine's operations; `POST /m/pdf/api/ops/{op}` runs one.
+- Files go in as document ids or core file ids. Outputs are published on the matter named in `matter_id` and come back as core file ids. Long calls answer `202` with a job id; add `?wait=true` to wait for the result.
+
+```
+POST /m/pdf/api/tools/ocr_pdf?wait=true
+X-Togavsu-Context-Token: <token>
+Content-Type: application/json
+
+{"input": "<file id>", "matter_id": "<matter id>"}
+```
+
+The in-app help page "Agents" has the workflows (e-filing prep, verified redaction, Bates, productions, binders) and every endpoint. The contract is in [`docs/contracts/host-api.md`](docs/contracts/host-api.md).
+
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE). Because RaioPDF and formbook are GPL-3.0, this module is too. The source for every image we publish is this repository at the release tag.

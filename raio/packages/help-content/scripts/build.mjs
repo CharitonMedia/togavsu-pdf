@@ -91,6 +91,10 @@ export async function buildHelpContent() {
       order: frontmatter.order,
       html: renderMarkdownToSanitizedHtml(body),
       plainText: body.trim(),
+      // Togavsu: optional fields for the Togavsu module build. `moduleNote` is
+      // a plain-text note shown at the top of the article there; a
+      // `desktopOnly: true` article is hidden there. The desktop app ignores both.
+      ...moduleFields(frontmatter, fileName),
     });
   }
 
@@ -104,6 +108,26 @@ export async function buildHelpContent() {
   await writeFile(outputFile, formatGeneratedModule(entries), "utf8");
 }
 
+// Togavsu: read and check the module-build fields.
+export function moduleFields(frontmatter, sourceName = "article.md") {
+  const fields = {};
+  if (frontmatter.moduleNote !== undefined) {
+    if (typeof frontmatter.moduleNote !== "string" || !frontmatter.moduleNote.trim()) {
+      throw new Error(`${sourceName} has an empty moduleNote`);
+    }
+    fields.moduleNote = frontmatter.moduleNote.trim();
+  }
+  if (frontmatter.desktopOnly !== undefined) {
+    if (frontmatter.desktopOnly !== "true" && frontmatter.desktopOnly !== "false") {
+      throw new Error(`${sourceName} has invalid desktopOnly frontmatter`);
+    }
+    if (frontmatter.desktopOnly === "true") {
+      fields.desktopOnly = true;
+    }
+  }
+  return fields;
+}
+
 function formatGeneratedModule(entries) {
   return [
     "export interface HelpArticle {",
@@ -114,6 +138,10 @@ function formatGeneratedModule(entries) {
     "  order: number;",
     "  html: string;",
     "  plainText: string;",
+    "  /** Togavsu: a note shown at the top of the article in the Togavsu module build. */",
+    "  moduleNote?: string;",
+    "  /** Togavsu: hidden in the Togavsu module build (describes a desktop-only feature). */",
+    "  desktopOnly?: boolean;",
     "}",
     "",
     "export const helpArticles = " + JSON.stringify(entries, null, 2) + " as const satisfies readonly HelpArticle[];",

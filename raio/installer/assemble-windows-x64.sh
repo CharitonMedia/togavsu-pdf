@@ -267,21 +267,8 @@ copy_engine_jar() {
 }
 
 verify_engine_dist_jar() {
-  local dist_jar=$1
-  local manifest="$dist_jar.source"
-  local expected_tag expected_commit actual_sha
-
-  expected_tag=$(<"$REPO_ROOT/engine/PINNED_TAG")
-  expected_commit=$(<"$REPO_ROOT/engine/PINNED_COMMIT")
-  if [[ ! -f "$dist_jar" || ! -f "$manifest" ]]; then
-    return 1
-  fi
-
-  actual_sha=$(sha256_file "$dist_jar")
-  grep -Fx "tag=$expected_tag" "$manifest" >/dev/null &&
-    grep -Fx "commit=$expected_commit" "$manifest" >/dev/null &&
-    grep -Fx "platform=$TARGET_PLATFORM" "$manifest" >/dev/null &&
-    grep -Fx "sha256=$actual_sha" "$manifest" >/dev/null
+  # Togavsu: the cached JAR must also match the dependency overrides.
+  bash "$REPO_ROOT/engine/verify-dist.sh" "$1" "$TARGET_PLATFORM"
 }
 
 configure_build_jdk() {

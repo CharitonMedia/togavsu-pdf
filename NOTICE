@@ -19,5 +19,124 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
-  raio/      (none yet; each PR that changes raio/ adds a line here)
+  raio/apps/ui/  The Togavsu About screen links to RaioPDF, its fork and formbook.
+             The module browser smoke test checks those links.
+  raio/apps/ui/  Streamed page-operation outputs reopen from the source file.
+             A browser tab claims each recovered document before opening it.
+             A failed initial read releases its claim.
+  raio/installer/ and raio/scripts/  The packaging and release tests accept native
+             path separators and checkout line endings.
+  raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
+    packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
+      federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
+      data/SOURCES-missouri-federal.md, registered in registry.ts and packLoader.node.ts
+      and in packs.manifest.json; firm settings over packs (src/firmSettings.ts:
+      JSON Pointer overrides, firm-setting citations, reset, copy to a firm pack;
+      each added constraint is its own firm value; a policy and the constraint that
+      backs it share a firm-set authority; a value set over a whole object drops the
+      marks of earlier firm values inside it; a constraint's value set by index or by
+      id is one firm value for marks and reset; resetting a field also restores it inside
+      a firm value set over its whole object, and resetting an object also drops the
+      firm values set inside it; a firm pack copied from an effective pack keeps its
+      values but not its firm-setting citations);
+      a host-set default pack id (registry.ts); the clerk stamp check now names each
+      pack's own reserved area, and a check whose constraint label the firm set shows that
+      label (preflight.ts); tests extended for the new packs.
+    apps/ui: packs read from one store a host can fill with effective firm packs and
+      its default (lib/courtPacks.ts, App.tsx); Prepare for Filing lists firm settings,
+      cites them on checks and names a firm pack by its own name; the Case Caption tool offers formbook court templates
+      when the host provides them (lib/courtTemplates.ts, CaptionWorkspace.tsx,
+      lib/captionActions.ts), with formbook's not-reviewed notice and credit, filling
+      each template's header the way that court and document type lay it out, offering
+      only templates whose header (every field its layout or Typst code requires)
+      the form can fill, giving each field the kind of value (text or list) the template
+      reads, asking for the case number or signature block a template needs before it
+      renders, and dropping a preview whose
+      inputs changed while it rendered.
+    skills/raiopdf/SKILL.md: lists the four new packs.
+  raio/apps/serverd/  New crate raio-serverd: the loopback HTTP server the module's Go server
+             starts (path ops, Node one-shot lane, engine proxy, formbook rendering), built on
+             engine-sidecar-core and diagnostics-core. Added to the cargo workspace in raio/Cargo.toml.
+             It sets no deadline on any call; the desktop shell keeps its own deadline for
+             build_binder and apply_edits.
+  raio/crates/engine-sidecar-core/  New module op_support.rs holding helpers moved with the same behavior
+             from the desktop shell (input snapshots, output naming, sha256_file, Node lane
+             limits and NODE_OPTIONS handling, one-shot error mapping, apply_edits temp files,
+             the selected-page replace checks, filing steps, large-document threshold); the
+             shell now imports them. lib.rs: configurable JVM heap (RAIOPDF_ENGINE_MAX_HEAP_MB,
+             with_engine_max_heap_mb; the initial heap is lowered to a configured heap below
+             128 MB), /local/ocr cancelled when its client goes away and counted so a stopping
+             server can wait for it (wait_for_local_ocr), with_idle_shutdown_minutes,
+             set_idle_shutdown_minutes,
+             and constant_time_eq made public. Cargo.toml: sha2 added.
+  raio/apps/shell/src-tauri/  path_ops.rs, mcp.rs, range_read.rs import the moved helpers
+             instead of defining them. Behavior unchanged.
+  raio/apps/mcp/  One-shot mode runs every MCP tool (plus build_binder and apply_edits), each
+             checked against its MCP input schema, with the tools' path checks kept and the
+             enable gate still off for one-shot; the engine host is disposed after each run.
+             New test/oneShotTools.test.ts.
+  raio/      Web host adapter for the Togavsu module (every changed block is marked "Togavsu:"):
+             - apps/ui/src/lib/host/ (new): one Host interface with the Tauri shell as the desktop
+               host and a Togavsu host that talks HTTP to /m/pdf/api (context header, NDJSON job
+               progress, in-app pickers, document ids for file grants, HostStorage, memory lock).
+             - apps/ui: `--mode togavsu` build (base /m/pdf/app/, dist-togavsu/); host capability
+               flags replace the scattered Tauri runtime checks; localStorage/sessionStorage reads
+               and writes go through the host storage; pdf.js starts from a blob-URL worker in the
+               module (main-thread fallback); engine bridge takes the module's engine base URL;
+               Print opens a new tab in the module (pending annotations flattened into the copy); desktop-only features (new windows, Word,
+               updater, crash reports, MCP toggle, show in folder, native menus) hidden there;
+               About screen adds the module credit line; new picker dialog, module tests and a
+               sandboxed-frame Playwright smoke (smoke-togavsu/, playwright.togavsu.config.ts).
+             - packages/help-content: optional `moduleNote` and `desktopOnly` front matter, set on
+               13 articles; the desktop app ignores both.
+             - eslint.config.js and .gitignore: ignore dist-togavsu/.
+             - apps/ui module startup (lib/host/togavsuBoot.ts): loads the firm's effective court
+               packs and the module's default pack (/config, /packs) into lib/courtPacks.ts, and
+               routes Case Caption's court templates through the module API; the matter file
+               picker can list every file, so "Continue from prior production" finds package
+               ZIPs and manifests; main.tsx declares its error-logging flag before the desktop
+               installs logging.
+             - apps/ui/smoke/app.smoke.ts: the default-jurisdiction check counts the packs in the
+               rules manifest instead of RaioPDF's five.
+             - apps/ui module host brought in line with the module server's contract: court packs
+               arrive as shipped with their firm values and are merged in the app through
+               @raiopdf/rules (packages/rules/src/index.ts now also exports
+               validateJurisdictionPack); /config is read by its own names (default pack, OCR
+               languages, large-document threshold, size limits); upload offsets and print file
+               names go in the query; production set arguments go flat with continueFrom as a file
+               id; binders and split parts name the matter they are published on.
+             - apps/ui autosave in the module frame, which can't show a leave-page prompt
+               (lib/host/togavsuAutosave.ts, togavsuRestore.ts, components/TogavsuRestoreNotice):
+               unsaved edits and changed pages go to the module's working copy as they happen and
+               when the page is hidden, and come back with a "Restored unsaved changes" notice
+               when the document opens again. App.tsx wires it in the togavsu build only. A
+               document made in the app (a merge, extracted pages, an OCR result) autosaves to a
+               workspace copy of its own (hooks/useDocument.ts keeps its autosaveKey, separate
+               from filePath) and opens again at startup; Save As publishes the workspace copy
+               that holds the work (lib/filePort.ts passes its key); failed autosaves are tried
+               again until they go through; a dropped file opens unsaved; a file opened again
+               while its work is kept shows the tab that has it.
+  raio/engine/  New dependency-overrides.gradle, which build.sh passes to Stirling-PDF's Gradle
+             build: it raises the 13 bundled Java libraries with fixable HIGH or CRITICAL CVEs,
+             and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2
+             and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
+             v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
+  raio/engine/, raio/installer/ and raio/.github/workflows/  Engine builds and desktop
+             installers verify the overrides hash in the JAR's .source file. Desktop
+             workflow cache keys include the overrides file.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
+  raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
+             module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when
+             the file and the server's own listing differ. No RaioPDF code changed.
+  raio/crates/engine-sidecar-core/  (agent API) New module package_commands.rs: the desktop shell's
+             package commands (build_production_set, batch_cleanup, build_filing_packet,
+             read_production_continuation) moved from apps/shell/src-tauri/src/mcp.rs with the same
+             behavior: their argument and answer shapes (fields made public), the translation of the
+             production set's arguments into the one-shot input (the grant resolvers passed in),
+             reading each one-shot answer, and the Bates continuation read and its tests. mcp.rs
+             imports them; the commands are unchanged.
+  raio/apps/serverd/  (agent API) /ops/ runs build_production_set, batch_cleanup,
+             build_filing_packet, read_production_continuation and diagnostics_scrub_text, as
+             docs/contracts/serverd.md says, through package_commands and diagnostics-core. New
+             op-args.json lists every op's required and optional arguments; tests/op_args.rs holds
+             it to the argument structs, and the module's tests hold the agent API to it.

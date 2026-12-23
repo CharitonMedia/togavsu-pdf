@@ -28,6 +28,10 @@ Set `PLATFORM` to override the JPDFium native platform, for example `linux-x64`,
 
 Live verification must use a JAR built for the host platform because PDF operations load JPDFium natives. On Linux, run `PLATFORM=linux-x64 pnpm engine:build` before `pnpm engine:verify`.
 
+## Dependency overrides
+
+Togavsu: `engine/build.sh` passes `engine/dependency-overrides.gradle` to the Gradle build as an init script. It raises bundled Java libraries that the pinned tag ships at versions with fixable HIGH or CRITICAL CVEs (Spring Framework, Jetty, Micrometer and Jackson by Spring Boot's version properties; Bouncy Castle, Guava, junrar, jsoup and veraPDF by dependency rule) to fixed releases. It never lowers a version, changes no vendored source file, and stops the build if the pinned tag moves to another Spring Boot release, so the list is checked again on every re-vendor. The `.source` manifest records its SHA-256. When re-vendoring, drop each line the new tag already covers.
+
 ## Footgun
 
 Never build the scrubbed tree with `DISABLE_ADDITIONAL_FEATURES=true`. In Stirling-PDF v2.14.0 that legacy flag trips an inverted root `build.gradle` condition and wires `:proprietary` into configuration, which fails after the proprietary directory has been scrubbed.
@@ -52,4 +56,5 @@ STIRLING_FLAVOR=core
 6. Update `engine/PINNED_SETTINGS_GRADLE_SHA256` to the SHA-256 of `engine/upstream/settings.gradle` after a successful vendor run.
 7. Run `pnpm engine:build` for the target `PLATFORM`.
 8. Run `pnpm engine:verify`.
-9. Run the repo gates before pushing.
+9. Re-check `engine/dependency-overrides.gradle` against the new tag's versions (Togavsu).
+10. Run the repo gates before pushing.

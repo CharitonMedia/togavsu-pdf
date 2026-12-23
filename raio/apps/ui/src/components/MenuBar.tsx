@@ -7,6 +7,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import "./MenuBar.css";
+// Togavsu: menu items follow the host capabilities.
+import { hostCapabilities, isTogavsuHost } from "../lib/host";
 
 /**
  * The title-bar menu bar -- File / Edit / View / Help. The window is
@@ -75,7 +77,15 @@ export interface MenuBarProps {
 }
 
 export function MenuBar({ hasDocument, canUndo, wordAvailable = true, onCommand, onExit }: MenuBarProps) {
-  const desktopRuntime = isTauriRuntime();
+  // Togavsu: new windows are a host capability.
+  const desktopRuntime = hostCapabilities().windows;
+  // Togavsu: the module build hides desktop-only items (PRD section 5 item 9);
+  // the desktop and plain browser builds keep RaioPDF's menu as it was.
+  const moduleHost = isTogavsuHost();
+  const showWordItems = !moduleHost || hostCapabilities().word;
+  const showDiagnosticsExport = !moduleHost || hostCapabilities().crashReports;
+  const showMcpToggle = !moduleHost || hostCapabilities().mcpToggle;
+  const showExit = !moduleHost || hostCapabilities().windows;
   // "Export to editable Word" runs an installed copy of Microsoft Word through
   // desktop automation -- it can't work without it. When Word is absent we disable the
   // item and say why *in the label*, because disabled menu items don't surface
@@ -99,24 +109,25 @@ export function MenuBar({ hasDocument, canUndo, wordAvailable = true, onCommand,
         ...(desktopRuntime
           ? [item("Open in New Window...", "file:open-new-window")]
           : []),
-        importWordItem,
+        // Togavsu: the show* flags leave desktop-only items out of the module build.
+        ...(showWordItems ? [importWordItem] : []),
         item("Save", "file:save", !hasDocument),
         item("Save As...", "file:save-as", !hasDocument),
         separator,
         item("Export PDF/A (archival format)...", "file:export-pdfa", !hasDocument),
-        exportWordItem,
+        ...(showWordItems ? [exportWordItem] : []),
         item("Print...", "file:print", !hasDocument),
         item("Create Protected Copy...", "file:protect", !hasDocument),
         item("Document Properties", "file:properties", !hasDocument),
         separator,
-        item("Export Diagnostics...", "file:export-diagnostics"),
-        separator,
+        ...(showDiagnosticsExport
+          ? [item("Export Diagnostics...", "file:export-diagnostics"), separator]
+          : []),
         item("Settings...", "file:preferences"),
-        item("Open Raio to AI...", "file:open-raio-to-ai"),
+        ...(showMcpToggle ? [item("Open Raio to AI...", "file:open-raio-to-ai")] : []),
         separator,
         item("About Macrify...", "file:about-macrify"),
-        separator,
-        item("Exit", MENU_BAR_EXIT_COMMAND),
+        ...(showExit ? [separator, item("Exit", MENU_BAR_EXIT_COMMAND)] : []),
       ],
     },
     {
@@ -424,6 +435,3 @@ export function MenuBar({ hasDocument, canUndo, wordAvailable = true, onCommand,
   );
 }
 
-function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}

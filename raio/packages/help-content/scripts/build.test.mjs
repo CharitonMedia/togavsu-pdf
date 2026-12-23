@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  moduleFields,
   parseFrontmatter,
   renderMarkdownToSanitizedHtml,
 } from "./build.mjs";
@@ -74,5 +75,40 @@ Hello <script>alert(1)</script><span onclick="evil()">bad</span>
     expect(html).toContain("codex mcp add raiopdf");
     expect(html).toContain("mcp_servers.raiopdf");
     expect(html).toContain("JSON Schema <strong>2020-12</strong>");
+  });
+});
+
+// Togavsu: the module-build fields.
+describe("Togavsu module fields", () => {
+  it("passes a module note through and marks desktop-only articles", () => {
+    const parsed = parseFrontmatter(`---
+id: import-word
+title: Import Word
+group: organize
+summary: Word.
+order: 1
+moduleNote: "Not in the module."
+desktopOnly: true
+---
+
+Body.
+`);
+    expect(moduleFields(parsed.frontmatter)).toEqual({
+      moduleNote: "Not in the module.",
+      desktopOnly: true,
+    });
+  });
+
+  it("adds nothing for an ordinary article and rejects bad values", () => {
+    expect(moduleFields({ id: "x" })).toEqual({});
+    expect(() => moduleFields({ moduleNote: " " }, "a.md")).toThrow(/empty moduleNote/);
+    expect(() => moduleFields({ desktopOnly: "yes" }, "a.md")).toThrow(/invalid desktopOnly/);
+  });
+
+  it("hides the Word articles in the module build and notes desktop wording", async () => {
+    const importWord = await readFile(path.join(packageRoot, "articles", "import-word.md"), "utf8");
+    const gettingStarted = await readFile(path.join(packageRoot, "articles", "getting-started.md"), "utf8");
+    expect(moduleFields(parseFrontmatter(importWord).frontmatter).desktopOnly).toBe(true);
+    expect(moduleFields(parseFrontmatter(gettingStarted).frontmatter).moduleNote).toMatch(/Togavsu/);
   });
 });

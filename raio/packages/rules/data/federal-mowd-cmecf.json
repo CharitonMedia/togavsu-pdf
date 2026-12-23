@@ -1,0 +1,211 @@
+{
+  "id": "federal-mowd-cmecf",
+  "schemaVersion": 2,
+  "name": "W.D. Mo. CM/ECF",
+  "packVersion": "1.0.0",
+  "jurisdiction": "Federal (W.D. Mo.)",
+  "courtSystem": "U.S. District Court, Western District of Missouri",
+  "portal": "CM/ECF",
+  "scopeNote": "Western District of Missouri local rules and CM/ECF Administrative Guide, on top of the national CM/ECF PDF rules. The court's file-size cap was not found in a published source; set it once as a court profile. A judge's own procedures may add requirements.",
+  "guidanceNote": "These checks are guidance only, not legal advice. Confirm the court's current local rules, the CM/ECF Administrative Guide and the assigned judge's procedures before you file.",
+  "constraints": [
+    {
+      "id": "file-size",
+      "label": "Court-configured PDF file size cap",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "note": "Each CM/ECF court sets its own maximum PDF size, shown on the Court Information page inside CM/ECF. The W.D. Mo. Administrative Guide and FAQ read for this build do not state it.",
+      "applicability": {
+        "scope": "statewide",
+        "note": "Set the cap from CM/ECF's Court Information page as a court profile."
+      }
+    },
+    {
+      "id": "searchable-text",
+      "label": "Searchable text",
+      "kind": "portal",
+      "authority": "W.D. Mo. CM/ECF Administrative Guide and User Manual (rev. Aug. 27, 2026), Definitions E; Hardware and Software Requirements",
+      "lastVerified": "2026-12-18",
+      "note": "Electronically converted PDFs are text searchable; scanning should be used only for documents that cannot be produced electronically.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "active-content",
+      "label": "JavaScript, scripts, audio and video",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "encryption",
+      "label": "Encrypted or password-protected PDFs",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "embedded-files",
+      "label": "Internal attachments",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "pdfa",
+      "label": "PDF/A acceptance",
+      "kind": "portal",
+      "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+      "lastVerified": "2026-12-18",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "metadata-scrub",
+      "label": "Metadata scrub",
+      "kind": "portal",
+      "authority": "No W.D. Mo. source found",
+      "lastVerified": "2026-12-18",
+      "note": "Neither the local rules nor the Administrative Guide read for this build address document metadata.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "flatten-forms",
+      "label": "Lock fillable form fields",
+      "kind": "portal",
+      "authority": "No W.D. Mo. source found",
+      "lastVerified": "2026-12-18",
+      "note": "Neither the local rules nor the Administrative Guide read for this build address fillable form fields.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "electronic-filing",
+      "label": "Mandatory electronic filing",
+      "kind": "rule",
+      "authority": "W.D. Mo. L.R. 5.1 (eff. July 9, 2026)",
+      "lastVerified": "2026-12-18",
+      "note": "Represented parties file electronically; the CM/ECF Administrative Procedures Manual and User's Guide governs electronic filing.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "redaction",
+      "label": "Redaction of personal identifiers",
+      "kind": "rule",
+      "authority": "Fed. R. Civ. P. 5.2; W.D. Mo. CM/ECF Administrative Guide and User Manual (rev. Aug. 27, 2026), Privacy Notice",
+      "lastVerified": "2026-12-18",
+      "note": "Only the last four digits of a Social Security number, a minor's initials and the year of birth. The Clerk's Office does not review filings for redaction. RaioPDF does not check this.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "signature",
+      "label": "Electronic signature",
+      "kind": "rule",
+      "authority": "W.D. Mo. CM/ECF Administrative Guide and User Manual (rev. Aug. 27, 2026), Signatures",
+      "lastVerified": "2026-12-18",
+      "note": "Signatures are shown as s/Name. RaioPDF does not check signatures.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    },
+    {
+      "id": "page-size",
+      "label": "Page size",
+      "kind": "rule",
+      "authority": "No W.D. Mo. source found",
+      "lastVerified": "2026-12-18",
+      "note": "The local rules read for this build set no page size, typeface or spacing for these filings. RaioPDF does not check page size for this court; letter size is kept as the page size for page standardizing.",
+      "applicability": {
+        "scope": "statewide"
+      }
+    }
+  ],
+  "pageSize": {
+    "w": 8.5,
+    "h": 11,
+    "in": true
+  },
+  "orientation": "portrait",
+  "clerkStampSpace": {
+    "firstPage": {
+      "x": 0,
+      "y": 0,
+      "w": 0.01,
+      "h": 0.01
+    },
+    "laterPages": null
+  },
+  "userConfigurable": {
+    "maxFileBytes": true
+  },
+  "pdfa": {
+    "stance": "accepted",
+    "prepDefault": "off",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF accepts PDFs that meet the PDF/A standard but does not require them.",
+    "flavor": "pdfa-2b"
+  },
+  "activeContent": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects PDFs with JavaScript, scripts that can launch another program, audio or video."
+  },
+  "encryption": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects encrypted or password-protected PDFs."
+  },
+  "embeddedFiles": {
+    "stance": "prohibited",
+    "prepDefault": "on",
+    "authority": "AO, PDF-Related Functionality for Public Filers in NextGen CM/ECF Release 1.6 (Nov. 2020)",
+    "lastVerified": "2026-12-18",
+    "note": "CM/ECF rejects PDFs with internal attachments."
+  },
+  "metadataScrub": {
+    "stance": "unknown",
+    "prepDefault": "on",
+    "authority": "No W.D. Mo. source found",
+    "lastVerified": "2026-12-18",
+    "note": "Neither the local rules nor the Administrative Guide read for this build address document metadata. Scrubbing stays on by default."
+  },
+  "ocr": {
+    "stance": "preferred",
+    "prepDefault": "on",
+    "authority": "W.D. Mo. CM/ECF Administrative Guide and User Manual (rev. Aug. 27, 2026), Definitions E; Hardware and Software Requirements",
+    "lastVerified": "2026-12-18",
+    "note": "The guide prefers electronically converted, text-searchable PDFs and asks filers to scan only what cannot be produced electronically."
+  },
+  "flattenForms": {
+    "stance": "unknown",
+    "prepDefault": "off",
+    "authority": "No W.D. Mo. source found",
+    "lastVerified": "2026-12-18",
+    "note": "Neither the local rules nor the Administrative Guide read for this build address fillable form fields."
+  },
+  "splitNaming": "{name} - Part {n} of {total}"
+}

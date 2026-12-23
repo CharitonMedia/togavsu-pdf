@@ -100,6 +100,13 @@ export interface DocumentState {
    */
   tempBackingGrant: FileGrant | null;
   /**
+   * Togavsu: the key the module build autosaves this document's unsaved work
+   * under (lib/host/togavsuAutosave.ts). Edits and in-memory operations keep
+   * it, so a document made from this one (a merge, extracted pages) knows
+   * whose work it carries on; every open starts without one.
+   */
+  autosaveKey?: string | null;
+  /**
    * The failure currently shown for this document, message and correlation id
    * together. See {@link DisplayedFailure} for why they're one value.
    */
@@ -2368,6 +2375,15 @@ export function useDocument(options: UseDocumentOptions = {}) {
     setDocument((current) => (current.dirty ? { ...current, dirty: false } : current));
   }, []);
 
+  // Togavsu: records the autosave key of the document it was worked out for.
+  const setAutosaveKey = useCallback((generation: number, autosaveKey: string | null) => {
+    setDocument((current) => (
+      current.generation !== generation || current.autosaveKey === autosaveKey
+        ? current
+        : { ...current, autosaveKey }
+    ));
+  }, []);
+
   const switchTab = useCallback((tabId: string) => {
     if (tabId === activeTabIdRef.current) {
       return true;
@@ -2501,6 +2517,7 @@ export function useDocument(options: UseDocumentOptions = {}) {
     markSaved,
     markDirty,
     markClean,
+    setAutosaveKey,
   };
 
   async function closeHandles(handles: readonly PdfDocumentHandle[]) {

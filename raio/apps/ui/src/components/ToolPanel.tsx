@@ -83,6 +83,8 @@ import { LoadingSun } from "./LoadingSun";
 import { Switch } from "./Switch";
 import { ToolRow } from "./ToolRow";
 import "./ToolPanel.css";
+// Togavsu: tools follow the host capabilities.
+import { hostCapabilities, isTogavsuHost } from "../lib/host";
 
 type GroupId = "edit" | "annotate" | "organize" | "legal";
 export type { EditDialogToolId, LegalToolId, OrganizeToolId };
@@ -452,7 +454,10 @@ export function ToolPanel({
           isOpen={openGroup === "organize"}
           onToggle={() => toggleGroup("organize")}
         >
-          {organizeToolsForPlatform(runtimePlatform()).map((tool) => {
+          {/* Togavsu: the module build hides PDF -> Word (no Microsoft Word). */}
+          {organizeToolsForPlatform(runtimePlatform())
+            .filter((tool) => tool.id !== "pdf-to-word" || !isTogavsuHost() || hostCapabilities().word)
+            .map((tool) => {
             const selected = activeOrganizeTool === tool.id;
 
             return (

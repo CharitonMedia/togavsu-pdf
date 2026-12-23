@@ -15,6 +15,8 @@
 
 import { parsePageRanges } from "./pageRanges";
 import { invokePathOp, PathOpsError, pathOpErrorMessage } from "./pathOps";
+// Togavsu: progress events come through the host layer.
+import { hostListen } from "./host";
 
 // ---------------------------------------------------------------------------
 // Response / event types (mirror apps/shell/src-tauri/src/print.rs)
@@ -179,7 +181,8 @@ export async function listenPrintProgress(
   jobToken: string,
   onProgress: (event: PrintProgressEvent) => void,
 ): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
+  // Togavsu: through the host layer.
+  const listen = hostListen();
   return listen<PrintProgressEvent>(PRINT_PROGRESS_EVENT, (event) => {
     if (event.payload.jobToken === jobToken) {
       onProgress(event.payload);
