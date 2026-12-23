@@ -135,6 +135,8 @@ export async function bootTogavsu(): Promise<TogavsuBoot> {
     contextToken,
     pickers,
     startupDocumentId,
+    // Togavsu: explicit "Open here" from the recent documents list.
+    takeOverStartupRecovery: params.get("take_over") === "1",
     apiBase: apiBaseFromAppBase(import.meta.env.BASE_URL),
   });
   setHost(host);

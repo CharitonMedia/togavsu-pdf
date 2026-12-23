@@ -20,7 +20,7 @@ import (
 
 // The core API client. Every call carries the module token; a call a viewer starts also
 // carries the viewer's context token, so the core answers exactly what that viewer may
-// see: matter walls and attorney-only files are the core's, on every call.
+// see: roles and attorney-only files are the core's, on every call.
 
 // coreError is a non-success answer from the core, with its problem code.
 type coreError struct {

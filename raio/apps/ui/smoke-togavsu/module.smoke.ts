@@ -19,9 +19,13 @@ type ModuleServer = {
     draftWrites: number;
     working: Uint8Array | null;
     staged: Map<string, { id: string; name: string; bytes: Uint8Array; dirty: boolean; draft: string | null }>;
+    // Togavsu: source-linked stream recovery fixture controls.
+    largeDocumentThreshold: number;
+    recoveryClaims: Map<string, string>;
     closed: string[];
   };
   resetDocument: () => void;
+  stageRecoveryOutput: (bytes: Uint8Array) => string;
   close: () => Promise<void>;
 };
 
@@ -131,7 +135,15 @@ test("runs in the sandboxed module frame: opens, renders, annotates and saves", 
     // Desktop-only settings are hidden in the module.
     await expect(settings.getByText("Update checks")).toHaveCount(0);
     await expect(settings.getByText("Word integration")).toHaveCount(0);
-    await expect(settings.getByText("RaioPDF in Togavsu", { exact: false })).toBeVisible();
+    // Togavsu: check the visible About credit links (MOD-PDF-17).
+    const about = settings.getByTestId("togavsu-credit");
+    await expect(about).toBeVisible();
+    await expect(about.getByRole("link", { name: "RaioPDF", exact: true }))
+      .toHaveAttribute("href", "https://github.com/Macrify-LLC/raiopdf");
+    await expect(about.getByRole("link", { name: "Chariton Media fork", exact: true }))
+      .toHaveAttribute("href", "https://github.com/CharitonMedia/raiopdf");
+    await expect(about.getByRole("link", { name: "formbook", exact: true }))
+      .toHaveAttribute("href", "https://github.com/davidawad/formbook");
   });
 
   // Every API request carried the context token, and none put it in a URL.
@@ -289,6 +301,32 @@ test("keeps a document made in the app when the frame goes away, until it is dis
   expect(server.state.missingToken).toEqual([]);
   const offending = consoleLines.filter((line) => STORAGE_OR_SECURITY.some((pattern) => pattern.test(line)));
   expect(offending, consoleLines.join("\n")).toEqual([]);
+});
+
+// Togavsu: seed a linked operation output and force the small synthetic PDF down
+// the same range-read path as a large file.
+test("reopens a streamed operation output from its source in only one browser tab", async ({ page, context }) => {
+  server.resetDocument();
+  server.state.largeDocumentThreshold = 1;
+  const output = server.stageRecoveryOutput(await createFixturePdf());
+  const app = page.frameLocator("iframe#module");
+  const other = await context.newPage();
+  try {
+    const read = page.waitForRequest((request) =>
+      request.url().endsWith(`/documents/${output}/content`) && request.headers().range !== undefined);
+    await page.goto(server.origin);
+    await read;
+    await expect(app.getByRole("tab", { name: /Recovered Exhibit\.pdf/ })).toBeVisible();
+    await expect(app.getByRole("status").filter({ hasText: "Restored unsaved changes" })).toBeVisible();
+    const refused = other.waitForResponse((response) =>
+      response.url().includes(`/documents/${output}/recovery-claim?`) && response.status() === 409);
+    await other.goto(server.origin);
+    await refused;
+    await expect(other.frameLocator("iframe#module").getByRole("tab", { name: /Recovered Exhibit\.pdf/ })).toHaveCount(0);
+  } finally {
+    await other.close();
+    server.resetDocument();
+  }
 });
 
 async function moduleFrame(page: Page): Promise<Frame> {

@@ -125,7 +125,8 @@ test("host and path resolution remain explicit", () => {
   assert.throws(() => getHostPlatformId({ platform: "darwin", arch: "x64" }), /Unsupported/);
   assert.throws(() => getHostPlatformId({ platform: "linux", arch: "arm64" }), /Unsupported/);
   assert.match(platformPath("C:/repo", "windows-x64", "payloadOutputDir"), /windows-x64$/);
-  assert.match(platformPath("/repo", "linux-x64", "payloadOutputDir"), /payload\/linux-x64$/);
+  // Togavsu: platformPath resolves with the host's native separator.
+  assert.match(platformPath("/repo", "linux-x64", "payloadOutputDir"), /payload[\\/]linux-x64$/);
   assert.throws(() => getPlatform("linux-arm64"), /Unsupported RaioPDF platform/);
   assert.throws(
     () =>

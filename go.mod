@@ -3,7 +3,7 @@ module github.com/CharitonMedia/togavsu-pdf
 go 1.27
 
 require (
-	github.com/CharitonMedia/togavsu v1.0.1-rc.2.0.20261218012800-a50db8bc1822
+	github.com/CharitonMedia/togavsu v1.0.1-rc.2.0.20261222221326-4e398bdf836e
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

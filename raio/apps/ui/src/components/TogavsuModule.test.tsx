@@ -86,13 +86,19 @@ describe("About screen", () => {
     expect(document.body.textContent).toContain("Macrify");
   });
 
-  it("keeps Macrify's section and adds the module, Chariton Media and formbook line", () => {
+  // Togavsu: MOD-PDF-17 requires working credit links in the module's About screen.
+  it("MOD-PDF-17 credits RaioPDF, its fork and formbook on the About screen", () => {
     const openWindow = installModuleHost();
     mount(<AboutMacrifySection />);
     const credit = document.querySelector("[data-testid='togavsu-credit']")!;
     expect(credit.textContent).toContain("Chariton Media");
     expect(credit.textContent).toContain("formbook");
-    expect(credit.querySelector("a")?.getAttribute("href")).toBe(TOGAVSU_PDF_SOURCE_URL);
+    expect(Array.from(credit.querySelectorAll("a"), (link) => link.href)).toEqual([
+      "https://github.com/Macrify-LLC/raiopdf",
+      "https://github.com/CharitonMedia/raiopdf",
+      "https://github.com/davidawad/formbook",
+      TOGAVSU_PDF_SOURCE_URL,
+    ]);
     expect(document.body.textContent).toContain("See what Macrify builds");
     const licenses = [...document.querySelectorAll("button")].find((button) => button.textContent === "Open source licenses")!;
     act(() => {

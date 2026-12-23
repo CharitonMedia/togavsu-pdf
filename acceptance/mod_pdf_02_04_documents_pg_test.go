@@ -13,8 +13,8 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
-// MOD-PDF-02: opening a matter PDF makes a workspace document; another user's id, a
-// walled matter and an attorney-only file for staff are refused.
+// MOD-PDF-02: opening a matter PDF makes a workspace document; another user's id is
+// refused. Staff reach every matter and open attorney-only files the same as attorneys.
 func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	k := installed(t)
 	data := synthPDF(3, "Sample v. Placeholder, Testcounty")
@@ -46,15 +46,16 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	if len(files) != 1 || files[0]["file_id"] != file || int(files[0]["size"].(float64)) != len(data) {
 		t.Fatalf("matter files: %v", files)
 	}
+	other, _ := k.Matter("Sample v. Placeholder", "", nil)
 	var matters []map[string]any
 	k.want(k.call(staff, "GET", "/api/matters", nil), http.StatusOK).json(t, &matters)
-	sawOpen, sawWalled := false, false
+	sawOpen, sawOther := false, false
 	for _, m := range matters {
 		sawOpen = sawOpen || m["id"] == k.Open
-		sawWalled = sawWalled || m["id"] == k.Walled
+		sawOther = sawOther || m["id"] == other
 	}
-	if !sawOpen || sawWalled {
-		t.Fatalf("staff matters picker: open %v walled %v", sawOpen, sawWalled)
+	if !sawOpen || !sawOther {
+		t.Fatalf("staff matters picker: open %v other %v", sawOpen, sawOther)
 	}
 
 	// Another user's document id is 404 on every document endpoint.
@@ -70,41 +71,50 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 		t.Errorf("another user's id as a grant: %d %s", r.Code, r.Body)
 	}
 
-	// A walled matter: the attorney on the wall opens its file; staff outside it can't
-	// see the matter, its files or the file.
-	walledFile := k.seedPDF(coretest.Attorney, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)
-	k.open(attorney, walledFile)
-	if r := k.call(staff, "POST", "/api/documents", map[string]any{"file_id": walledFile}); r.Code != http.StatusNotFound {
-		t.Errorf("staff opening a walled matter's file: %d %s", r.Code, r.Body)
+	// Another matter's file the attorney added: staff see it in the picker and open it.
+	const otherName = "exhibit.pdf"
+	otherFile := k.seedPDF(coretest.Attorney, other, otherName, synthPDF(1, "Sample v. Placeholder exhibit"), false)
+	k.open(attorney, otherFile)
+	var otherFiles []map[string]any
+	k.want(k.call(staff, "GET", "/api/matters/"+other+"/files", nil), http.StatusOK).json(t, &otherFiles)
+	if len(otherFiles) != 1 || otherFiles[0]["file_id"] != otherFile {
+		t.Errorf("staff listing another matter's files: %v", otherFiles)
 	}
-	if r := k.call(staff, "GET", "/api/matters/"+k.Walled+"/files", nil); r.Code != http.StatusNotFound {
-		t.Errorf("staff listing a walled matter: %d", r.Code)
-	}
+	otherDoc := k.open(staff, otherFile)
+	otherPath := "/api/documents/" + otherDoc["id"].(string)
 
-	// An attorney-only file: the attorney opens it; staff can't.
+	// Purging the source in core revokes access to the existing working copy.
+	k.Admin.Must(http.StatusOK, "POST", "/api/v1/files/"+otherFile+"/trash", nil)
+	k.Admin.Must(http.StatusNoContent, "POST", "/api/v1/files/"+otherFile+"/purge", map[string]any{"confirm_name": otherName})
+	k.want(k.call(staff, "GET", otherPath, nil), http.StatusNotFound)
+	k.want(k.call(staff, "GET", otherPath+"/content", nil), http.StatusNotFound)
+
+	// An attorney-only file: attorney and staff both open and list it; clients and
+	// accountants have no access.
 	aoFile := k.seedPDF(coretest.Attorney, k.Open, "strategy.pdf", synthPDF(1, "attorney work product"), true)
 	ao := k.open(attorney, aoFile)
 	if ao["attorney_only"] != true {
 		t.Fatalf("attorney-only flag lost: %v", ao)
 	}
-	if r := k.call(staff, "POST", "/api/documents", map[string]any{"file_id": aoFile}); r.Code != http.StatusNotFound {
-		t.Errorf("staff opening an attorney-only file: %d %s", r.Code, r.Body)
+	staffAO := k.open(staff, aoFile)
+	if staffAO["attorney_only"] != true || staffAO["file_id"] != aoFile {
+		t.Fatalf("staff opening an attorney-only file: %v", staffAO)
 	}
 	k.want(k.call(staff, "GET", "/api/matters/"+k.Open+"/files", nil), http.StatusOK).json(t, &files)
+	sawAO := false
 	for _, f := range files {
-		if f["file_id"] == aoFile {
-			t.Error("the staff picker lists an attorney-only file")
+		if f["file_id"] == aoFile && f["attorney_only"] == true {
+			sawAO = true
 		}
 	}
-
-	// A document whose file the viewer can no longer reach is refused at once: the core
-	// re-checks the viewer on every use.
-	k.Wall(k.Open, k.Attorney)
-	if r := k.call(staff, "GET", "/api/documents/"+id, nil); r.Code != http.StatusNotFound {
-		t.Errorf("a document on a matter walled since it opened: %d", r.Code)
+	if !sawAO {
+		t.Errorf("the staff picker omitted an attorney-only file: %v", files)
 	}
-	k.Wall(k.Open)
-	k.want(k.call(staff, "GET", "/api/documents/"+id, nil), http.StatusOK)
+	for _, who := range []string{coretest.Accountant, coretest.ClientRole} {
+		if r := k.call(k.ctx(who, ""), "POST", "/api/documents", map[string]any{"file_id": aoFile}); r.Code != http.StatusNotFound {
+			t.Errorf("%s opening an attorney-only file: %d %s", who, r.Code, r.Body)
+		}
+	}
 
 	// Not a PDF, an unknown file, no file id.
 	txt := k.seedPDF(coretest.Staff, k.Open, "notes.pdf", []byte("plain text pretending"), false)
@@ -257,9 +267,9 @@ func TestMODPDF04SaveAndSaveAs(t *testing.T) {
 		t.Fatal("the source version changed after save as")
 	}
 
-	// Failure paths. Save As onto a walled matter staff can't see.
-	if r := k.call(staff, "POST", "/api/documents/"+id+"/save-as?matter_id="+k.Walled, renamed); r.Code != http.StatusNotFound {
-		t.Errorf("save as onto a walled matter: %d %s", r.Code, r.Body)
+	// Failure paths.
+	if r := k.call(staff, "POST", "/api/documents/"+id+"/save-as?matter_id="+noSuchMatter, renamed); r.Code != http.StatusNotFound {
+		t.Errorf("save as onto a matter that doesn't exist: %d %s", r.Code, r.Body)
 	}
 	if r := k.call(staff, "POST", "/api/documents/"+id+"/save-as", renamed); r.Code != http.StatusUnprocessableEntity {
 		t.Errorf("save as with no matter: %d", r.Code)
@@ -273,7 +283,7 @@ func TestMODPDF04SaveAndSaveAs(t *testing.T) {
 	aoDoc := k.open(attorney, aoFile)["id"].(string)
 	aoAs := k.want(k.call(attorney, "POST", "/api/documents/"+aoDoc+"/save-as?matter_id="+other, nil), http.StatusCreated).obj(t)
 	if k.fileOf(aoAs["file_id"].(string))["attorney_only"] != true {
-		t.Error("save as of an attorney-only file published a file staff can read")
+		t.Error("save as of an attorney-only file lost the attorney-only flag")
 	}
 
 	// A document with no source file (a local upload) must use Save As.
