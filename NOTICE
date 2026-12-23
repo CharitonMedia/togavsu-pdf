@@ -140,3 +140,7 @@ What we changed
              docs/contracts/serverd.md says, through package_commands and diagnostics-core. New
              op-args.json lists every op's required and optional arguments; tests/op_args.rs holds
              it to the argument structs, and the module's tests hold the agent API to it.
+  raio/apps/mcp/ and raio/apps/serverd/  (missing agent ops) Added one-shot handlers in
+             apps/mcp/src/tools/agentOps.ts and /ops/ entries in apps/serverd for pdfa_convert,
+             replace_text and table_of_authorities, reusing SidecarPdfEngine, LocalPdfEngine and
+             @raiopdf/rules.

@@ -451,7 +451,7 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	doc := k.open(attorney, file)["id"].(string)
 	var ops []map[string]any
 	k.want(k.call(attorney, "GET", "/api/ops", nil), http.StatusOK).json(t, &ops)
-	if len(ops) != 30 {
+	if len(ops) != 33 {
 		t.Fatalf("%d ops", len(ops))
 	}
 	special := map[string]map[string]any{
@@ -464,9 +464,12 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		// Every cleanup step, as the schema requires.
 		"batch_cleanup": {"inputGrants": []any{file}, "operations": map[string]any{"ocrMode": "off", "compress": true, "sanitize": false,
 			"scrubMetadata": true, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
-		"build_filing_packet": {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling", "selectedStepIds": []any{"scrub-metadata"}},
-		"apply_edits":         {"grant": doc, "payload": map[string]any{"edits": []any{map[string]any{"type": "text"}}}},
-		"render_template":     {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
+		"build_filing_packet":  {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling", "selectedStepIds": []any{"scrub-metadata"}},
+		"apply_edits":          {"grant": doc, "payload": map[string]any{"edits": []any{map[string]any{"type": "text"}}}},
+		"pdfa_convert":         {"grant": file, "flavor": "pdfa-2b"},
+		"replace_text":         {"grant": file, "operations": []any{map[string]any{"find": "Motion", "replace": "Brief"}}},
+		"table_of_authorities": {"grant": file, "entries": []any{map[string]any{"kind": "case", "citation": "Marbury v. Madison, 5 U.S. 137 (1803)", "pages": []any{1}}}},
+		"render_template":      {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
 	}
 	var zipID string
 	for i, op := range ops {
@@ -589,6 +592,7 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		"a builder with no matter": {"build_binder", map[string]any{"grant": file}, http.StatusUnprocessableEntity},
 		"an output location":       {"compress", map[string]any{"grant": file, "output_dir": "/tmp"}, http.StatusUnprocessableEntity},
 		"a work folder path":       {"compress", map[string]any{"grant": k.work + "/docs/x/document.pdf"}, http.StatusUnprocessableEntity},
+		"replace_text missing ops": {"replace_text", map[string]any{"grant": file}, http.StatusUnprocessableEntity},
 	} {
 		if r := k.call(staff, "POST", "/api/ops/"+c.op+"?wait=true", c.args); r.Code != c.code {
 			t.Errorf("%s: %d, want %d: %s", what, r.Code, c.code, r.Body)

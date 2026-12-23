@@ -54,6 +54,20 @@
       "optional": {"payload": {"applyOptions": {}, "flatten": false}},
       "opaque": ["payload.edits", "payload.applyOptions"]
     },
+    "pdfa_convert": {
+      "required": {"grant": "$file", "output_dir": "$out"},
+      "optional": {"flavor": "pdfa-2b", "strict": false}
+    },
+    "replace_text": {
+      "required": {"grant": "$file", "operations": [{"find": "Sample", "replace": "Placeholder"}], "output_dir": "$out"},
+      "optional": {"wholeWord": false, "pageIndexes": [0], "allowSignatureInvalidation": false, "allowPdfAIdentificationRemoval": false},
+      "opaque": ["operations"]
+    },
+    "table_of_authorities": {
+      "required": {"grant": "$file", "output_dir": "$out"},
+      "optional": {"entries": [{"kind": "case", "citation": "Marbury v. Madison, 5 U.S. 137 (1803)", "pages": [1]}], "title": "Table of Authorities", "passimThreshold": 5, "prepend": false},
+      "opaque": ["entries"]
+    },
     "status": {"required": {}},
     "render_template": {
       "required": {"court": "test/court", "doctype": "opening-brief", "part": "caption", "fields": {}, "output_dir": "$out"},
