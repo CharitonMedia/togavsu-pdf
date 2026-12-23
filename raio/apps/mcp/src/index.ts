@@ -145,6 +145,15 @@ import {
   type FilingPacketInput,
   type FilingInput,
 } from "./tools/filing.js";
+// Togavsu: one-shot handlers for the PDF/A, replace text and table of authorities ops.
+import {
+  handlePdfAConvertOneShot,
+  handleReplaceTextOneShot,
+  handleTableOfAuthoritiesOneShot,
+  type PdfAConvertOneShotInput,
+  type ReplaceTextOneShotInput,
+  type TableOfAuthoritiesOneShotInput,
+} from "./tools/agentOps.js";
 
 const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
@@ -809,6 +818,13 @@ const SHELL_ONE_SHOT_TOOLS: Readonly<Record<string, OneShotTool["run"]>> = {
     await handleBuildFilingPacket(input, engine),
   build_binder: async (input: BuildBinderOneShotInput) => await handleBuildBinderOneShot(input),
   apply_edits: async (input: ApplyEditsOneShotInput) => await handleApplyEditsOneShot(input),
+  // Togavsu: one-shot ops for the module's agent API (/ops/pdfa_convert, replace_text, table_of_authorities).
+  pdfa_convert: async (input: PdfAConvertOneShotInput, engine: EngineHandle) =>
+    await handlePdfAConvertOneShot(input, engine),
+  replace_text: async (input: ReplaceTextOneShotInput, engine: EngineHandle) =>
+    await handleReplaceTextOneShot(input, engine),
+  table_of_authorities: async (input: TableOfAuthoritiesOneShotInput) =>
+    await handleTableOfAuthoritiesOneShot(input),
 } as Record<string, OneShotTool["run"]>;
 
 export function isOneShotTool(toolName: string | undefined): toolName is string {

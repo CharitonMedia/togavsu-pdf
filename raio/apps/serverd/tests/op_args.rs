@@ -384,3 +384,30 @@ fn continuation_and_scrub_answer_the_shell_commands_results() {
     let scrubbed = outcome["result"]["text"].as_str().expect("text");
     assert!(!scrubbed.contains("/home/avery"), "{scrubbed}");
 }
+
+#[test]
+fn pdfa_convert_and_replace_text_validate_arguments_before_running() {
+    let server = start("agent-op-validation", None);
+    let at = places(&server);
+
+    let bad_flavor = ops::prepare(
+        "pdfa_convert",
+        json!({ "grant": at.file, "output_dir": at.out, "flavor": "pdfa-9" }),
+        &server.state,
+    );
+    assert_eq!(bad_flavor.err().map(|e| e.status), Some(400));
+
+    let empty_ops = ops::prepare(
+        "replace_text",
+        json!({ "grant": at.file, "output_dir": at.out, "operations": [] }),
+        &server.state,
+    );
+    assert_eq!(empty_ops.err().map(|e| e.status), Some(400));
+
+    let empty_find = ops::prepare(
+        "replace_text",
+        json!({ "grant": at.file, "output_dir": at.out, "operations": [{ "find": "", "replace": "x" }] }),
+        &server.state,
+    );
+    assert_eq!(empty_find.err().map(|e| e.status), Some(400));
+}

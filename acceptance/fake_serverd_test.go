@@ -457,6 +457,26 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 	if op == "protect" {
 		res["verification"] = map[string]any{"encryption": "AES-256", "pageCount": 1}
 	}
+	switch op {
+	case "pdfa_convert":
+		flavor := str("flavor")
+		if flavor == "" {
+			flavor = "pdfa-2b"
+		}
+		strict, _ := a["strict"].(bool)
+		res["flavor"] = flavor
+		res["strict"] = strict
+	case "replace_text":
+		res["warnings"] = []map[string]any{{"code": "COUNTS_UNAVAILABLE", "message": "Text changes were applied."}}
+	case "table_of_authorities":
+		prepended, _ := a["prepend"].(bool)
+		count := 1
+		if entries, ok := a["entries"].([]any); ok {
+			count = len(entries)
+		}
+		res["authorityCount"] = count
+		res["prepended"] = prepended
+	}
 	result(res)
 }
 
