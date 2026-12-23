@@ -54,7 +54,8 @@ type container struct {
 	err    error
 }
 
-func TestContainerSmoke(t *testing.T) {
+func newSmoke(t *testing.T) *smoke {
+	t.Helper()
 	image := os.Getenv("PDF_SMOKE_IMAGE")
 	if image == "" {
 		t.Fatal("PDF_SMOKE_IMAGE is not set; run scripts/ci/container-smoke.sh <image>")
@@ -119,13 +120,21 @@ func TestContainerSmoke(t *testing.T) {
 		t.Fatalf("module container: %v", started.err)
 	}
 
-	s := &smoke{t: t, c: c, matter: c.Open}
+	s := &smoke{
+		t:         t,
+		c:         c,
+		matter:    c.Open,
+		image:     image,
+		container: started.name,
+		pkgFiles:  files,
+	}
 	s.ctx = s.contextToken(coretest.Attorney)
-	adminCtx := s.contextToken(coretest.Admin)
+	s.adminCtx = s.contextToken(coretest.Admin)
+	return s
+}
 
-	// Capture diagnostics right after container startup, before any engine call,
-	// so MOD-PDF-18 can verify the engine starts on demand.
-	diagBefore := s.callAs(adminCtx, "GET", "/api/diagnostics", nil, http.StatusOK)
+func TestContainerSmoke(t *testing.T) {
+	s := newSmoke(t)
 
 	brief := s.publish(coretest.Attorney, "smoke-brief.pdf", textPDF(
 		"Sample v. Placeholder, Case No. 2026-0001",
@@ -173,6 +182,15 @@ func TestContainerSmoke(t *testing.T) {
 		}
 		if !strings.HasPrefix(s.download(coretest.Attorney, bates), "%PDF-") {
 			t.Fatal("the Bates output core file is not a PDF")
+		}
+
+		// Verified redaction: the term is gone from the text layer.
+		red := s.tool("redact_terms", map[string]any{"input": ocrFile, "output_name": "smoke-redacted.pdf", "terms": []string{"Placeholder"}})
+		if surviving, _ := red["survivingTerms"].([]any); len(surviving) != 0 {
+			t.Fatalf("redaction left terms: %v", surviving)
+		}
+		if n := s.locate(s.output(red), "Placeholder"); n != 0 {
+			t.Fatalf("redacted output still has %d matches", n)
 		}
 
 		// The source file is unchanged: still one version.
@@ -247,27 +265,11 @@ func TestContainerSmoke(t *testing.T) {
 		}
 	})
 
-	t.Run("MOD-PDF-07_OCRSearchableAndCoverage", func(t *testing.T) {
-		runMODPDF07(s.sub(t), started.name)
-	})
-
-	t.Run("MOD-PDF-08_VerifiedRedaction", func(t *testing.T) {
-		runMODPDF08(s.sub(t))
-	})
-
-	t.Run("MOD-PDF-09_ProductionSet", func(t *testing.T) {
-		runMODPDF09(s.sub(t))
-	})
-
-	t.Run("MOD-PDF-10_PrepareForFilingMissouriAndSplit", func(t *testing.T) {
-		runMODPDF10(s.sub(t))
-	})
-
 	// MOD-PDF-11 (real Node lane): firm court pack values apply in prepare_for_filing
 	// and cite the firm setting, and resetting restores the bundled rule.
 	t.Run("MOD-PDF-11_FirmPackValuesRealLane", func(t *testing.T) {
 		s := s.sub(t)
-		s.callAs(adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
+		s.callAs(s.adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
 			{"pointer": "/recommendedMaxFileBytes", "value": 100},
 			{"pointer": "/maxFileBytes", "value": 100},
 		}, http.StatusOK)
@@ -276,18 +278,18 @@ func TestContainerSmoke(t *testing.T) {
 		if sizeWarn["status"] != "warn" || !strings.Contains(fmt.Sprint(sizeWarn["authority"]), "Firm setting (changed by ") {
 			t.Fatalf("prepare_for_filing with firm value: %v", sizeWarn)
 		}
-		s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
-		s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
+		s.callAs(s.adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
+		s.callAs(s.adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
 		preflightPass := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
 		sizePass := findCheck(t, preflightPass, "file-size")
 		if sizePass["status"] != "pass" || strings.Contains(fmt.Sprint(sizePass["authority"]), "Firm setting (") {
 			t.Fatalf("prepare_for_filing after reset: %v", sizePass)
 		}
 		// Firm pack copied from missouri-efiling works in the real Node lane too.
-		s.callAs(adminCtx, "POST", "/api/packs", map[string]any{
+		s.callAs(s.adminCtx, "POST", "/api/packs", map[string]any{
 			"from": "missouri-efiling", "id": "testcounty-local", "name": "Testcounty Local",
 		}, http.StatusCreated)
-		s.callAs(adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
+		s.callAs(s.adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
 			{"pointer": "/recommendedMaxFileBytes", "value": 100},
 			{"pointer": "/maxFileBytes", "value": 100},
 		}, http.StatusOK)
@@ -296,17 +298,7 @@ func TestContainerSmoke(t *testing.T) {
 		if firmSize["status"] != "warn" || !strings.Contains(fmt.Sprint(firmSize["authority"]), "Firm setting (changed by ") {
 			t.Fatalf("prepare_for_filing on firm pack: %v", firmSize)
 		}
-		s.callAs(adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
-	})
-
-	t.Run("MOD-PDF-12_FormbookMissouriCaptionTemplate", func(t *testing.T) {
-		runMODPDF12(s.sub(t))
-	})
-
-	// Run MOD-PDF-18 last: it sets engine_idle_minutes=1 and waits for the
-	// running Stirling engine to stop on idle.
-	t.Run("MOD-PDF-18_ContainerSecurityIdleStopAndTrivy", func(t *testing.T) {
-		runMODPDF18(s.sub(t), adminCtx, image, started.name, files, diagBefore)
+		s.callAs(s.adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
 	})
 }
 
@@ -407,10 +399,14 @@ func database(t *testing.T, dsn string) (host, name string) {
 // --- calls ---
 
 type smoke struct {
-	t      *testing.T
-	c      *coretest.Core
-	matter string
-	ctx    string
+	t         *testing.T
+	c         *coretest.Core
+	matter    string
+	ctx       string
+	adminCtx  string
+	image     string
+	container string
+	pkgFiles  map[string][]byte
 }
 
 func (s *smoke) sub(t *testing.T) *smoke {
