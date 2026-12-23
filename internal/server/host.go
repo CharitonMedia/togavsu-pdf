@@ -734,14 +734,10 @@ func deref(p *string) string {
 	return *p
 }
 
-// publishOutput publishes one output as the viewer. A staff member can't publish an
-// attorney-only file; the refusal says so plainly.
+// publishOutput publishes one output as the viewer. Attorney-only means firm only, so
+// admins, attorneys and staff publish attorney-only outputs the same.
 func (s *Server) publishOutput(ctx context.Context, v viewer, matterID, name, path string, attorneyOnly bool) (coreFile, error) {
-	f, err := s.publishFile(ctx, v.Token, matterID, name, path, attorneyOnly)
-	if err != nil && attorneyOnly && !v.has("admin", "attorney") && (isCoreStatus(err, http.StatusNotFound) || isCoreStatus(err, http.StatusForbidden)) {
-		return coreFile{}, &serverd.OpError{Code: "ATTORNEY_ONLY", Message: "These outputs are published attorney-only, which an attorney or admin has to do."}
-	}
-	return f, err
+	return s.publishFile(ctx, v.Token, matterID, name, path, attorneyOnly)
 }
 
 // builder runs a production set, batch cleanup or filing packet and publishes every

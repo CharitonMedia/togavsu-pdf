@@ -105,11 +105,11 @@ jobs:
     permissions:
       contents: write
       packages: write
-    uses: CharitonMedia/togavsu/.github/workflows/module-release.yml@f9ee144ac4d45ee62f9f06073f69dbf4db98b2b6
+    uses: CharitonMedia/togavsu/.github/workflows/module-release.yml@4e398bdf836e77e7f32630e38ab2b7790f2f6958
     with:
       operation: ${{ github.event_name == 'push' && 'publish' || inputs.operation }}
       tag: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
       digest: ${{ inputs.digest || '' }}
       signature: ${{ inputs.signature || '' }}
       payload: ${{ inputs.payload || '' }}
-      core_ref: f9ee144ac4d45ee62f9f06073f69dbf4db98b2b6
+      core_ref: 4e398bdf836e77e7f32630e38ab2b7790f2f6958

@@ -113,7 +113,7 @@ help:
 
         Your files stay in Togavsu. The module opens a working copy of a file version and saves back to the matter as a new version or a new file. Working copies are removed after the hours set in **Remove unused working copies**.
 
-        Admins, attorneys and staff use PDF on every matter. Attorney-only files apply to every file it opens.
+        Admins, attorneys and staff use PDF on every matter and open attorney-only files. Clients and accountants have no access.
     - id: opening-saving
       title: Opening and saving
       keywords: [open, save, save as, version, upload, download, print]
