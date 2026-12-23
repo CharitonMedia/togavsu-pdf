@@ -117,6 +117,8 @@ export interface TogavsuHostOptions {
   fetch?: FetchLike | undefined;
   /** Document id from the frame URL (`?doc=`), opened once at startup. */
   startupDocumentId?: string | null | undefined;
+  // Togavsu: the recent documents list offers an explicit recovery takeover.
+  takeOverStartupRecovery?: boolean | undefined;
   openWindow?: ((url: string) => void) | undefined;
   /** Opens a blank tab synchronously (inside the click) and returns it. */
   openBlankTab?: (() => { location: { href: string }; close(): void } | null) | undefined;
@@ -130,6 +132,8 @@ export interface TogavsuHost extends Host {
   readonly api: TogavsuApi;
   /** Keeps unsaved work on the server (the frame can't prompt on leave). */
   readonly autosave: TogavsuAutosave;
+  // Togavsu: keep a page operation's output recoverable from the source file.
+  rememberRecoveryOutput(outputId: string, sourceId: string): Promise<void>;
   /** The module settings from `GET /config` (empty until startup reads them). */
   readonly config: ModuleConfig;
   setConfig(config: ModuleConfig): void;
@@ -214,8 +218,15 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
   }
 
   /** Opens a document for the app, after looking for autosaved work on it. */
-  async function openedWithAutosave(doc: WorkspaceDocument) {
-    await autosave.noteOpened(doc);
+  async function openedWithAutosave(doc: WorkspaceDocument, takeOver = false) {
+    // Togavsu: only one browser tab restores a given workspace document.
+    if (doc.dirty || doc.has_draft) await autosave.claimRecovery(doc.id, takeOver);
+    try {
+      await autosave.noteOpened(doc);
+    } catch (error) {
+      await autosave.releaseUnopenedRecovery(doc.id);
+      throw error;
+    }
     return openedFromDocument(doc);
   }
 
@@ -323,16 +334,34 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       const id = startupDocumentId;
       startupDocumentId = null;
       if (id) {
-        startupOpened = id;
-        return openedWithAutosave(await api.getDocument(id));
+        const doc = await api.getDocument(id, true);
+        startupOpened = doc.id;
+        try {
+          return await openedWithAutosave(doc, options.takeOverStartupRecovery);
+        } catch (error) {
+          if (!recoveryClaimed(error)) throw error;
+        }
       }
       // Then every document made in the app whose unsaved work was autosaved:
       // the frame lost it, and no matter file opens it again.
-      const recovered = await nextRecovered(startupOpened);
-      return recovered ? openedWithAutosave(recovered) : null;
+      for (let recovered = await nextRecovered(startupOpened); recovered; recovered = await nextRecovered(startupOpened)) {
+        try {
+          return await openedWithAutosave(recovered);
+        } catch (error) {
+          if (!recoveryClaimed(error)) throw error;
+        }
+      }
+      return null;
     },
     async read_opened_pdf_bytes(args) {
-      return api.readContent(stringArg(args, "token"));
+      const id = stringArg(args, "token");
+      try {
+        return await api.readContent(id);
+      } catch (error) {
+        // Togavsu: the initial read can fail before a workspace tab is created.
+        await autosave.releaseUnopenedRecovery(id);
+        throw error;
+      }
     },
     async read_pdf_range(args) {
       const grant = stringArg(args, "grant");
@@ -669,6 +698,16 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
     capabilities: TOGAVSU_CAPABILITIES,
     api,
     autosave,
+    // Togavsu: claim the output before it becomes visible as unsaved work.
+    async rememberRecoveryOutput(outputId, sourceId) {
+      await autosave.claimRecovery(outputId, false);
+      try {
+        await api.markUnsaved(outputId, { recoveryFrom: sourceId, keepalive: true });
+      } catch (error) {
+        await autosave.releaseUnopenedRecovery(outputId);
+        throw error;
+      }
+    },
     get config() {
       return config;
     },
@@ -885,6 +924,11 @@ function toCommandError(error: unknown): unknown {
     return new HostCommandError(error.code, error.message);
   }
   return error;
+}
+
+// Togavsu: a claimed draft is skipped only during automatic startup recovery.
+function recoveryClaimed(error: unknown): boolean {
+  return error instanceof TogavsuApiError && error.code === "RECOVERY_CLAIMED";
 }
 
 function errorMessage(error: unknown): string {

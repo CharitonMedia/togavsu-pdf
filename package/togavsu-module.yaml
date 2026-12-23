@@ -8,7 +8,7 @@
 # https://github.com/davidawad/formbook). The help page "About and credits" says more.
 id: pdf
 name: PDF
-version: "1.0.0"
+version: "1.0.1"
 author: Chariton Media
 homepage: https://github.com/CharitonMedia/togavsu-pdf
 license: GPL-3.0
@@ -113,7 +113,7 @@ help:
 
         Your files stay in Togavsu. The module opens a working copy of a file version and saves back to the matter as a new version or a new file. Working copies are removed after the hours set in **Remove unused working copies**.
 
-        Admins, attorneys and staff use PDF. Matter walls and attorney-only files apply to every file it opens.
+        Admins, attorneys and staff use PDF on every matter and open attorney-only files. Clients and accountants have no access.
     - id: opening-saving
       title: Opening and saving
       keywords: [open, save, save as, version, upload, download, print]
@@ -175,13 +175,13 @@ help:
       keywords: [api, openapi, agent, endpoint, json, tools, ops, mcp]
       covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/matter]
       body: |
-        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role, matter walls and attorney-only files.
+        Every PDF action is a JSON endpoint under `/m/pdf/api/`, listed in `/m/pdf/api/openapi.json` with an operationId. Send a context token from `POST /api/v1/modules/pdf/context-tokens` in `X-Togavsu-Context-Token`. An agent reaches only what the person behind the token reaches: the same role and attorney-only files.
 
         **Files in, files out.** Name a PDF by the id of one of your open documents or by a core file id. Name the matter for outputs with `matter_id`. Outputs are published on that matter as core files, and the answer gives their file ids. Paths are never taken or given back.
 
         **Tools.** `GET /m/pdf/api/tools` lists RaioPDF's 28 tools, each with its input schema. Run one with `POST /m/pdf/api/tools/{tool}` and the tool's fields. A tool that writes also takes `matter_id` and, if you like, `output_name`. The answer keeps RaioPDF's fields with each output as a file id, plus `published`: each output's `file_id`, `name` and `document_id`, a working copy you can pass to the next call. Production sets, batch cleanup and filing packets also publish one ZIP of the package (`package_zip`).
 
-        **Ops.** `GET /m/pdf/api/ops` lists the engine's operations: watermark, protect, normalize, repair, linearize, insert and replace pages, area redaction, apply edits (annotations, form fill and flatten), Prepare for Filing plans, binders, productions and more. Run one with `POST /m/pdf/api/ops/{op}` and the arguments it lists. File arguments take document or file ids. With `matter_id` the outputs are published on the matter. Without it they come back as unsaved document ids, which you can pass on or publish with Save As. An argument the schema shows with a `default` gets RaioPDF's own default when you leave it out. Batch cleanup's `operations` and the filing packet's `selectedStepIds` have no fixed default in the ops, because RaioPDF picks them from the court pack; the tools `batch_cleanup` and `build_filing_packet` do that for you.
+        **Ops.** `GET /m/pdf/api/ops` lists the engine's operations: watermark, protect, normalize, repair, linearize, insert and replace pages, area redaction, apply edits (annotations, form fill and flatten), PDF/A conversion (`pdfa_convert`), literal text replacement (`replace_text`), Table of Authorities (`table_of_authorities`), Prepare for Filing plans, binders, productions and more. Run one with `POST /m/pdf/api/ops/{op}` and the arguments it lists. File arguments take document or file ids. With `matter_id` the outputs are published on the matter. Without it they come back as unsaved document ids, which you can pass on or publish with Save As. An argument the schema shows with a `default` gets RaioPDF's own default when you leave it out. Batch cleanup's `operations` and the filing packet's `selectedStepIds` have no fixed default in the ops, because RaioPDF picks them from the court pack; the tools `batch_cleanup` and `build_filing_packet` do that for you.
 
         **Jobs.** Long calls answer `202` with a job id. Read `GET /m/pdf/api/jobs/{id}`, stream progress as NDJSON from `GET /m/pdf/api/jobs/{id}/events`, cancel with `POST /m/pdf/api/jobs/{id}/cancel`, or add `?wait=true` to wait for the result.
 
@@ -216,6 +216,7 @@ help:
         - Pickers: `listMatters` (GET /api/matters), `listMatterFiles` (GET /api/matters/{matter_id}/files)
         - Documents: `openDocument` (POST /api/documents), `listDocuments` (GET /api/documents), `getDocument` (GET /api/documents/{id}), `readDocumentContent` (GET /api/documents/{id}/content, with Range), `saveDocument` (POST /api/documents/{id}/save), `saveDocumentAs` (POST /api/documents/{id}/save-as), `closeDocument` (DELETE /api/documents/{id}), `printDocument` (POST /api/documents/{id}/print), `printBytes` (POST /api/print), `openPrintLink` (GET /api/print/{token}, the link those two answer; its token is the credential)
         - Autosave: `putWorkingCopy` (PUT /api/documents/{id}/working), `getDraft` (GET /api/documents/{id}/draft), `putDraft` (PUT /api/documents/{id}/draft), `deleteDraft` (DELETE /api/documents/{id}/draft)
+        - Recovery: `claimDocumentRecovery` (PUT /api/documents/{id}/recovery-claim), `releaseDocumentRecovery` (DELETE /api/documents/{id}/recovery-claim). If a previous tab closed without releasing its claim, use Open here in the recent documents list.
         - Uploads: `startUpload` (POST /api/uploads), `putUploadChunk` (PUT /api/uploads/{upload_id}), `finishUpload` (POST /api/uploads/{upload_id}/finish), `abortUpload` (DELETE /api/uploads/{upload_id})
         - Tools: `listTools` (GET /api/tools), `getTool` (GET /api/tools/{tool}), `runTool` (POST /api/tools/{tool})
         - Ops: `listOps` (GET /api/ops), `runOp` (POST /api/ops/{op})

@@ -19,6 +19,13 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
+  raio/apps/ui/  The Togavsu About screen links to RaioPDF, its fork and formbook.
+             The module browser smoke test checks those links.
+  raio/apps/ui/  Streamed page-operation outputs reopen from the source file.
+             A browser tab claims each recovered document before opening it.
+             A failed initial read releases its claim.
+  raio/installer/ and raio/scripts/  The packaging and release tests accept native
+             path separators and checkout line endings.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
@@ -114,6 +121,9 @@ What we changed
              and the modules released with them (Spring Framework, Jetty, Micrometer, Jackson 2
              and 3, Bouncy Castle, Guava, junrar, jsoup, veraPDF), to fixed releases. Stirling's source and the
              v2.14.0 pin are unchanged; the JAR's .source file records the overrides' SHA-256.
+  raio/engine/, raio/installer/ and raio/.github/workflows/  Engine builds and desktop
+             installers verify the overrides hash in the JAR's .source file. Desktop
+             workflow cache keys include the overrides file.
   formbook/  Subset only: PDFs, other courts, tools and unused fonts left out. No file changed.
   raio/apps/mcp/  (agent API) New togavsu-tool-listing.json, the MCP server's tools/list answer the
              module's /m/pdf/api/tools reads, and test/togavsuToolListing.test.ts, which fails when
@@ -130,3 +140,7 @@ What we changed
              docs/contracts/serverd.md says, through package_commands and diagnostics-core. New
              op-args.json lists every op's required and optional arguments; tests/op_args.rs holds
              it to the argument structs, and the module's tests hold the agent API to it.
+  raio/apps/mcp/ and raio/apps/serverd/  (missing agent ops) Added one-shot handlers in
+             apps/mcp/src/tools/agentOps.ts and /ops/ entries in apps/serverd for pdfa_convert,
+             replace_text and table_of_authorities, reusing SidecarPdfEngine, LocalPdfEngine and
+             @raiopdf/rules.

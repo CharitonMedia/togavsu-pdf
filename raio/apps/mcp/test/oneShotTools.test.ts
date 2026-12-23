@@ -78,6 +78,9 @@ describe("one-shot tool table", () => {
   it("keeps the shell's one-shot-only tools", () => {
     expect(isOneShotTool("build_binder")).toBe(true);
     expect(isOneShotTool("apply_edits")).toBe(true);
+    expect(isOneShotTool("pdfa_convert")).toBe(true);
+    expect(isOneShotTool("replace_text")).toBe(true);
+    expect(isOneShotTool("table_of_authorities")).toBe(true);
   });
 
   it("refuses unknown and missing tool names", async () => {
@@ -161,5 +164,140 @@ describe("runOneShotTool", () => {
     expect(outcome.thrown).toBe(false);
     expect(outcome.result.structuredContent.ok).toBe(true);
     expect(outcome.result.structuredContent.matchCount).toBe(1);
+  });
+
+  it("builds a Table of Authorities from detected citations and supports prepend", async () => {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const page = pdf.addPage([612, 792]);
+    page.drawText("See Marbury v. Madison, 5 U.S. 137 (1803) and 28 U.S.C. s. 1331.", {
+      x: 50,
+      y: 700,
+      size: 12,
+      font,
+    });
+    const brief = path.join(dir, "brief.pdf");
+    await fs.writeFile(brief, await pdf.save());
+
+    const standalone = path.join(dir, "toa.pdf");
+    const out1 = await runOneShotTool(
+      "table_of_authorities",
+      { inputPath: brief, outputPath: standalone, maxInputBytes: 10 * 1024 * 1024 },
+      engine,
+    );
+    expect(out1.thrown).toBe(false);
+    expect(out1.result.structuredContent.ok).toBe(true);
+    expect(out1.result.structuredContent.prepended).toBe(false);
+    expect(Number(out1.result.structuredContent.authorityCount)).toBeGreaterThanOrEqual(1);
+    const located = await runOneShotTool(
+      "locate_text",
+      { input: standalone, query: "5 U.S. 137" },
+      engine,
+    );
+    expect(located.result.structuredContent.matchCount).toBeGreaterThanOrEqual(1);
+
+    const combined = path.join(dir, "brief-with-toa.pdf");
+    const out2 = await runOneShotTool(
+      "table_of_authorities",
+      {
+        inputPath: brief,
+        outputPath: combined,
+        prepend: true,
+        entries: [{ kind: "case", citation: "Marbury v. Madison, 5 U.S. 137 (1803)", pages: [1] }],
+        maxInputBytes: 10 * 1024 * 1024,
+      },
+      engine,
+    );
+    expect(out2.thrown).toBe(false);
+    expect(out2.result.structuredContent.ok).toBe(true);
+    expect(out2.result.structuredContent.prepended).toBe(true);
+    const combinedDoc = await PDFDocument.load(await fs.readFile(combined));
+    expect(combinedDoc.getPageCount()).toBe(2);
+  });
+
+  it("refuses table_of_authorities when no citations are present", async () => {
+    const input = await makePdf("plain.pdf", 1);
+    const output = path.join(dir, "empty-toa.pdf");
+
+    const outcome = await runOneShotTool(
+      "table_of_authorities",
+      { inputPath: input, outputPath: output, maxInputBytes: 10 * 1024 * 1024 },
+      engine,
+    );
+
+    expect(outcome.thrown).toBe(false);
+    expect(outcome.result.structuredContent.ok).toBe(false);
+    expect(outcome.result.structuredContent.error).toMatchObject({ code: "NO_AUTHORITIES" });
+    await expect(fs.stat(output)).rejects.toThrow();
+  });
+
+  it("validates pdfa_convert and replace_text arguments and calls the sidecar engine", async () => {
+    const input = await makePdf("doc.pdf", 1);
+    const pdfaOut = path.join(dir, "doc-pdfa.pdf");
+    const replaceOut = path.join(dir, "doc-replaced.pdf");
+
+    const badFlavor = await runOneShotTool(
+      "pdfa_convert",
+      { inputPath: input, outputPath: pdfaOut, flavor: "pdfa-9", maxInputBytes: 10 * 1024 * 1024 },
+      engine,
+    );
+    expect(badFlavor.result.structuredContent.ok).toBe(false);
+    expect(badFlavor.result.structuredContent.error).toMatchObject({ code: "INVALID_ARGUMENT" });
+
+    const emptyOps = await runOneShotTool(
+      "replace_text",
+      { inputPath: input, outputPath: replaceOut, operations: [], maxInputBytes: 10 * 1024 * 1024 },
+      engine,
+    );
+    expect(emptyOps.result.structuredContent.ok).toBe(false);
+    expect(emptyOps.result.structuredContent.error).toMatchObject({ code: "INVALID_ARGUMENT" });
+
+    const calls: string[] = [];
+    const fakeSidecar = {
+      async getEngine() {
+        return {
+          async open(bytes: Uint8Array) {
+            return { id: "doc-1", bytes };
+          },
+          async convertToPdfA(doc: { id: string; bytes: Uint8Array }, opts: { flavor: string; strict?: boolean }) {
+            calls.push(`pdfa:${opts.flavor}:${String(opts.strict)}`);
+            return doc;
+          },
+          async replaceText(doc: { id: string; bytes: Uint8Array }, opts: { operations: unknown[]; wholeWord?: boolean }) {
+            calls.push(`replace:${opts.operations.length}:${String(opts.wholeWord)}`);
+            return { document: doc, replacedCounts: null, warnings: [{ code: "COUNTS_UNAVAILABLE", message: "applied" }] };
+          },
+          async saveToBytes(doc: { bytes: Uint8Array }) {
+            return doc.bytes;
+          },
+          async close() {},
+        };
+      },
+    } as unknown as EngineHandle;
+
+    const pdfaRes = await runOneShotTool(
+      "pdfa_convert",
+      { inputPath: input, outputPath: pdfaOut, flavor: "pdfa-2b", strict: true, maxInputBytes: 10 * 1024 * 1024 },
+      fakeSidecar,
+    );
+    expect(pdfaRes.result.structuredContent).toMatchObject({ ok: true, output: pdfaOut, flavor: "pdfa-2b", strict: true });
+
+    const repRes = await runOneShotTool(
+      "replace_text",
+      {
+        inputPath: input,
+        outputPath: replaceOut,
+        operations: [{ find: "Sample", replace: "Updated" }],
+        wholeWord: true,
+        maxInputBytes: 10 * 1024 * 1024,
+      },
+      fakeSidecar,
+    );
+    expect(repRes.result.structuredContent).toMatchObject({
+      ok: true,
+      output: replaceOut,
+      warnings: [{ code: "COUNTS_UNAVAILABLE", message: "applied" }],
+    });
+    expect(calls).toEqual(["pdfa:pdfa-2b:true", "replace:1:true"]);
   });
 });

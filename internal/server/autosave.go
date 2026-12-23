@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -70,6 +72,21 @@ func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 	if src == "" {
 		// An empty body marks the working copy as it is as unsaved work: a document made
 		// in the app, or an op output, whose bytes are already here.
+		if from := r.URL.Query().Get("recovery_from"); from != "" {
+			if d.FileID.Valid || from == d.ID {
+				s.fail(w, r, invalid("Choose a separate unsaved output to recover."))
+				return
+			}
+			source, err := s.docFor(ctx, v, from)
+			if err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			d.RecoveryFileID, d.RecoveryVersionID = source.FileID, source.VersionID
+			if !source.FileID.Valid {
+				d.RecoveryFileID, d.RecoveryVersionID = source.RecoveryFileID, source.RecoveryVersionID
+			}
+		}
 		if d, err = s.markUnsaved(ctx, d); err != nil {
 			s.fail(w, r, err)
 			return
@@ -96,11 +113,51 @@ func (s *Server) putWorking(w http.ResponseWriter, r *http.Request, v viewer) {
 
 // markUnsaved marks a document's working copy as holding unsaved work, bytes unchanged.
 func (s *Server) markUnsaved(ctx context.Context, d docRow) (docRow, error) {
-	if _, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET dirty = true, last_used_at = $2 WHERE id = $1`, d.ID, s.now()); err != nil {
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET dirty = true, last_used_at = $2,
+ recovery_file_id = $3, recovery_version_id = $4 WHERE id = $1`, d.ID, s.now(), d.RecoveryFileID, d.RecoveryVersionID); err != nil {
 		return docRow{}, err
 	}
 	d.Dirty = true
 	return d, nil
+}
+
+// claimRecovery serializes browser restores. An explicit takeover can replace
+// a claim left behind after a browser crash.
+func (s *Server) claimRecovery(w http.ResponseWriter, r *http.Request, v viewer) {
+	ctx, id := r.Context(), r.PathValue("id")
+	tabID := r.URL.Query().Get("tab_id")
+	if tabID == "" {
+		s.fail(w, r, invalid("Name the browser tab (tab_id)."))
+		return
+	}
+	sum := sha256.Sum256([]byte(tabID))
+	tab := hex.EncodeToString(sum[:])
+	if r.Method == http.MethodDelete {
+		_, err := s.c.DB.ExecContext(ctx, `UPDATE workspace_documents SET recovery_claim = NULL
+ WHERE id = $1 AND user_id = $2 AND recovery_claim = $3`, id, v.UserID, tab)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"released": true})
+		return
+	}
+	if _, err := s.docFor(ctx, v, id); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	var claimed string
+	err := s.c.DB.QueryRowContext(ctx, `UPDATE workspace_documents SET recovery_claim = $3
+ WHERE id = $1 AND user_id = $2 AND (recovery_claim IS NULL OR recovery_claim = $3 OR $4)
+ RETURNING id`, id, v.UserID, tab, r.URL.Query().Get("take_over") == "1").Scan(&claimed)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = conflict("RECOVERY_CLAIMED", "This unsaved document is open in another tab.")
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"id": claimed})
 }
 
 // getDraft answers the document's draft, or null when it has none.
@@ -183,7 +240,8 @@ func (s *Server) deleteDraft(w http.ResponseWriter, r *http.Request, v viewer) {
 // brings that work back instead of a clean copy. It answers false when there is none.
 func (s *Server) unsavedCopy(ctx context.Context, v viewer, fileID, versionID string) (docRow, bool, error) {
 	rows, err := s.c.DB.QueryContext(ctx, `SELECT `+docColumns+` FROM workspace_documents
- WHERE user_id = $1 AND file_id = $2 AND version_id = $3 ORDER BY last_used_at DESC LIMIT $4`, v.UserID, fileID, versionID, listCap)
+ WHERE user_id = $1 AND ((file_id = $2 AND version_id = $3) OR (recovery_file_id = $2 AND recovery_version_id = $3))
+ ORDER BY (recovery_file_id IS NOT NULL) DESC, last_used_at DESC, id DESC LIMIT $4`, v.UserID, fileID, versionID, listCap)
 	if err != nil {
 		return docRow{}, false, err
 	}

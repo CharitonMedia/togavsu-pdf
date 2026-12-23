@@ -282,16 +282,13 @@ func TestToolRefusals(t *testing.T) {
 	mine := k.seedPDF(coretest.Staff, k.Open, "mine.pdf", synthPDF(1, "mine"), false)
 	theirs := k.open(attorney, k.seedPDF(coretest.Attorney, k.Open, "theirs.pdf", synthPDF(1, "theirs"), false))["id"].(string)
 	attorneyOnly := k.seedPDF(coretest.Attorney, k.Open, "attorney-only.pdf", synthPDF(1, "privileged"), true)
-	walled := k.seedPDF(coretest.Admin, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)
 	before := len(k.fake.allBodies())
 	for what, c := range map[string]struct {
 		args map[string]any
 		code int
 	}{
 		"another user's document":       {map[string]any{"input": theirs, "matter_id": k.Open}, http.StatusNotFound},
-		"an attorney-only file":         {map[string]any{"input": attorneyOnly, "matter_id": k.Open}, http.StatusNotFound},
-		"a walled matter's file":        {map[string]any{"input": walled, "matter_id": k.Open}, http.StatusNotFound},
-		"outputs on a walled matter":    {map[string]any{"input": mine, "matter_id": k.Walled}, http.StatusNotFound},
+		"outputs on an unknown matter":  {map[string]any{"input": mine, "matter_id": noSuchMatter}, http.StatusNotFound},
 		"no output matter":              {map[string]any{"input": mine}, http.StatusUnprocessableEntity},
 		"an output path":                {map[string]any{"input": mine, "matter_id": k.Open, "output": "/tmp/claude-pdf-out.pdf"}, http.StatusUnprocessableEntity},
 		"a work folder path":            {map[string]any{"input": k.work + "/docs/x/document.pdf", "matter_id": k.Open}, http.StatusUnprocessableEntity},
@@ -306,6 +303,12 @@ func TestToolRefusals(t *testing.T) {
 	}
 	if after := len(k.fake.allBodies()); after != before {
 		t.Fatalf("a refused call reached the engine: %s", k.fake.allBodies()[before:])
+	}
+	// Staff run tools on an attorney-only file the same as attorneys, and the output
+	// keeps the attorney-only flag.
+	aoOut := k.want(k.call(staff, "POST", "/api/tools/compress_pdf?wait=true", map[string]any{"input": attorneyOnly, "matter_id": k.Open}), http.StatusOK).obj(t)
+	if k.fileOf(asStr(aoOut["output"]))["attorney_only"] != true {
+		t.Fatalf("staff tool output lost attorney_only: %v", aoOut)
 	}
 	// Accountants and clients get 404 on the agent API like everywhere.
 	for _, who := range []string{coretest.Accountant, coretest.ClientRole} {
@@ -397,12 +400,17 @@ func TestProductionSetToolAndContinuation(t *testing.T) {
 	if cont["nextNumber"].(float64) != 4 {
 		t.Fatalf("continuation %v", cont)
 	}
-	// Staff can't publish attorney-only production outputs.
+	// Staff publish attorney-only production outputs the same as attorneys.
 	staff := k.ctx(coretest.Staff, "")
 	s := k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(1, "staff"), false)
-	r := k.call(staff, "POST", "/api/tools/build_production_set?wait=true", map[string]any{"sources": []any{map[string]any{"path": s}}, "prefix": "S", "matter_id": k.Open})
-	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "ATTORNEY_ONLY") {
-		t.Fatalf("staff production: %d %s", r.Code, r.Body)
+	staffProd := k.want(k.call(staff, "POST", "/api/tools/build_production_set?wait=true", map[string]any{"sources": []any{map[string]any{"path": s}}, "prefix": "S", "matter_id": k.Open}), http.StatusOK).obj(t)
+	for _, p := range staffProd["published"].([]any) {
+		if k.fileOf(p.(map[string]any)["file_id"].(string))["attorney_only"] != true {
+			t.Errorf("staff production output isn't attorney-only: %v", p)
+		}
+	}
+	if z := k.fileOf(staffProd["package_zip"].(map[string]any)["file_id"].(string)); z["attorney_only"] != true {
+		t.Fatalf("staff production zip isn't attorney-only: %v", z)
 	}
 }
 
@@ -443,7 +451,7 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	doc := k.open(attorney, file)["id"].(string)
 	var ops []map[string]any
 	k.want(k.call(attorney, "GET", "/api/ops", nil), http.StatusOK).json(t, &ops)
-	if len(ops) != 30 {
+	if len(ops) != 33 {
 		t.Fatalf("%d ops", len(ops))
 	}
 	special := map[string]map[string]any{
@@ -456,9 +464,12 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 		// Every cleanup step, as the schema requires.
 		"batch_cleanup": {"inputGrants": []any{file}, "operations": map[string]any{"ocrMode": "off", "compress": true, "sanitize": false,
 			"scrubMetadata": true, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
-		"build_filing_packet": {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling", "selectedStepIds": []any{"scrub-metadata"}},
-		"apply_edits":         {"grant": doc, "payload": map[string]any{"edits": []any{map[string]any{"type": "text"}}}},
-		"render_template":     {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
+		"build_filing_packet":  {"sources": []any{map[string]any{"grant": doc}}, "pack": "testcounty-efiling", "selectedStepIds": []any{"scrub-metadata"}},
+		"apply_edits":          {"grant": doc, "payload": map[string]any{"edits": []any{map[string]any{"type": "text"}}}},
+		"pdfa_convert":         {"grant": file, "flavor": "pdfa-2b"},
+		"replace_text":         {"grant": file, "operations": []any{map[string]any{"find": "Motion", "replace": "Brief"}}},
+		"table_of_authorities": {"grant": file, "entries": []any{map[string]any{"kind": "case", "citation": "Marbury v. Madison, 5 U.S. 137 (1803)", "pages": []any{1}}}},
+		"render_template":      {"court": "eighth-circuit/missouri/state/supreme-court", "doctype": "opening-brief", "part": "caption", "fields": map[string]any{"case_number": "2026-0001"}},
 	}
 	var zipID string
 	for i, op := range ops {
@@ -571,7 +582,6 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	}
 	// Refusals.
 	staff := k.ctx(coretest.Staff, "")
-	walled := k.seedPDF(coretest.Admin, k.Walled, "walled.pdf", synthPDF(1, "walled"), false)
 	for what, c := range map[string]struct {
 		op   string
 		args map[string]any
@@ -579,10 +589,10 @@ func TestMODPDF06EveryOpRuns(t *testing.T) {
 	}{
 		"an unknown op":            {"no_such_op", map[string]any{}, http.StatusNotFound},
 		"another user's document":  {"compress", map[string]any{"grant": doc}, http.StatusNotFound},
-		"a walled matter's file":   {"compress", map[string]any{"grant": walled}, http.StatusNotFound},
 		"a builder with no matter": {"build_binder", map[string]any{"grant": file}, http.StatusUnprocessableEntity},
 		"an output location":       {"compress", map[string]any{"grant": file, "output_dir": "/tmp"}, http.StatusUnprocessableEntity},
 		"a work folder path":       {"compress", map[string]any{"grant": k.work + "/docs/x/document.pdf"}, http.StatusUnprocessableEntity},
+		"replace_text missing ops": {"replace_text", map[string]any{"grant": file}, http.StatusUnprocessableEntity},
 	} {
 		if r := k.call(staff, "POST", "/api/ops/"+c.op+"?wait=true", c.args); r.Code != c.code {
 			t.Errorf("%s: %d, want %d: %s", what, r.Code, c.code, r.Body)

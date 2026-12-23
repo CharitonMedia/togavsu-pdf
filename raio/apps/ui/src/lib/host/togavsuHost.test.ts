@@ -238,6 +238,8 @@ describe("togavsu host: files and pickers", () => {
         { ...DOC, id: "doc-1", file_id: null, dirty: true },
       ]),
       "GET /m/pdf/api/documents/extract/draft": () => jsonResponse({ draft, updated_at: "2026-12-19T00:00:00Z" }),
+      "PUT /m/pdf/api/documents/merged/recovery-claim": () => jsonResponse({ id: "merged" }),
+      "PUT /m/pdf/api/documents/extract/recovery-claim": () => jsonResponse({ id: "extract" }),
     }, {}, "doc-1");
     await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "doc-1" });
     await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "merged", name: "Merged.pdf" });
@@ -254,10 +256,70 @@ describe("togavsu host: files and pickers", () => {
         { ...DOC, id: "merged", name: "Merged.pdf", file_id: null, dirty: true },
       ]),
       "GET /m/pdf/api/documents/broken/draft": () => errorResponse(422, "INVALID_INPUT", "bad draft"),
+      "PUT /m/pdf/api/documents/broken/recovery-claim": () => jsonResponse({ id: "broken" }),
+      "DELETE /m/pdf/api/documents/broken/recovery-claim": () => jsonResponse({ released: true }),
+      "PUT /m/pdf/api/documents/merged/recovery-claim": () => jsonResponse({ id: "merged" }),
     });
     await expect(host.invoke("take_startup_pdf")).rejects.toMatchObject({ code: "INVALID_INPUT" });
     await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: "merged" });
     await expect(host.invoke("take_startup_pdf")).resolves.toBeNull();
+  });
+
+  // Togavsu: a streamed output replaces its source at startup and is claimed once.
+  it("reopens the source as its recovered output, without opening that output twice", async () => {
+    const output = { ...DOC, id: "output", file_id: null, dirty: true, size: 100_000_000 };
+    const { host } = setup({
+      "GET /m/pdf/api/documents/doc-1": (request) => {
+        expect(new URL(request.url, "http://module.test").searchParams.get("recover")).toBe("1");
+        return jsonResponse(output);
+      },
+      "PUT /m/pdf/api/documents/output/recovery-claim": () => jsonResponse({ id: output.id }),
+      "GET /m/pdf/api/documents": () => jsonResponse([DOC, output]),
+    }, {}, "doc-1");
+    await expect(host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: output.id, bytesToken: null });
+    expect(host.autosave.takeRestore(output.id)).toMatchObject({ dirty: true });
+    await expect(host.invoke("take_startup_pdf")).resolves.toBeNull();
+  });
+
+  // Togavsu: a second frame skips a document until the first tab releases it.
+  it("claims a recovered document in only one browser tab", async () => {
+    const output = { ...DOC, id: "output", file_id: null, dirty: true };
+    let owner: string | null = null;
+    const tabId = (request: RecordedRequest) => new URL(request.url, "http://module.test").searchParams.get("tab_id");
+    const routes = {
+      "GET /m/pdf/api/documents": () => jsonResponse([output]),
+      "PUT /m/pdf/api/documents/output/recovery-claim": (request: RecordedRequest) => {
+        if (owner && owner !== tabId(request)) return errorResponse(409, "RECOVERY_CLAIMED");
+        owner = tabId(request);
+        return jsonResponse({ id: output.id });
+      },
+      "DELETE /m/pdf/api/documents/output/recovery-claim": (request: RecordedRequest) => {
+        if (owner === tabId(request)) owner = null;
+        return jsonResponse({ released: true });
+      },
+    };
+    const first = setup(routes).host;
+    const second = setup(routes).host;
+    await expect(first.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: output.id });
+    await expect(second.invoke("take_startup_pdf")).resolves.toBeNull();
+    first.autosave.setOpenDocuments([output.id]);
+    first.autosave.setOpenDocuments([]);
+    await vi.waitFor(() => expect(owner).toBeNull());
+    await expect(setup(routes).host.invoke("take_startup_pdf")).resolves.toMatchObject({ fileGrant: output.id });
+  });
+
+  // Togavsu: a failed byte read happens before the document enters the tab list.
+  it("releases a recovery claim when the initial content read fails", async () => {
+    const { host, requests } = setup({
+      "POST /m/pdf/api/documents": () => jsonResponse({ ...DOC, dirty: true }),
+      "PUT /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ id: DOC.id }),
+      "DELETE /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ released: true }),
+      "GET /m/pdf/api/documents/doc-1/content": () => errorResponse(502, "CONTENT_UNAVAILABLE"),
+    });
+    await expect(host.invoke("open_pdf_dialog")).resolves.toMatchObject({ bytesToken: DOC.id });
+    await expect(host.invoke("read_opened_pdf_bytes", { token: DOC.id })).rejects.toMatchObject({ code: "CONTENT_UNAVAILABLE" });
+    expect(requests.at(-1)).toMatchObject({ method: "DELETE", url: expect.stringContaining("/recovery-claim?tab_id=") });
+    expect(host.autosave.takeRestore(DOC.id)).toBeNull();
   });
 
   it("reads byte ranges with a Range header and maps 416 to OUT_OF_BOUNDS", async () => {
@@ -511,6 +573,7 @@ describe("togavsu host: autosave", () => {
     const draft = JSON.stringify({ version: 1, value: { editing: { pendingEdits: [], importedAnnotIds: [], formValues: { name: "Avery Sample" } }, pendingRedactions: [] } });
     const { host } = setup({
       "POST /m/pdf/api/documents": () => jsonResponse({ ...DOC, dirty: true, has_draft: true }),
+      "PUT /m/pdf/api/documents/doc-1/recovery-claim": () => jsonResponse({ id: DOC.id }),
       "GET /m/pdf/api/documents/doc-1/draft": () => jsonResponse({ draft: JSON.parse(draft) as unknown, updated_at: "2026-12-19T00:00:00Z" }),
     });
     await host.invoke("open_pdf_dialog");
