@@ -87,7 +87,7 @@ func TestHostShortCommands(t *testing.T) {
 }
 
 // A production set publishes every output on the matter, attorney-only by default, plus
-// one ZIP of the package; staff can't publish attorney-only outputs.
+// one ZIP of the package; staff publish attorney-only outputs the same as attorneys.
 func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 	k := installed(t)
 	attorney := k.ctx(coretest.Attorney, "")
@@ -163,14 +163,19 @@ func TestBuildersPublishOutputsOnTheMatter(t *testing.T) {
 		t.Errorf("continueFrom that isn't a file id: %d %s", r.Code, r.Body)
 	}
 	delete(args, "continueFrom")
-	// Staff can't publish attorney-only production outputs: a plain refusal.
+	// Staff publish attorney-only production outputs the same as attorneys.
 	staff := k.ctx(coretest.Staff, "")
 	s1 := k.open(staff, k.seedPDF(coretest.Staff, k.Open, "staff.pdf", synthPDF(1, "staff"), false))["id"].(string)
 	sargs := map[string]any{"sources": []map[string]any{{"grant": s1}}, "outputDir": map[string]any{"matter_id": k.Open}, "prefix": "S",
 		"includeFilenameInIndex": true, "includeIndex": true, "combinedPdf": false, "includeLoadFiles": false, "includeFilenameInPrivilegeLog": true}
-	r := k.call(staff, "POST", "/api/host/build_production_set?wait=true", sargs)
-	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(string(r.Body), "ATTORNEY_ONLY") {
-		t.Fatalf("staff production with the attorney-only default: %d %s", r.Code, r.Body)
+	staffRes := k.want(k.call(staff, "POST", "/api/host/build_production_set?wait=true", sargs), http.StatusOK).obj(t)
+	for _, p := range staffRes["published"].([]any) {
+		if k.fileOf(p.(map[string]any)["file_id"].(string))["attorney_only"] != true {
+			t.Error("a staff production output wasn't attorney-only with the setting on")
+		}
+	}
+	if z := k.fileOf(staffRes["package_zip"].(map[string]any)["file_id"].(string)); z["attorney_only"] != true {
+		t.Error("the staff package ZIP isn't attorney-only")
 	}
 	// With the setting off, staff productions follow the sources' flag.
 	k.setSetting(map[string]any{"production_attorney_only": false})

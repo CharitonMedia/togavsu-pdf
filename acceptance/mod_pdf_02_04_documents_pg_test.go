@@ -13,8 +13,8 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit/coretest"
 )
 
-// MOD-PDF-02: opening a matter PDF makes a workspace document; another user's id and an
-// attorney-only file for staff are refused. Staff reach every matter.
+// MOD-PDF-02: opening a matter PDF makes a workspace document; another user's id is
+// refused. Staff reach every matter and open attorney-only files the same as attorneys.
 func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	k := installed(t)
 	data := synthPDF(3, "Sample v. Placeholder, Testcounty")
@@ -89,19 +89,30 @@ func TestMODPDF02OpenMakesAWorkspaceDocument(t *testing.T) {
 	k.want(k.call(staff, "GET", otherPath, nil), http.StatusNotFound)
 	k.want(k.call(staff, "GET", otherPath+"/content", nil), http.StatusNotFound)
 
-	// An attorney-only file: the attorney opens it; staff can't.
+	// An attorney-only file: attorney and staff both open and list it; clients and
+	// accountants have no access.
 	aoFile := k.seedPDF(coretest.Attorney, k.Open, "strategy.pdf", synthPDF(1, "attorney work product"), true)
 	ao := k.open(attorney, aoFile)
 	if ao["attorney_only"] != true {
 		t.Fatalf("attorney-only flag lost: %v", ao)
 	}
-	if r := k.call(staff, "POST", "/api/documents", map[string]any{"file_id": aoFile}); r.Code != http.StatusNotFound {
-		t.Errorf("staff opening an attorney-only file: %d %s", r.Code, r.Body)
+	staffAO := k.open(staff, aoFile)
+	if staffAO["attorney_only"] != true || staffAO["file_id"] != aoFile {
+		t.Fatalf("staff opening an attorney-only file: %v", staffAO)
 	}
 	k.want(k.call(staff, "GET", "/api/matters/"+k.Open+"/files", nil), http.StatusOK).json(t, &files)
+	sawAO := false
 	for _, f := range files {
-		if f["file_id"] == aoFile {
-			t.Error("the staff picker lists an attorney-only file")
+		if f["file_id"] == aoFile && f["attorney_only"] == true {
+			sawAO = true
+		}
+	}
+	if !sawAO {
+		t.Errorf("the staff picker omitted an attorney-only file: %v", files)
+	}
+	for _, who := range []string{coretest.Accountant, coretest.ClientRole} {
+		if r := k.call(k.ctx(who, ""), "POST", "/api/documents", map[string]any{"file_id": aoFile}); r.Code != http.StatusNotFound {
+			t.Errorf("%s opening an attorney-only file: %d %s", who, r.Code, r.Body)
 		}
 	}
 
@@ -272,7 +283,7 @@ func TestMODPDF04SaveAndSaveAs(t *testing.T) {
 	aoDoc := k.open(attorney, aoFile)["id"].(string)
 	aoAs := k.want(k.call(attorney, "POST", "/api/documents/"+aoDoc+"/save-as?matter_id="+other, nil), http.StatusCreated).obj(t)
 	if k.fileOf(aoAs["file_id"].(string))["attorney_only"] != true {
-		t.Error("save as of an attorney-only file published a file staff can read")
+		t.Error("save as of an attorney-only file lost the attorney-only flag")
 	}
 
 	// A document with no source file (a local upload) must use Save As.
