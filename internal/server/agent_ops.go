@@ -415,9 +415,9 @@ func (s *Server) refsToDocs(ctx context.Context, v viewer, x any) (any, error) {
 	}
 }
 
-// opOutputFields are output locations an agent never sends: the matter goes in
-// matter_id.
-var opOutputFields = []string{"output_dir", "outputDir", "target", "directoryGrant"}
+// opOutputFields are output locations and internal fields an agent never sends:
+// the matter goes in matter_id and firmPack is filled by the module.
+var opOutputFields = []string{"output_dir", "outputDir", "target", "directoryGrant", fieldFirmPack}
 
 // runOp runs one op for an agent (POST /api/ops/{op}).
 func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -479,9 +479,9 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
 	withDefaults(args, op.Args)
 	switch op.Name {
 	case "build_filing_packet":
-		err = s.checkPack(ctx, args, fieldPack, true)
+		err = s.checkPack(ctx, v.Token, args, fieldPack, true)
 	case "batch_cleanup":
-		err = s.checkPack(ctx, args, fieldPackID, false)
+		err = s.checkPack(ctx, v.Token, args, fieldPackID, false)
 	}
 	if err != nil {
 		s.fail(w, r, err)

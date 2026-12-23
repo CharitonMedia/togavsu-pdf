@@ -4,6 +4,7 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getPack } from "@raiopdf/rules";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { EngineHandle } from "../src/engine.js";
@@ -299,5 +300,111 @@ describe("runOneShotTool", () => {
       warnings: [{ code: "COUNTS_UNAVAILABLE", message: "applied" }],
     });
     expect(calls).toEqual(["pdfa:pdfa-2b:true", "replace:1:true"]);
+  });
+
+  it("merges firmPack values for prepare_for_filing, cites firm settings, and restores the registry", async () => {
+    const input = await makePdf("filing.pdf", 1);
+    const bundled = getPack("missouri-efiling");
+
+    const withOverride = await runOneShotTool(
+      "prepare_for_filing",
+      {
+        input,
+        pack: "missouri-efiling",
+        firmPack: {
+          id: "missouri-efiling",
+          source: "bundled",
+          pack: bundled,
+          firm_values: [
+            {
+              pointer: "/recommendedMaxFileBytes",
+              value: 100,
+              changed_by: "user-1",
+              changed_by_name: "Jordan Testwell",
+              changed_at: "2026-12-19T12:00:00Z",
+            },
+            {
+              pointer: "/maxFileBytes",
+              value: 100,
+              changed_by: "user-1",
+              changed_by_name: "Jordan Testwell",
+              changed_at: "2026-12-19T12:00:00Z",
+            },
+          ],
+        },
+      },
+      engine,
+    );
+    expect(withOverride.thrown).toBe(false);
+    expect(withOverride.result.structuredContent.ok).toBe(true);
+    const checks = withOverride.result.structuredContent.checks as Array<{
+      checkId: string;
+      status: string;
+      authority: string;
+    }>;
+    const sizeCheck = checks.find((check) => check.checkId === "file-size");
+    expect(sizeCheck?.status).toBe("warn");
+    expect(sizeCheck?.authority).toContain("Firm setting (changed by Jordan Testwell on 2026-12-19)");
+
+    // Registry is restored after the run: the bundled limit passes again.
+    const afterRestore = await runOneShotTool(
+      "prepare_for_filing",
+      { input, pack: "missouri-efiling" },
+      engine,
+    );
+    const restoredChecks = afterRestore.result.structuredContent.checks as Array<{
+      checkId: string;
+      status: string;
+      authority: string;
+    }>;
+    const restoredSize = restoredChecks.find((check) => check.checkId === "file-size");
+    expect(restoredSize?.status).toBe("pass");
+    expect(restoredSize?.authority).not.toContain("Firm setting (");
+
+    // Firm packs (source: "firm") work too.
+    const firmPackCopy = { ...bundled, id: "testcounty-municipal", name: "Testcounty Municipal" };
+    const withFirmPack = await runOneShotTool(
+      "prepare_for_filing",
+      {
+        input,
+        pack: "testcounty-municipal",
+        firmPack: {
+          id: "testcounty-municipal",
+          source: "firm",
+          pack: firmPackCopy,
+          firm_values: [
+            {
+              pointer: "/recommendedMaxFileBytes",
+              value: 100,
+              changed_by: "user-1",
+              changed_by_name: "Jordan Testwell",
+              changed_at: "2026-12-19T12:00:00Z",
+            },
+            {
+              pointer: "/maxFileBytes",
+              value: 100,
+              changed_by: "user-1",
+              changed_by_name: "Jordan Testwell",
+              changed_at: "2026-12-19T12:00:00Z",
+            },
+          ],
+        },
+      },
+      engine,
+    );
+    expect(withFirmPack.result.structuredContent.ok).toBe(true);
+    expect(withFirmPack.result.structuredContent.pack).toMatchObject({
+      id: "testcounty-municipal",
+      name: "Testcounty Municipal",
+    });
+
+    // Invalid firmPack is rejected cleanly.
+    const badFirmPack = await runOneShotTool(
+      "prepare_for_filing",
+      { input, pack: "missouri-efiling", firmPack: { id: "missouri-efiling", source: "bad" } },
+      engine,
+    );
+    expect(badFirmPack.result.structuredContent.ok).toBe(false);
+    expect(badFirmPack.result.structuredContent.error).toMatchObject({ code: "INVALID_ARGUMENT" });
   });
 });

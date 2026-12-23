@@ -52,6 +52,7 @@ const (
 	fieldContinueFrom = "continueFrom"
 	fieldPack         = "pack"
 	fieldPackID       = "packId"
+	fieldFirmPack     = "firmPack"
 )
 
 // toolFileFields hold one input PDF; toolFileListFields hold a list of them. Inside
@@ -493,6 +494,10 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request, v viewer) {
 		c.continueFrom = strings.TrimSpace(ref)
 		delete(args, fieldContinueFrom)
 	}
+	if _, ok := args[fieldFirmPack]; ok {
+		s.fail(w, r, invalid("firmPack is set by the module and isn't accepted from callers."))
+		return
+	}
 	var refs []string
 	if err := collectRefs(args, "", &refs); err != nil {
 		s.fail(w, r, err)
@@ -514,7 +519,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request, v viewer) {
 	} else {
 		c.matterID = ""
 	}
-	if err := s.toolPack(ctx, tool, args); err != nil {
+	if err := s.toolPack(ctx, v.Token, tool, args); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -636,23 +641,22 @@ func (c *toolCall) outputFolder() string {
 
 // toolPack sets the court pack a filing tool uses. With none named it is the
 // default_pack setting (batch_cleanup runs no filing checks without a pack).
-func (s *Server) toolPack(ctx context.Context, tool *agentTool, args map[string]any) error {
+func (s *Server) toolPack(ctx context.Context, tok string, tool *agentTool, args map[string]any) error {
 	props, _ := tool.InputSchema["properties"].(map[string]any)
 	switch {
 	case props[fieldPack] != nil:
-		return s.checkPack(ctx, args, fieldPack, true)
+		return s.checkPack(ctx, tok, args, fieldPack, true)
 	case props[fieldPackID] != nil:
-		return s.checkPack(ctx, args, fieldPackID, false)
+		return s.checkPack(ctx, tok, args, fieldPackID, false)
 	}
 	return nil
 }
 
 // checkPack checks the court pack args[field] names, or with none named the default_pack
-// setting when orDefault (and otherwise no pack). RaioPDF's one-shot lane, which the
-// package builders and filing tools run in, reads bundled packs only, so a firm pack, or
-// a bundled pack the firm changed, is refused here rather than run with rules the firm
-// didn't choose; the app's Prepare for Filing merges firm values.
-func (s *Server) checkPack(ctx context.Context, args map[string]any, field string, orDefault bool) error {
+// setting when orDefault (and otherwise no pack). When the pack is a firm pack or has
+// firm values, it attaches the pack and its firm values as firmPack so the Node one-shot
+// lane merges them with @raiopdf/rules, matching the app.
+func (s *Server) checkPack(ctx context.Context, tok string, args map[string]any, field string, orDefault bool) error {
 	id := strings.TrimSpace(asString(args[field]))
 	if id == "" && !orDefault {
 		return nil
@@ -660,21 +664,18 @@ func (s *Server) checkPack(ctx context.Context, args map[string]any, field strin
 	if id == "" {
 		id = s.settings(ctx)["default_pack"]
 	}
-	packs, err := s.packList(ctx)
+	pv, err := s.packFor(ctx, tok, id)
 	if err != nil {
+		if isNotFound(err) {
+			return invalid("There is no court pack " + id + ". GET /m/pdf/api/packs lists them.")
+		}
 		return err
 	}
-	for _, p := range packs {
-		if p.ID != id {
-			continue
-		}
-		if p.Source == "firm" || p.FirmValues > zero {
-			return conflict("FIRM_PACK_VALUES", "The "+p.Name+" pack has firm settings, which this tool can't apply. Use Prepare for Filing in the PDF app, or an admin can reset the firm values.")
-		}
-		args[field] = id
-		return nil
+	args[field] = id
+	if pv.Source == "firm" || len(pv.FirmValues) > zero {
+		args[fieldFirmPack] = pv
 	}
-	return invalid("There is no court pack " + id + ". GET /m/pdf/api/packs lists them.")
+	return nil
 }
 
 // workPath matches a path in the work folder inside a longer text.

@@ -243,6 +243,40 @@ func TestContainerSmoke(t *testing.T) {
 	})); noAuth.Code != http.StatusUnprocessableEntity || !strings.Contains(noAuth.Body, "NO_AUTHORITIES") {
 		t.Fatalf("table_of_authorities on plain PDF: %d %s", noAuth.Code, noAuth.Body)
 	}
+
+	// MOD-PDF-11 (real Node lane): firm court pack values apply in prepare_for_filing
+	// and cite the firm setting, and resetting restores the bundled rule.
+	adminCtx := s.contextToken(coretest.Admin)
+	s.callAs(adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
+		{"pointer": "/recommendedMaxFileBytes", "value": 100},
+		{"pointer": "/maxFileBytes", "value": 100},
+	}, http.StatusOK)
+	preflightWarn := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+	sizeWarn := findCheck(t, preflightWarn, "file-size")
+	if sizeWarn["status"] != "warn" || !strings.Contains(fmt.Sprint(sizeWarn["authority"]), "Firm setting (changed by ") {
+		t.Fatalf("prepare_for_filing with firm value: %v", sizeWarn)
+	}
+	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
+	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
+	preflightPass := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+	sizePass := findCheck(t, preflightPass, "file-size")
+	if sizePass["status"] != "pass" || strings.Contains(fmt.Sprint(sizePass["authority"]), "Firm setting (") {
+		t.Fatalf("prepare_for_filing after reset: %v", sizePass)
+	}
+	// Firm pack copied from missouri-efiling works in the real Node lane too.
+	s.callAs(adminCtx, "POST", "/api/packs", map[string]any{
+		"from": "missouri-efiling", "id": "testcounty-local", "name": "Testcounty Local",
+	}, http.StatusCreated)
+	s.callAs(adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
+		{"pointer": "/recommendedMaxFileBytes", "value": 100},
+		{"pointer": "/maxFileBytes", "value": 100},
+	}, http.StatusOK)
+	firmRes := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "testcounty-local"})
+	firmSize := findCheck(t, firmRes, "file-size")
+	if firmSize["status"] != "warn" || !strings.Contains(fmt.Sprint(firmSize["authority"]), "Firm setting (changed by ") {
+		t.Fatalf("prepare_for_filing on firm pack: %v", firmSize)
+	}
+	s.callAs(adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
 }
 
 // --- the container ---
@@ -398,6 +432,11 @@ func (s *smoke) raw(method, path string, body []byte, headers ...string) resp {
 
 func (s *smoke) call(method, path string, body any, codes ...int) map[string]any {
 	s.t.Helper()
+	return s.callAs(s.ctx, method, path, body, codes...)
+}
+
+func (s *smoke) callAs(ctxTok, method, path string, body any, codes ...int) map[string]any {
+	s.t.Helper()
 	var b []byte
 	if body != nil {
 		var err error
@@ -405,7 +444,10 @@ func (s *smoke) call(method, path string, body any, codes ...int) map[string]any
 			s.t.Fatal(err)
 		}
 	}
+	prev := s.ctx
+	s.ctx = ctxTok
 	r := s.raw(method, path, b)
+	s.ctx = prev
 	ok := false
 	for _, code := range codes {
 		ok = ok || r.Code == code
@@ -418,6 +460,19 @@ func (s *smoke) call(method, path string, body any, codes ...int) map[string]any
 		s.t.Fatalf("%s %s: not JSON: %s", method, path, r.Body)
 	}
 	return out
+}
+
+func findCheck(t *testing.T, report map[string]any, checkID string) map[string]any {
+	t.Helper()
+	checks, _ := report["checks"].([]any)
+	for _, item := range checks {
+		m, _ := item.(map[string]any)
+		if m["checkId"] == checkID {
+			return m
+		}
+	}
+	t.Fatalf("check %q not found in %v", checkID, report)
+	return nil
 }
 
 // tool runs an MCP tool through the agent API and waits for it. Inputs name core file

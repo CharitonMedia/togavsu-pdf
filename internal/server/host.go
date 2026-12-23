@@ -74,6 +74,10 @@ func (s *Server) runHostCommand(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, err)
 		return
 	}
+	if _, ok := args[fieldFirmPack]; ok {
+		s.fail(w, r, invalid("firmPack is set by the module and isn't accepted from callers."))
+		return
+	}
 	ctx := r.Context()
 	switch cmd {
 	case "engine_start":
@@ -754,6 +758,18 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 	var prior *coreFile
 	if cmd == "build_production_set" {
 		if prior, err = s.continuation(ctx, v, args); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if args[fieldFirmPack] == nil {
+		switch cmd {
+		case "build_filing_packet":
+			err = s.checkPack(ctx, v.Token, args, fieldPack, true)
+		case "batch_cleanup":
+			err = s.checkPack(ctx, v.Token, args, fieldPackID, false)
+		}
+		if err != nil {
 			s.fail(w, r, err)
 			return
 		}

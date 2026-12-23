@@ -85,11 +85,13 @@
     },
     "batch_cleanup": {
       "required": {"inputGrants": ["$file"], "output_dir": "$out", "operations": {"ocrMode": "auto-image-only", "compress": false, "sanitize": false, "scrubMetadata": false, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
-      "optional": {"packId": "testcounty-efiling"}
+      "optional": {"packId": "testcounty-efiling", "firmPack": {"id": "testcounty-efiling", "source": "bundled", "pack": {}, "firm_values": []}},
+      "opaque": ["firmPack"]
     },
     "build_filing_packet": {
       "required": {"sources": [{"grant": "$file"}], "output_dir": "$out", "pack": "testcounty-efiling", "layoutMode": "separate-files", "prefixFilenames": true, "selectedStepIds": []},
-      "optional": {"sources": [{"displayName": "Brief"}], "maxFileBytes": 1000000, "maxEnvelopeBytes": 1000000, "splitSizeMb": 25}
+      "optional": {"sources": [{"displayName": "Brief"}], "maxFileBytes": 1000000, "maxEnvelopeBytes": 1000000, "splitSizeMb": 25, "firmPack": {"id": "testcounty-efiling", "source": "bundled", "pack": {}, "firm_values": []}},
+      "opaque": ["firmPack"]
     },
     "read_production_continuation": {"required": {"directoryGrant": "$dir"}},
     "diagnostics_scrub_text": {"required": {"text": "a message"}}
