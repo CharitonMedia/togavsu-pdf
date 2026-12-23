@@ -121,162 +121,193 @@ func TestContainerSmoke(t *testing.T) {
 
 	s := &smoke{t: t, c: c, matter: c.Open}
 	s.ctx = s.contextToken(coretest.Attorney)
+	adminCtx := s.contextToken(coretest.Admin)
 
-	scan, err := os.ReadFile(filepath.Join("testdata", "scan.pdf"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := s.publish(coretest.Attorney, "smoke-scan.pdf", scan)
+	// Capture diagnostics right after container startup, before any engine call,
+	// so MOD-PDF-18 can verify the engine starts on demand.
+	diagBefore := s.callAs(adminCtx, "GET", "/api/diagnostics", nil, http.StatusOK)
 
-	// Open the file as a workspace document and read a byte range of it.
-	doc := s.call("POST", "/api/documents", map[string]any{"file_id": source}, http.StatusOK, http.StatusCreated)
-	docID, _ := doc["id"].(string)
-	if docID == "" {
-		t.Fatalf("open document: no id in %v", doc)
-	}
-	head := s.raw("GET", "/api/documents/"+docID+"/content", nil, "Range", "bytes=0-4")
-	if head.Code != http.StatusPartialContent || head.Body != "%PDF-" {
-		t.Fatalf("range read: %d %q", head.Code, head.Body)
-	}
-
-	// The fixture is a scan: no text layer yet.
-	if n := s.locate(source, "Placeholder"); n != 0 {
-		t.Fatalf("the scanned fixture already has %d text matches", n)
-	}
-
-	// OCR makes it searchable.
-	ocr := s.tool("ocr_pdf", map[string]any{"input": source, "output_name": "smoke-ocr.pdf", "languages": []string{"eng"}})
-	ocrFile := s.output(ocr)
-	if v, _ := ocr["verifiedPages"].(float64); v < 1 {
-		t.Fatalf("OCR verified no pages: %v", ocr)
-	}
-	if n := s.locate(ocrFile, "Placeholder"); n < 1 {
-		t.Fatal("OCR output has no searchable text")
-	}
-
-	// Bates numbering.
-	bates := s.output(s.tool("bates_stamp", map[string]any{"input": ocrFile, "output_name": "smoke-bates.pdf", "prefix": "SMOKE"}))
-	if n := s.locate(bates, "SMOKE000001"); n < 1 {
-		t.Fatal("Bates output has no SMOKE000001 stamp")
-	}
-	if !strings.HasPrefix(s.download(coretest.Attorney, bates), "%PDF-") {
-		t.Fatal("the Bates output core file is not a PDF")
-	}
-
-	// Verified redaction: the term is gone from the text layer.
-	red := s.tool("redact_terms", map[string]any{"input": ocrFile, "output_name": "smoke-redacted.pdf", "terms": []string{"Placeholder"}})
-	if surviving, _ := red["survivingTerms"].([]any); len(surviving) != 0 {
-		t.Fatalf("redaction left terms: %v", surviving)
-	}
-	if n := s.locate(s.output(red), "Placeholder"); n != 0 {
-		t.Fatalf("redacted output still has %d matches", n)
-	}
-
-	// The source file is unchanged: still one version.
-	var versions struct {
-		Data []any `json:"data"`
-	}
-	s.coreJSON(coretest.Attorney, "/api/v1/files/"+source+"/versions", &versions)
-	if len(versions.Data) != 1 {
-		t.Fatalf("source file has %d versions, want 1", len(versions.Data))
-	}
-
-	// MOD-PDF-06: agent ops for PDF/A conversion, literal text replacement, and
-	// Table of Authorities against the real engine.
 	brief := s.publish(coretest.Attorney, "smoke-brief.pdf", textPDF(
 		"Sample v. Placeholder, Case No. 2026-0001",
 		"See Marbury v. Madison, 5 U.S. 137 (1803) and 28 U.S.C. s. 1331.",
 	))
 
-	// pdfa_convert: produces a PDF/A-2b document detected by document_facts and XMP.
-	pdfa := s.op("pdfa_convert", map[string]any{"grant": brief, "flavor": "pdfa-2b", "matter_id": s.matter})
-	pdfaFile := s.opOutputFile(pdfa)
-	facts := s.op("document_facts", map[string]any{"grant": pdfaFile})
-	if claimed, _ := facts["pdfaClaimed"].(bool); !claimed {
-		t.Fatalf("pdfa_convert output did not claim PDF/A in document_facts: %v", facts)
-	}
-	pdfaBytes := s.download(coretest.Attorney, pdfaFile)
-	if !strings.Contains(pdfaBytes, "pdfaid:part") || !strings.Contains(pdfaBytes, "pdfaid:conformance") || !strings.Contains(pdfaBytes, "/OutputIntents") {
-		t.Fatal("pdfa_convert output is missing PDF/A XMP identification or output intent")
-	}
-	if badFlavor := s.raw("POST", "/api/ops/pdfa_convert?wait=true", mustJSONBytes(t, map[string]any{
-		"grant": brief, "flavor": "pdfa-9", "matter_id": s.matter,
-	})); badFlavor.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("pdfa_convert with invalid flavor: %d %s", badFlavor.Code, badFlavor.Body)
-	}
+	t.Run("smoke_open_range_bates", func(t *testing.T) {
+		s := s.sub(t)
+		scan, err := os.ReadFile(filepath.Join("testdata", "scan.pdf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := s.publish(coretest.Attorney, "smoke-scan.pdf", scan)
 
-	// replace_text: replaced text re-extracts and original text is gone.
-	replaced := s.op("replace_text", map[string]any{
-		"grant":      brief,
-		"operations": []map[string]string{{"find": "Placeholder", "replace": "Respondent"}},
-		"matter_id":  s.matter,
+		// Open the file as a workspace document and read a byte range of it.
+		doc := s.call("POST", "/api/documents", map[string]any{"file_id": source}, http.StatusOK, http.StatusCreated)
+		docID, _ := doc["id"].(string)
+		if docID == "" {
+			t.Fatalf("open document: no id in %v", doc)
+		}
+		head := s.raw("GET", "/api/documents/"+docID+"/content", nil, "Range", "bytes=0-4")
+		if head.Code != http.StatusPartialContent || head.Body != "%PDF-" {
+			t.Fatalf("range read: %d %q", head.Code, head.Body)
+		}
+
+		// The fixture is a scan: no text layer yet.
+		if n := s.locate(source, "Placeholder"); n != 0 {
+			t.Fatalf("the scanned fixture already has %d text matches", n)
+		}
+
+		// OCR makes it searchable.
+		ocr := s.tool("ocr_pdf", map[string]any{"input": source, "output_name": "smoke-ocr.pdf", "languages": []string{"eng"}})
+		ocrFile := s.output(ocr)
+		if v, _ := ocr["verifiedPages"].(float64); v < 1 {
+			t.Fatalf("OCR verified no pages: %v", ocr)
+		}
+		if n := s.locate(ocrFile, "Placeholder"); n < 1 {
+			t.Fatal("OCR output has no searchable text")
+		}
+
+		// Bates numbering.
+		bates := s.output(s.tool("bates_stamp", map[string]any{"input": ocrFile, "output_name": "smoke-bates.pdf", "prefix": "SMOKE"}))
+		if n := s.locate(bates, "SMOKE000001"); n < 1 {
+			t.Fatal("Bates output has no SMOKE000001 stamp")
+		}
+		if !strings.HasPrefix(s.download(coretest.Attorney, bates), "%PDF-") {
+			t.Fatal("the Bates output core file is not a PDF")
+		}
+
+		// The source file is unchanged: still one version.
+		var versions struct {
+			Data []any `json:"data"`
+		}
+		s.coreJSON(coretest.Attorney, "/api/v1/files/"+source+"/versions", &versions)
+		if len(versions.Data) != 1 {
+			t.Fatalf("source file has %d versions, want 1", len(versions.Data))
+		}
 	})
-	replacedFile := s.opOutputFile(replaced)
-	if n := s.locate(replacedFile, "Respondent"); n < 1 {
-		t.Fatalf("replace_text output does not contain replaced text: %v", replaced)
-	}
-	if n := s.locate(replacedFile, "Placeholder"); n != 0 {
-		t.Fatalf("replace_text output still contains original text (%d matches)", n)
-	}
-	if emptyOps := s.raw("POST", "/api/ops/replace_text?wait=true", mustJSONBytes(t, map[string]any{
-		"grant": brief, "operations": []any{}, "matter_id": s.matter,
-	})); emptyOps.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("replace_text with empty operations: %d %s", emptyOps.Code, emptyOps.Body)
-	}
 
-	// table_of_authorities: detects authorities from the fixture brief and renders the TOA page.
-	toa := s.op("table_of_authorities", map[string]any{"grant": brief, "matter_id": s.matter})
-	if count, _ := toa["authorityCount"].(float64); count < 1 {
-		t.Fatalf("table_of_authorities detected no authorities: %v", toa)
-	}
-	toaFile := s.opOutputFile(toa)
-	if n := s.locate(toaFile, "5 U.S. 137"); n < 1 {
-		t.Fatalf("table_of_authorities output does not list detected authority: %v", toa)
-	}
-	toaPrepended := s.op("table_of_authorities", map[string]any{"grant": brief, "prepend": true, "matter_id": s.matter})
-	if pc, _ := toaPrepended["pageCount"].(float64); pc != 2 {
-		t.Fatalf("prepended table_of_authorities pageCount = %v, want 2", toaPrepended["pageCount"])
-	}
-	plain := s.publish(coretest.Attorney, "smoke-plain.pdf", textPDF("No citations on this page."))
-	if noAuth := s.raw("POST", "/api/ops/table_of_authorities?wait=true", mustJSONBytes(t, map[string]any{
-		"grant": plain, "matter_id": s.matter,
-	})); noAuth.Code != http.StatusUnprocessableEntity || !strings.Contains(noAuth.Body, "NO_AUTHORITIES") {
-		t.Fatalf("table_of_authorities on plain PDF: %d %s", noAuth.Code, noAuth.Body)
-	}
+	// MOD-PDF-06: agent ops for PDF/A conversion, literal text replacement, and
+	// Table of Authorities against the real engine.
+	t.Run("MOD-PDF-06_AgentOpsRealEngine", func(t *testing.T) {
+		s := s.sub(t)
+
+		// pdfa_convert: produces a PDF/A-2b document detected by document_facts and XMP.
+		pdfa := s.op("pdfa_convert", map[string]any{"grant": brief, "flavor": "pdfa-2b", "matter_id": s.matter})
+		pdfaFile := s.opOutputFile(pdfa)
+		facts := s.op("document_facts", map[string]any{"grant": pdfaFile})
+		if claimed, _ := facts["pdfaClaimed"].(bool); !claimed {
+			t.Fatalf("pdfa_convert output did not claim PDF/A in document_facts: %v", facts)
+		}
+		pdfaBytes := s.download(coretest.Attorney, pdfaFile)
+		if !strings.Contains(pdfaBytes, "pdfaid:part") || !strings.Contains(pdfaBytes, "pdfaid:conformance") || !strings.Contains(pdfaBytes, "/OutputIntents") {
+			t.Fatal("pdfa_convert output is missing PDF/A XMP identification or output intent")
+		}
+		if badFlavor := s.raw("POST", "/api/ops/pdfa_convert?wait=true", mustJSONBytes(t, map[string]any{
+			"grant": brief, "flavor": "pdfa-9", "matter_id": s.matter,
+		})); badFlavor.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("pdfa_convert with invalid flavor: %d %s", badFlavor.Code, badFlavor.Body)
+		}
+
+		// replace_text: replaced text re-extracts and original text is gone.
+		replaced := s.op("replace_text", map[string]any{
+			"grant":      brief,
+			"operations": []map[string]string{{"find": "Placeholder", "replace": "Respondent"}},
+			"matter_id":  s.matter,
+		})
+		replacedFile := s.opOutputFile(replaced)
+		if n := s.locate(replacedFile, "Respondent"); n < 1 {
+			t.Fatalf("replace_text output does not contain replaced text: %v", replaced)
+		}
+		if n := s.locate(replacedFile, "Placeholder"); n != 0 {
+			t.Fatalf("replace_text output still contains original text (%d matches)", n)
+		}
+		if emptyOps := s.raw("POST", "/api/ops/replace_text?wait=true", mustJSONBytes(t, map[string]any{
+			"grant": brief, "operations": []any{}, "matter_id": s.matter,
+		})); emptyOps.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("replace_text with empty operations: %d %s", emptyOps.Code, emptyOps.Body)
+		}
+
+		// table_of_authorities: detects authorities from the fixture brief and renders the TOA page.
+		toa := s.op("table_of_authorities", map[string]any{"grant": brief, "matter_id": s.matter})
+		if count, _ := toa["authorityCount"].(float64); count < 1 {
+			t.Fatalf("table_of_authorities detected no authorities: %v", toa)
+		}
+		toaFile := s.opOutputFile(toa)
+		if n := s.locate(toaFile, "5 U.S. 137"); n < 1 {
+			t.Fatalf("table_of_authorities output does not list detected authority: %v", toa)
+		}
+		toaPrepended := s.op("table_of_authorities", map[string]any{"grant": brief, "prepend": true, "matter_id": s.matter})
+		if pc, _ := toaPrepended["pageCount"].(float64); pc != 2 {
+			t.Fatalf("prepended table_of_authorities pageCount = %v, want 2", toaPrepended["pageCount"])
+		}
+		plain := s.publish(coretest.Attorney, "smoke-plain.pdf", textPDF("No citations on this page."))
+		if noAuth := s.raw("POST", "/api/ops/table_of_authorities?wait=true", mustJSONBytes(t, map[string]any{
+			"grant": plain, "matter_id": s.matter,
+		})); noAuth.Code != http.StatusUnprocessableEntity || !strings.Contains(noAuth.Body, "NO_AUTHORITIES") {
+			t.Fatalf("table_of_authorities on plain PDF: %d %s", noAuth.Code, noAuth.Body)
+		}
+	})
+
+	t.Run("MOD-PDF-07_OCRSearchableAndCoverage", func(t *testing.T) {
+		runMODPDF07(s.sub(t), started.name)
+	})
+
+	t.Run("MOD-PDF-08_VerifiedRedaction", func(t *testing.T) {
+		runMODPDF08(s.sub(t))
+	})
+
+	t.Run("MOD-PDF-09_ProductionSet", func(t *testing.T) {
+		runMODPDF09(s.sub(t))
+	})
+
+	t.Run("MOD-PDF-10_PrepareForFilingMissouriAndSplit", func(t *testing.T) {
+		runMODPDF10(s.sub(t))
+	})
 
 	// MOD-PDF-11 (real Node lane): firm court pack values apply in prepare_for_filing
 	// and cite the firm setting, and resetting restores the bundled rule.
-	adminCtx := s.contextToken(coretest.Admin)
-	s.callAs(adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
-		{"pointer": "/recommendedMaxFileBytes", "value": 100},
-		{"pointer": "/maxFileBytes", "value": 100},
-	}, http.StatusOK)
-	preflightWarn := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
-	sizeWarn := findCheck(t, preflightWarn, "file-size")
-	if sizeWarn["status"] != "warn" || !strings.Contains(fmt.Sprint(sizeWarn["authority"]), "Firm setting (changed by ") {
-		t.Fatalf("prepare_for_filing with firm value: %v", sizeWarn)
-	}
-	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
-	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
-	preflightPass := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
-	sizePass := findCheck(t, preflightPass, "file-size")
-	if sizePass["status"] != "pass" || strings.Contains(fmt.Sprint(sizePass["authority"]), "Firm setting (") {
-		t.Fatalf("prepare_for_filing after reset: %v", sizePass)
-	}
-	// Firm pack copied from missouri-efiling works in the real Node lane too.
-	s.callAs(adminCtx, "POST", "/api/packs", map[string]any{
-		"from": "missouri-efiling", "id": "testcounty-local", "name": "Testcounty Local",
-	}, http.StatusCreated)
-	s.callAs(adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
-		{"pointer": "/recommendedMaxFileBytes", "value": 100},
-		{"pointer": "/maxFileBytes", "value": 100},
-	}, http.StatusOK)
-	firmRes := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "testcounty-local"})
-	firmSize := findCheck(t, firmRes, "file-size")
-	if firmSize["status"] != "warn" || !strings.Contains(fmt.Sprint(firmSize["authority"]), "Firm setting (changed by ") {
-		t.Fatalf("prepare_for_filing on firm pack: %v", firmSize)
-	}
-	s.callAs(adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
+	t.Run("MOD-PDF-11_FirmPackValuesRealLane", func(t *testing.T) {
+		s := s.sub(t)
+		s.callAs(adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
+			{"pointer": "/recommendedMaxFileBytes", "value": 100},
+			{"pointer": "/maxFileBytes", "value": 100},
+		}, http.StatusOK)
+		preflightWarn := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+		sizeWarn := findCheck(t, preflightWarn, "file-size")
+		if sizeWarn["status"] != "warn" || !strings.Contains(fmt.Sprint(sizeWarn["authority"]), "Firm setting (changed by ") {
+			t.Fatalf("prepare_for_filing with firm value: %v", sizeWarn)
+		}
+		s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
+		s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
+		preflightPass := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+		sizePass := findCheck(t, preflightPass, "file-size")
+		if sizePass["status"] != "pass" || strings.Contains(fmt.Sprint(sizePass["authority"]), "Firm setting (") {
+			t.Fatalf("prepare_for_filing after reset: %v", sizePass)
+		}
+		// Firm pack copied from missouri-efiling works in the real Node lane too.
+		s.callAs(adminCtx, "POST", "/api/packs", map[string]any{
+			"from": "missouri-efiling", "id": "testcounty-local", "name": "Testcounty Local",
+		}, http.StatusCreated)
+		s.callAs(adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
+			{"pointer": "/recommendedMaxFileBytes", "value": 100},
+			{"pointer": "/maxFileBytes", "value": 100},
+		}, http.StatusOK)
+		firmRes := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "testcounty-local"})
+		firmSize := findCheck(t, firmRes, "file-size")
+		if firmSize["status"] != "warn" || !strings.Contains(fmt.Sprint(firmSize["authority"]), "Firm setting (changed by ") {
+			t.Fatalf("prepare_for_filing on firm pack: %v", firmSize)
+		}
+		s.callAs(adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
+	})
+
+	t.Run("MOD-PDF-12_FormbookMissouriCaptionTemplate", func(t *testing.T) {
+		runMODPDF12(s.sub(t))
+	})
+
+	// Run MOD-PDF-18 last: it sets engine_idle_minutes=1 and waits for the
+	// running Stirling engine to stop on idle.
+	t.Run("MOD-PDF-18_ContainerSecurityIdleStopAndTrivy", func(t *testing.T) {
+		runMODPDF18(s.sub(t), adminCtx, image, started.name, files, diagBefore)
+	})
 }
 
 // --- the container ---
@@ -380,6 +411,38 @@ type smoke struct {
 	c      *coretest.Core
 	matter string
 	ctx    string
+}
+
+func (s *smoke) sub(t *testing.T) *smoke {
+	cp := *s
+	cp.t = t
+	return &cp
+}
+
+func (s *smoke) matterFileCount() int {
+	s.t.Helper()
+	r := s.raw("GET", "/api/matters/"+s.matter+"/files", nil)
+	if r.Code != http.StatusOK {
+		s.t.Fatalf("list matter files: %d %s", r.Code, r.Body)
+	}
+	var items []map[string]any
+	if err := json.Unmarshal([]byte(r.Body), &items); err != nil {
+		s.t.Fatalf("list matter files: not JSON array: %s", r.Body)
+	}
+	return len(items)
+}
+
+type coreFileInfo struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	AttorneyOnly bool   `json:"attorney_only"`
+}
+
+func (s *smoke) coreFile(who, fileID string) coreFileInfo {
+	s.t.Helper()
+	var f coreFileInfo
+	s.coreJSON(who, "/api/v1/files/"+fileID, &f)
+	return f
 }
 
 func (s *smoke) contextToken(who string) string {
@@ -535,27 +598,49 @@ func mustJSONBytes(t *testing.T, v any) []byte {
 
 // textPDF builds a minimal valid one-page PDF with Helvetica text lines.
 func textPDF(lines ...string) []byte {
-	var stream strings.Builder
-	stream.WriteString("BT\n/F1 12 Tf\n72 720 Td\n16 TL\n")
-	for i, line := range lines {
+	return pagesTextPDF(12, lines)
+}
+
+// pagesTextPDF builds a minimal valid multi-page PDF with Helvetica text lines per page.
+// An empty slice produces a valid blank page.
+func pagesTextPDF(fontSize int, pages ...[]string) []byte {
+	var kids strings.Builder
+	for i := range pages {
 		if i > 0 {
-			stream.WriteString("T*\n")
+			kids.WriteByte(' ')
 		}
-		esc := strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`).Replace(line)
-		fmt.Fprintf(&stream, "(%s) Tj\n", esc)
+		fmt.Fprintf(&kids, "%d 0 R", 4+2*i)
 	}
-	stream.WriteString("ET\n")
-	content := stream.String()
+
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		fmt.Sprintf("2 0 obj\n<< /Type /Pages /Kids [%s] /Count %d >>\nendobj\n", kids.String(), len(pages)),
+		"3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+	}
+	for i, lines := range pages {
+		pageObj := 4 + 2*i
+		contentObj := 5 + 2*i
+		var stream strings.Builder
+		if len(lines) > 0 {
+			fmt.Fprintf(&stream, "BT\n/F1 %d Tf\n72 700 Td\n%d TL\n", fontSize, fontSize+6)
+			for j, line := range lines {
+				if j > 0 {
+					stream.WriteString("T*\n")
+				}
+				esc := strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`).Replace(line)
+				fmt.Fprintf(&stream, "(%s) Tj\n", esc)
+			}
+			stream.WriteString("ET\n")
+		}
+		content := stream.String()
+		objs = append(objs,
+			fmt.Sprintf("%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>\nendobj\n", pageObj, contentObj),
+			fmt.Sprintf("%d 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", contentObj, len(content), content),
+		)
+	}
 
 	var buf bytes.Buffer
 	buf.WriteString("%PDF-1.4\n")
-	objs := []string{
-		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
-		"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-		fmt.Sprintf("5 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(content), content),
-	}
 	offsets := make([]int, len(objs))
 	for i, obj := range objs {
 		offsets[i] = buf.Len()
