@@ -406,8 +406,8 @@ func runMODPDF10(s *smoke) {
 		"input": oversizedFile,
 		"pack":  "no-such-pack",
 	}))
-	if badPack.Code != http.StatusBadRequest {
-		t.Fatalf("prepare_for_filing with unknown pack: status %d, want 400 (%s)", badPack.Code, badPack.Body)
+	if badPack.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("prepare_for_filing with unknown pack: status %d, want 422 (%s)", badPack.Code, badPack.Body)
 	}
 }
 
@@ -502,8 +502,8 @@ func runMODPDF12(s *smoke) {
 		"doctype": "complaint",
 		"part":    "body",
 	}))
-	if badPart.Code != http.StatusBadRequest {
-		t.Fatalf("render template with invalid part: status %d, want 400 (%s)", badPart.Code, badPart.Body)
+	if badPart.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("render template with invalid part: status %d, want 422 (%s)", badPart.Code, badPart.Body)
 	}
 }
 
@@ -555,8 +555,8 @@ func runMODPDF18(s *smoke, adminCtx, image, containerName string, pkgFiles map[s
 	s.ctx = adminCtx
 	badIdle := s.raw("PUT", "/api/settings", mustJSONBytes(t, map[string]any{"engine_idle_minutes": 0}))
 	s.ctx = prevCtx
-	if badIdle.Code != http.StatusBadRequest {
-		t.Fatalf("PUT /api/settings engine_idle_minutes=0: status %d, want 400 (%s)", badIdle.Code, badIdle.Body)
+	if badIdle.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PUT /api/settings engine_idle_minutes=0: status %d, want 422 (%s)", badIdle.Code, badIdle.Body)
 	}
 
 	// Lower engine_idle_minutes to 1 and wait (with no deadline) until the engine stops on idle.
