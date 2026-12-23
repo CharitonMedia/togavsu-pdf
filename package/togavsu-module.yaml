@@ -185,7 +185,7 @@ help:
 
         **Jobs.** Long calls answer `202` with a job id. Read `GET /m/pdf/api/jobs/{id}`, stream progress as NDJSON from `GET /m/pdf/api/jobs/{id}/events`, cancel with `POST /m/pdf/api/jobs/{id}/cancel`, or add `?wait=true` to wait for the result.
 
-        **Court packs.** A filing tool with no pack named uses the setting **Court pack chosen first**. A pack the firm changed, or a firm pack, is refused by the tools and by the batch cleanup and filing packet ops with `FIRM_PACK_VALUES` rather than run on rules the firm didn't choose. Use Prepare for Filing in the app for those.
+        **Court packs.** A filing tool or op with no pack named uses the setting **Court pack chosen first**. Firm packs and firm values set on any pack are merged before the tool or op runs, and preflight checks cite the firm setting, who changed it and when, just like the app.
 
         **Passwords** for protect, decrypt and remove encryption go in the request body only. They are never logged or stored.
 

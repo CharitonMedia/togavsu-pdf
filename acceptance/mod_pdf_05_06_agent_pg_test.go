@@ -414,30 +414,73 @@ func TestProductionSetToolAndContinuation(t *testing.T) {
 	}
 }
 
-// A court pack the firm changed is refused in the tool lane, never run on the shipped
-// rules; with no pack named, the firm's default pack is used.
-func TestFilingToolsUseTheFirmPackOrRefuse(t *testing.T) {
+// Court packs with firm values and firm packs are passed into both the tool and op lanes
+// with their firm values intact; with no pack named, the firm's default pack is used.
+func TestFilingToolsAndOpsUseFirmPacks(t *testing.T) {
 	k := installed(t)
 	k.setSetting(map[string]any{"default_pack": "testcounty-efiling"})
 	staff := k.ctx(coretest.Staff, "")
 	file := k.seedPDF(coretest.Staff, k.Open, "brief.pdf", synthPDF(1, "brief"), false)
 	res := k.want(k.call(staff, "POST", "/api/tools/prepare_for_filing?wait=true", map[string]any{"input": file}), http.StatusOK).obj(t)
-	if res["pack"] != "testcounty-efiling" {
-		t.Fatalf("default pack: %v", res["pack"])
+	if res["pack"] != "testcounty-efiling" || res["firmPack"] != nil {
+		t.Fatalf("default pack without firm values: %v", res)
 	}
 	if r := k.call(staff, "POST", "/api/tools/prepare_for_filing?wait=true", map[string]any{"input": file, "pack": "no-such-pack"}); r.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("unknown pack: %d %s", r.Code, r.Body)
 	}
+	// Callers cannot supply firmPack themselves.
+	if r := k.call(staff, "POST", "/api/tools/prepare_for_filing?wait=true", map[string]any{"input": file, "firmPack": map[string]any{"id": "fake"}}); r.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("caller-supplied firmPack on tool lane: %d %s", r.Code, r.Body)
+	}
+	if r := k.call(staff, "POST", "/api/ops/build_filing_packet?wait=true", map[string]any{
+		"sources": []any{map[string]any{"grant": file}}, "selectedStepIds": []any{}, "matter_id": k.Open, "firmPack": map[string]any{"id": "fake"},
+	}); r.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("caller-supplied firmPack on op lane: %d %s", r.Code, r.Body)
+	}
+
+	// Admin changes a bundled pack value: both lanes forward firmPack to raio-serverd.
 	k.want(k.as(coretest.Admin, "PUT", "/api/packs/testcounty-efiling/values", []map[string]any{{"pointer": "/maxFileBytes", "value": 8388608}}), http.StatusOK)
-	for _, tool := range []string{"prepare_for_filing", "build_filing_packet"} {
-		args := map[string]any{"input": file, "sources": []any{map[string]any{"path": file}}, "matter_id": k.Open}
-		if tool == "prepare_for_filing" {
-			args = map[string]any{"input": file}
-		}
-		r := k.call(staff, "POST", "/api/tools/"+tool+"?wait=true", args)
-		if r.Code != http.StatusConflict || !strings.Contains(string(r.Body), "FIRM_PACK_VALUES") {
-			t.Errorf("%s with firm values: %d %s", tool, r.Code, r.Body)
-		}
+	prep := k.want(k.call(staff, "POST", "/api/tools/prepare_for_filing?wait=true", map[string]any{"input": file}), http.StatusOK).obj(t)
+	fp, _ := prep["firmPack"].(map[string]any)
+	if fp == nil || fp["id"] != "testcounty-efiling" || fp["source"] != "bundled" {
+		t.Fatalf("prepare_for_filing missing firmPack: %v", prep)
+	}
+	vals, _ := fp["firm_values"].([]any)
+	if len(vals) != 1 || vals[0].(map[string]any)["pointer"] != "/maxFileBytes" || vals[0].(map[string]any)["changed_by_name"] == "" {
+		t.Fatalf("firmPack firm_values: %v", fp)
+	}
+
+	k.want(k.call(staff, "POST", "/api/tools/build_filing_packet?wait=true", map[string]any{
+		"sources": []any{map[string]any{"path": file}}, "matter_id": k.Open,
+	}), http.StatusOK)
+	k.want(k.call(staff, "POST", "/api/tools/batch_cleanup?wait=true", map[string]any{
+		"inputs": []any{file}, "packId": "testcounty-efiling", "matter_id": k.Open,
+	}), http.StatusOK)
+	k.want(k.call(staff, "POST", "/api/ops/build_filing_packet?wait=true", map[string]any{
+		"sources": []any{map[string]any{"grant": file}}, "selectedStepIds": []any{"scrub-metadata"}, "matter_id": k.Open,
+	}), http.StatusOK)
+	k.want(k.call(staff, "POST", "/api/ops/batch_cleanup?wait=true", map[string]any{
+		"inputGrants": []any{file}, "packId": "testcounty-efiling", "matter_id": k.Open,
+		"operations": map[string]any{"ocrMode": "off", "compress": true, "sanitize": false,
+			"scrubMetadata": true, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false},
+	}), http.StatusOK)
+
+	// Admin creates a firm pack: tool and op lanes both run on it.
+	k.want(k.as(coretest.Admin, "POST", "/api/packs", map[string]any{
+		"from": "testcounty-efiling", "id": "testcounty-municipal", "name": "Testcounty Municipal",
+	}), http.StatusCreated)
+	firmPrep := k.want(k.call(staff, "POST", "/api/tools/prepare_for_filing?wait=true", map[string]any{
+		"input": file, "pack": "testcounty-municipal",
+	}), http.StatusOK).obj(t)
+	ffp, _ := firmPrep["firmPack"].(map[string]any)
+	if ffp == nil || ffp["id"] != "testcounty-municipal" || ffp["source"] != "firm" {
+		t.Fatalf("firm pack prepare_for_filing: %v", firmPrep)
+	}
+	k.want(k.call(staff, "POST", "/api/ops/build_filing_packet?wait=true", map[string]any{
+		"sources": []any{map[string]any{"grant": file}}, "pack": "testcounty-municipal", "selectedStepIds": []any{"scrub-metadata"}, "matter_id": k.Open,
+	}), http.StatusOK)
+	if !strings.Contains(k.fake.allBodies(), `"testcounty-municipal"`) || !strings.Contains(k.fake.allBodies(), `"firmPack"`) {
+		t.Fatalf("firmPack did not reach raio-serverd")
 	}
 }
 

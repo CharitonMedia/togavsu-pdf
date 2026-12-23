@@ -1308,6 +1308,8 @@ struct BatchCleanupArgs {
     #[serde(default)]
     pack_id: Option<String>,
     operations: package_commands::BatchCleanupOperations,
+    #[serde(default)]
+    firm_pack: Option<Value>,
 }
 
 /// `build_filing_packet`'s Tauri arguments.
@@ -1327,6 +1329,8 @@ struct FilingPacketArgs {
     selected_step_ids: Vec<String>,
     #[serde(default)]
     split_size_mb: Option<f64>,
+    #[serde(default)]
+    firm_pack: Option<Value>,
 }
 
 /// `read_production_continuation`'s Tauri argument.
@@ -1447,12 +1451,15 @@ fn prepare_batch_cleanup(op: &str, args: Value, state: &AppState) -> Result<Prep
         .iter()
         .map(|grant| utf8(state.jail.input_file(grant, "inputGrants")?, "inputGrants"))
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let input = to_json(package_commands::BatchCleanupOneShotInput {
+    let mut input = to_json(package_commands::BatchCleanupOneShotInput {
         inputs,
         output_dir,
         pack_id: args.pack_id,
         operations: args.operations,
     });
+    if let Some(firm_pack) = args.firm_pack {
+        input["firmPack"] = firm_pack;
+    }
     Ok(Box::new(move |env: &OpEnv| {
         run_package(env, "batch_cleanup", input, |stdout| {
             package_commands::batch_cleanup_shell_output(stdout).map(to_json)
@@ -1476,7 +1483,7 @@ fn prepare_filing_packet(op: &str, args: Value, state: &AppState) -> Result<Prep
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let input = to_json(package_commands::FilingPacketOneShotInput {
+    let mut input = to_json(package_commands::FilingPacketOneShotInput {
         sources,
         output_dir,
         pack: args.pack,
@@ -1487,6 +1494,9 @@ fn prepare_filing_packet(op: &str, args: Value, state: &AppState) -> Result<Prep
         selected_step_ids: args.selected_step_ids,
         split_size_mb: args.split_size_mb,
     });
+    if let Some(firm_pack) = args.firm_pack {
+        input["firmPack"] = firm_pack;
+    }
     Ok(Box::new(move |env: &OpEnv| {
         run_package(env, "build_filing_packet", input, |stdout| {
             package_commands::filing_packet_shell_output(stdout).map(to_json)

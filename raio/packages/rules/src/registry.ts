@@ -117,6 +117,22 @@ export function setDefaultPackId(id: JurisdictionPackId): void {
   defaultPackId = id;
 }
 
+// Togavsu: register an effective pack (bundled pack merged with firm settings,
+// or a firm pack) for a one-shot run and return a cleanup callback that
+// restores the previous registry entry.
+export function registerEffectivePack(pack: JurisdictionPack): () => void {
+  const had = packs.has(pack.id);
+  const previous = packs.get(pack.id);
+  packs.set(pack.id, pack);
+  return () => {
+    if (had && previous !== undefined) {
+      packs.set(pack.id, previous);
+    } else {
+      packs.delete(pack.id);
+    }
+  };
+}
+
 export function listPacks(): readonly JurisdictionPack[] {
   return packs.size > 0 ? [...packs.values()] : [unknownPack];
 }

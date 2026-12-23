@@ -1,8 +1,9 @@
 export {
   DEFAULT_PACK_ID,
-  // Togavsu: host-set default pack id.
+  // Togavsu: host-set default pack id and one-shot effective pack registration.
   getDefaultPackId,
   setDefaultPackId,
+  registerEffectivePack,
   getPack,
   getPackIntegrityBanner,
   getPackIntegrityIssues,

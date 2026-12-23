@@ -144,3 +144,7 @@ What we changed
              apps/mcp/src/tools/agentOps.ts and /ops/ entries in apps/serverd for pdfa_convert,
              replace_text and table_of_authorities, reusing SidecarPdfEngine, LocalPdfEngine and
              @raiopdf/rules.
+  raio/packages/rules/, raio/apps/mcp/ and raio/apps/serverd/  (firm packs in lanes) Added
+             registerEffectivePack in packages/rules/src/registry.ts, firmPack merging in
+             apps/mcp/src/index.ts one-shot mode, and optional firmPack forwarding in
+             apps/serverd/src/ops.rs for batch_cleanup and build_filing_packet.
