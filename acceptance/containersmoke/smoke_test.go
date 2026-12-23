@@ -180,6 +180,103 @@ func TestContainerSmoke(t *testing.T) {
 	if len(versions.Data) != 1 {
 		t.Fatalf("source file has %d versions, want 1", len(versions.Data))
 	}
+
+	// MOD-PDF-06: agent ops for PDF/A conversion, literal text replacement, and
+	// Table of Authorities against the real engine.
+	brief := s.publish(coretest.Attorney, "smoke-brief.pdf", textPDF(
+		"Sample v. Placeholder, Case No. 2026-0001",
+		"See Marbury v. Madison, 5 U.S. 137 (1803) and 28 U.S.C. s. 1331.",
+	))
+
+	// pdfa_convert: produces a PDF/A-2b document detected by document_facts and XMP.
+	pdfa := s.op("pdfa_convert", map[string]any{"grant": brief, "flavor": "pdfa-2b", "matter_id": s.matter})
+	pdfaFile := s.opOutputFile(pdfa)
+	facts := s.op("document_facts", map[string]any{"grant": pdfaFile})
+	if claimed, _ := facts["pdfaClaimed"].(bool); !claimed {
+		t.Fatalf("pdfa_convert output did not claim PDF/A in document_facts: %v", facts)
+	}
+	pdfaBytes := s.download(coretest.Attorney, pdfaFile)
+	if !strings.Contains(pdfaBytes, "pdfaid:part") || !strings.Contains(pdfaBytes, "pdfaid:conformance") || !strings.Contains(pdfaBytes, "/OutputIntents") {
+		t.Fatal("pdfa_convert output is missing PDF/A XMP identification or output intent")
+	}
+	if badFlavor := s.raw("POST", "/api/ops/pdfa_convert?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": brief, "flavor": "pdfa-9", "matter_id": s.matter,
+	})); badFlavor.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("pdfa_convert with invalid flavor: %d %s", badFlavor.Code, badFlavor.Body)
+	}
+
+	// replace_text: replaced text re-extracts and original text is gone.
+	replaced := s.op("replace_text", map[string]any{
+		"grant":      brief,
+		"operations": []map[string]string{{"find": "Placeholder", "replace": "Respondent"}},
+		"matter_id":  s.matter,
+	})
+	replacedFile := s.opOutputFile(replaced)
+	if n := s.locate(replacedFile, "Respondent"); n < 1 {
+		t.Fatalf("replace_text output does not contain replaced text: %v", replaced)
+	}
+	if n := s.locate(replacedFile, "Placeholder"); n != 0 {
+		t.Fatalf("replace_text output still contains original text (%d matches)", n)
+	}
+	if emptyOps := s.raw("POST", "/api/ops/replace_text?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": brief, "operations": []any{}, "matter_id": s.matter,
+	})); emptyOps.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("replace_text with empty operations: %d %s", emptyOps.Code, emptyOps.Body)
+	}
+
+	// table_of_authorities: detects authorities from the fixture brief and renders the TOA page.
+	toa := s.op("table_of_authorities", map[string]any{"grant": brief, "matter_id": s.matter})
+	if count, _ := toa["authorityCount"].(float64); count < 1 {
+		t.Fatalf("table_of_authorities detected no authorities: %v", toa)
+	}
+	toaFile := s.opOutputFile(toa)
+	if n := s.locate(toaFile, "5 U.S. 137"); n < 1 {
+		t.Fatalf("table_of_authorities output does not list detected authority: %v", toa)
+	}
+	toaPrepended := s.op("table_of_authorities", map[string]any{"grant": brief, "prepend": true, "matter_id": s.matter})
+	if pc, _ := toaPrepended["pageCount"].(float64); pc != 2 {
+		t.Fatalf("prepended table_of_authorities pageCount = %v, want 2", toaPrepended["pageCount"])
+	}
+	plain := s.publish(coretest.Attorney, "smoke-plain.pdf", textPDF("No citations on this page."))
+	if noAuth := s.raw("POST", "/api/ops/table_of_authorities?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": plain, "matter_id": s.matter,
+	})); noAuth.Code != http.StatusUnprocessableEntity || !strings.Contains(noAuth.Body, "NO_AUTHORITIES") {
+		t.Fatalf("table_of_authorities on plain PDF: %d %s", noAuth.Code, noAuth.Body)
+	}
+
+	// MOD-PDF-11 (real Node lane): firm court pack values apply in prepare_for_filing
+	// and cite the firm setting, and resetting restores the bundled rule.
+	adminCtx := s.contextToken(coretest.Admin)
+	s.callAs(adminCtx, "PUT", "/api/packs/missouri-efiling/values", []map[string]any{
+		{"pointer": "/recommendedMaxFileBytes", "value": 100},
+		{"pointer": "/maxFileBytes", "value": 100},
+	}, http.StatusOK)
+	preflightWarn := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+	sizeWarn := findCheck(t, preflightWarn, "file-size")
+	if sizeWarn["status"] != "warn" || !strings.Contains(fmt.Sprint(sizeWarn["authority"]), "Firm setting (changed by ") {
+		t.Fatalf("prepare_for_filing with firm value: %v", sizeWarn)
+	}
+	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/maxFileBytes"), nil, http.StatusOK)
+	s.callAs(adminCtx, "DELETE", "/api/packs/missouri-efiling/values?pointer="+url.QueryEscape("/recommendedMaxFileBytes"), nil, http.StatusOK)
+	preflightPass := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "missouri-efiling"})
+	sizePass := findCheck(t, preflightPass, "file-size")
+	if sizePass["status"] != "pass" || strings.Contains(fmt.Sprint(sizePass["authority"]), "Firm setting (") {
+		t.Fatalf("prepare_for_filing after reset: %v", sizePass)
+	}
+	// Firm pack copied from missouri-efiling works in the real Node lane too.
+	s.callAs(adminCtx, "POST", "/api/packs", map[string]any{
+		"from": "missouri-efiling", "id": "testcounty-local", "name": "Testcounty Local",
+	}, http.StatusCreated)
+	s.callAs(adminCtx, "PUT", "/api/packs/testcounty-local/values", []map[string]any{
+		{"pointer": "/recommendedMaxFileBytes", "value": 100},
+		{"pointer": "/maxFileBytes", "value": 100},
+	}, http.StatusOK)
+	firmRes := s.tool("prepare_for_filing", map[string]any{"input": brief, "pack": "testcounty-local"})
+	firmSize := findCheck(t, firmRes, "file-size")
+	if firmSize["status"] != "warn" || !strings.Contains(fmt.Sprint(firmSize["authority"]), "Firm setting (changed by ") {
+		t.Fatalf("prepare_for_filing on firm pack: %v", firmSize)
+	}
+	s.callAs(adminCtx, "DELETE", "/api/packs/testcounty-local", nil, http.StatusOK)
 }
 
 // --- the container ---
@@ -335,6 +432,11 @@ func (s *smoke) raw(method, path string, body []byte, headers ...string) resp {
 
 func (s *smoke) call(method, path string, body any, codes ...int) map[string]any {
 	s.t.Helper()
+	return s.callAs(s.ctx, method, path, body, codes...)
+}
+
+func (s *smoke) callAs(ctxTok, method, path string, body any, codes ...int) map[string]any {
+	s.t.Helper()
 	var b []byte
 	if body != nil {
 		var err error
@@ -342,7 +444,10 @@ func (s *smoke) call(method, path string, body any, codes ...int) map[string]any
 			s.t.Fatal(err)
 		}
 	}
+	prev := s.ctx
+	s.ctx = ctxTok
 	r := s.raw(method, path, b)
+	s.ctx = prev
 	ok := false
 	for _, code := range codes {
 		ok = ok || r.Code == code
@@ -355,6 +460,19 @@ func (s *smoke) call(method, path string, body any, codes ...int) map[string]any
 		s.t.Fatalf("%s %s: not JSON: %s", method, path, r.Body)
 	}
 	return out
+}
+
+func findCheck(t *testing.T, report map[string]any, checkID string) map[string]any {
+	t.Helper()
+	checks, _ := report["checks"].([]any)
+	for _, item := range checks {
+		m, _ := item.(map[string]any)
+		if m["checkId"] == checkID {
+			return m
+		}
+	}
+	t.Fatalf("check %q not found in %v", checkID, report)
+	return nil
 }
 
 // tool runs an MCP tool through the agent API and waits for it. Inputs name core file
@@ -383,6 +501,73 @@ func (s *smoke) output(result map[string]any) string {
 		s.t.Fatalf("no output file id in %v", result)
 	}
 	return id
+}
+
+// op runs an op through the agent API and waits for it.
+func (s *smoke) op(name string, args map[string]any) map[string]any {
+	s.t.Helper()
+	out := s.call("POST", "/api/ops/"+name+"?wait=true", args, http.StatusOK)
+	if res, ok := out["result"].(map[string]any); ok {
+		return res
+	}
+	return out
+}
+
+// opOutputFile returns the published core file id from an op result.
+func (s *smoke) opOutputFile(result map[string]any) string {
+	s.t.Helper()
+	out, _ := result["output"].(map[string]any)
+	id, _ := out["file_id"].(string)
+	if id == "" {
+		s.t.Fatalf("no published output file_id in %v", result)
+	}
+	return id
+}
+
+func mustJSONBytes(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// textPDF builds a minimal valid one-page PDF with Helvetica text lines.
+func textPDF(lines ...string) []byte {
+	var stream strings.Builder
+	stream.WriteString("BT\n/F1 12 Tf\n72 720 Td\n16 TL\n")
+	for i, line := range lines {
+		if i > 0 {
+			stream.WriteString("T*\n")
+		}
+		esc := strings.NewReplacer(`\`, `\\`, `(`, `\(`, `)`, `\)`).Replace(line)
+		fmt.Fprintf(&stream, "(%s) Tj\n", esc)
+	}
+	stream.WriteString("ET\n")
+	content := stream.String()
+
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
+		"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+		fmt.Sprintf("5 0 obj\n<< /Length %d >>\nstream\n%sendstream\nendobj\n", len(content), content),
+	}
+	offsets := make([]int, len(objs))
+	for i, obj := range objs {
+		offsets[i] = buf.Len()
+		buf.WriteString(obj)
+	}
+	xref := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, off := range offsets {
+		fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+	}
+	fmt.Fprintf(&buf, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	return buf.Bytes()
 }
 
 func (s *smoke) locate(fileID, query string) int {

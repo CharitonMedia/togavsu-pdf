@@ -5,6 +5,14 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { z } from "zod";
+// Togavsu: merge firm court pack values in one-shot mode with the same @raiopdf/rules path the app uses.
+import {
+  applyFirmOverrides,
+  effectivePackFromBundledJson,
+  registerEffectivePack,
+  validateJurisdictionPack,
+  type FirmOverride,
+} from "@raiopdf/rules";
 import { EngineHandle, defaultEngineHandle } from "./engine.js";
 import { ENABLE_ACTION, enableFlagPath, isEnabled } from "./gate.js";
 import { errorResult, type StructuredToolResult } from "./format.js";
@@ -145,6 +153,15 @@ import {
   type FilingPacketInput,
   type FilingInput,
 } from "./tools/filing.js";
+// Togavsu: one-shot handlers for the PDF/A, replace text and table of authorities ops.
+import {
+  handlePdfAConvertOneShot,
+  handleReplaceTextOneShot,
+  handleTableOfAuthoritiesOneShot,
+  type PdfAConvertOneShotInput,
+  type ReplaceTextOneShotInput,
+  type TableOfAuthoritiesOneShotInput,
+} from "./tools/agentOps.js";
 
 const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
@@ -809,6 +826,13 @@ const SHELL_ONE_SHOT_TOOLS: Readonly<Record<string, OneShotTool["run"]>> = {
     await handleBuildFilingPacket(input, engine),
   build_binder: async (input: BuildBinderOneShotInput) => await handleBuildBinderOneShot(input),
   apply_edits: async (input: ApplyEditsOneShotInput) => await handleApplyEditsOneShot(input),
+  // Togavsu: one-shot ops for the module's agent API (/ops/pdfa_convert, replace_text, table_of_authorities).
+  pdfa_convert: async (input: PdfAConvertOneShotInput, engine: EngineHandle) =>
+    await handlePdfAConvertOneShot(input, engine),
+  replace_text: async (input: ReplaceTextOneShotInput, engine: EngineHandle) =>
+    await handleReplaceTextOneShot(input, engine),
+  table_of_authorities: async (input: TableOfAuthoritiesOneShotInput) =>
+    await handleTableOfAuthoritiesOneShot(input),
 } as Record<string, OneShotTool["run"]>;
 
 export function isOneShotTool(toolName: string | undefined): toolName is string {
@@ -822,6 +846,98 @@ export type OneShotOutcome = {
   result: StructuredToolResult;
 };
 
+// Togavsu: tools that read a court pack from @raiopdf/rules and accept a module-supplied
+// firmPack envelope ({id, source, pack, firm_values}) in one-shot mode.
+const FIRM_PACK_ONE_SHOT_TOOLS: ReadonlySet<string> = new Set([
+  "prepare_for_filing",
+  "build_filing_packet",
+  "batch_cleanup",
+]);
+
+interface OneShotFirmPackValue {
+  pointer: string;
+  value: unknown;
+  changed_by: string;
+  changed_by_name?: string | undefined;
+  changed_at: string;
+}
+
+interface OneShotFirmPackEnvelope {
+  id: string;
+  source: string;
+  pack: unknown;
+  firm_values: readonly OneShotFirmPackValue[];
+}
+
+function installOneShotFirmPack(
+  raw: unknown,
+): { ok: true; restore: () => void } | { ok: false; result: StructuredToolResult } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      ok: false,
+      result: errorResult("INVALID_ARGUMENT", "firmPack must be a JSON object."),
+    };
+  }
+  const envelope = raw as Partial<OneShotFirmPackEnvelope>;
+  if (
+    typeof envelope.id !== "string" ||
+    envelope.id.length === 0 ||
+    (envelope.source !== "bundled" && envelope.source !== "firm") ||
+    !Array.isArray(envelope.firm_values)
+  ) {
+    return {
+      ok: false,
+      result: errorResult("INVALID_ARGUMENT", "firmPack is missing id, source, or firm_values."),
+    };
+  }
+  const overrides: FirmOverride[] = [];
+  for (const entry of envelope.firm_values) {
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      typeof entry.pointer !== "string" ||
+      typeof entry.changed_by !== "string" ||
+      typeof entry.changed_at !== "string"
+    ) {
+      return {
+        ok: false,
+        result: errorResult("INVALID_ARGUMENT", "firmPack.firm_values contains a malformed entry."),
+      };
+    }
+    const name =
+      typeof entry.changed_by_name === "string" && entry.changed_by_name.trim().length > 0
+        ? entry.changed_by_name.trim()
+        : entry.changed_by;
+    overrides.push({
+      pointer: entry.pointer,
+      value: entry.value,
+      changedBy: name,
+      changedAt: entry.changed_at,
+    });
+  }
+  try {
+    const merged = envelope.source === "firm"
+      ? applyFirmOverrides(validateJurisdictionPack(envelope.pack, `firm pack ${envelope.id}`), overrides)
+      : effectivePackFromBundledJson(envelope.pack, overrides);
+    if (!merged.ok) {
+      return {
+        ok: false,
+        result: errorResult(
+          "INVALID_ARGUMENT",
+          `The ${envelope.id} court pack could not be merged with firm values: ${merged.errors.map((e) => e.reason).join("; ")}`,
+        ),
+      };
+    }
+    return { ok: true, restore: registerEffectivePack(merged.pack) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      result: errorResult("INVALID_ARGUMENT", `Invalid court pack ${envelope.id}: ${message}`),
+    };
+  }
+}
+
 export async function runOneShotTool(
   toolName: string | undefined,
   input: unknown,
@@ -831,19 +947,41 @@ export async function runOneShotTool(
     throw new Error(`Unsupported one-shot tool: ${toolName ?? "(missing)"}`);
   }
 
+  let effectiveInput = input;
+  let restoreFirmPack: (() => void) | undefined;
+  if (
+    FIRM_PACK_ONE_SHOT_TOOLS.has(toolName) &&
+    input !== null &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    Object.hasOwn(input, "firmPack")
+  ) {
+    const copy = { ...(input as Record<string, unknown>) };
+    const rawFirmPack = copy["firmPack"];
+    delete copy["firmPack"];
+    effectiveInput = copy;
+    if (rawFirmPack !== undefined && rawFirmPack !== null) {
+      const installed = installOneShotFirmPack(rawFirmPack);
+      if (!installed.ok) {
+        return { thrown: false, result: installed.result };
+      }
+      restoreFirmPack = installed.restore;
+    }
+  }
+
   try {
     const shellRun = Object.hasOwn(SHELL_ONE_SHOT_TOOLS, toolName)
       ? SHELL_ONE_SHOT_TOOLS[toolName]
       : undefined;
     if (shellRun) {
-      return { thrown: false, result: await shellRun(input as never, engineHandle) };
+      return { thrown: false, result: await shellRun(effectiveInput as never, engineHandle) };
     }
 
     const tool = ONE_SHOT_MCP_TOOLS[toolName] as OneShotTool;
     const schema = tool.inputSchema instanceof z.ZodType
       ? tool.inputSchema
       : z.object(tool.inputSchema);
-    const parsed = schema.safeParse(input);
+    const parsed = schema.safeParse(effectiveInput);
     if (!parsed.success) {
       return {
         thrown: false,
@@ -859,6 +997,8 @@ export async function runOneShotTool(
     return { thrown: false, result: await tool.run(parsed.data as never, engineHandle) };
   } catch (error) {
     return { thrown: true, result: toolError(error) };
+  } finally {
+    restoreFirmPack?.();
   }
 }
 

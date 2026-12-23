@@ -115,6 +115,20 @@ var agentOps = []agentOp{
 			{Name: "edits", Type: "array", Req: true, Desc: "RaioPDF's edits."},
 			{Name: "applyOptions", Type: "object"}, {Name: "flatten", Type: "boolean"},
 			{Name: "outputName", Type: "string", Default: "edited.pdf", Desc: "The edited copy's file name."}}}}},
+	{Name: "pdfa_convert", Summary: "Convert a PDF to PDF/A", Matter: "optional", Args: []opArg{argGrant,
+		{Name: "flavor", Type: "string", Desc: "pdfa-1, pdfa-2b (the default) or pdfa-3b."},
+		{Name: "strict", Type: "boolean", Desc: "Refuse to write a non-conformant file (false by default)."}}},
+	{Name: "replace_text", Summary: "Replace literal text across selected pages", Matter: "optional", Args: []opArg{argGrant,
+		{Name: "operations", Type: "array", Req: true, Desc: "Ordered literal replacements: [{find, replace}]."},
+		{Name: "wholeWord", Type: "boolean", Desc: "Match ASCII word boundaries only (false by default)."},
+		{Name: "pageIndexes", Type: "integers", Desc: "Pages to search, counted from 0 (every page by default)."},
+		{Name: "allowSignatureInvalidation", Type: "boolean", Desc: "Required to rewrite a signed PDF."},
+		{Name: "allowPdfAIdentificationRemoval", Type: "boolean", Desc: "Required to rewrite a PDF/A document."}}},
+	{Name: "table_of_authorities", Summary: "Build a Table of Authorities PDF, standalone or prepended to the brief", Matter: "optional", Args: []opArg{argGrant,
+		{Name: "entries", Type: "array", Desc: "Reviewed entries [{kind, citation, pages}] (1-based pages). Leave out to detect citations from the PDF."},
+		{Name: "title", Type: "string", Desc: "Heading for the table (Table of Authorities by default)."},
+		{Name: "passimThreshold", Type: "integer", Desc: "Use passim when an authority appears on more than this many pages (5 by default)."},
+		{Name: "prepend", Type: "boolean", Desc: "Prepend the table to the source PDF and shift page numbers and bookmarks (false by default)."}}},
 	{Name: "build_production_set", Summary: "Build a production set: Bates PDFs, index, DAT, privilege log and ZIP", Matter: "required", Args: []opArg{
 		{Name: "sources", Type: "grants", Req: true, Desc: "Sources in production order.", Items: []opArg{
 			{Name: "grant", Type: "file", Req: true, Desc: "The source PDF."},
@@ -401,9 +415,9 @@ func (s *Server) refsToDocs(ctx context.Context, v viewer, x any) (any, error) {
 	}
 }
 
-// opOutputFields are output locations an agent never sends: the matter goes in
-// matter_id.
-var opOutputFields = []string{"output_dir", "outputDir", "target", "directoryGrant"}
+// opOutputFields are output locations and internal fields an agent never sends:
+// the matter goes in matter_id and firmPack is filled by the module.
+var opOutputFields = []string{"output_dir", "outputDir", "target", "directoryGrant", fieldFirmPack}
 
 // runOp runs one op for an agent (POST /api/ops/{op}).
 func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
@@ -465,9 +479,9 @@ func (s *Server) runOp(w http.ResponseWriter, r *http.Request, v viewer) {
 	withDefaults(args, op.Args)
 	switch op.Name {
 	case "build_filing_packet":
-		err = s.checkPack(ctx, args, fieldPack, true)
+		err = s.checkPack(ctx, v.Token, args, fieldPack, true)
 	case "batch_cleanup":
-		err = s.checkPack(ctx, args, fieldPackID, false)
+		err = s.checkPack(ctx, v.Token, args, fieldPackID, false)
 	}
 	if err != nil {
 		s.fail(w, r, err)

@@ -54,6 +54,20 @@
       "optional": {"payload": {"applyOptions": {}, "flatten": false}},
       "opaque": ["payload.edits", "payload.applyOptions"]
     },
+    "pdfa_convert": {
+      "required": {"grant": "$file", "output_dir": "$out"},
+      "optional": {"flavor": "pdfa-2b", "strict": false}
+    },
+    "replace_text": {
+      "required": {"grant": "$file", "operations": [{"find": "Sample", "replace": "Placeholder"}], "output_dir": "$out"},
+      "optional": {"wholeWord": false, "pageIndexes": [0], "allowSignatureInvalidation": false, "allowPdfAIdentificationRemoval": false},
+      "opaque": ["operations"]
+    },
+    "table_of_authorities": {
+      "required": {"grant": "$file", "output_dir": "$out"},
+      "optional": {"entries": [{"kind": "case", "citation": "Marbury v. Madison, 5 U.S. 137 (1803)", "pages": [1]}], "title": "Table of Authorities", "passimThreshold": 5, "prepend": false},
+      "opaque": ["entries"]
+    },
     "status": {"required": {}},
     "render_template": {
       "required": {"court": "test/court", "doctype": "opening-brief", "part": "caption", "fields": {}, "output_dir": "$out"},
@@ -71,11 +85,13 @@
     },
     "batch_cleanup": {
       "required": {"inputGrants": ["$file"], "output_dir": "$out", "operations": {"ocrMode": "auto-image-only", "compress": false, "sanitize": false, "scrubMetadata": false, "repair": false, "splitBySize": false, "splitSizeMb": 25, "normalizePages": false}},
-      "optional": {"packId": "testcounty-efiling"}
+      "optional": {"packId": "testcounty-efiling", "firmPack": {"id": "testcounty-efiling", "source": "bundled", "pack": {}, "firm_values": []}},
+      "opaque": ["firmPack"]
     },
     "build_filing_packet": {
       "required": {"sources": [{"grant": "$file"}], "output_dir": "$out", "pack": "testcounty-efiling", "layoutMode": "separate-files", "prefixFilenames": true, "selectedStepIds": []},
-      "optional": {"sources": [{"displayName": "Brief"}], "maxFileBytes": 1000000, "maxEnvelopeBytes": 1000000, "splitSizeMb": 25}
+      "optional": {"sources": [{"displayName": "Brief"}], "maxFileBytes": 1000000, "maxEnvelopeBytes": 1000000, "splitSizeMb": 25, "firmPack": {"id": "testcounty-efiling", "source": "bundled", "pack": {}, "firm_values": []}},
+      "opaque": ["firmPack"]
     },
     "read_production_continuation": {"required": {"directoryGrant": "$dir"}},
     "diagnostics_scrub_text": {"required": {"text": "a message"}}

@@ -64,6 +64,9 @@ pub const OPS: &[&str] = &[
     "prepare_filing",
     "build_binder",
     "apply_edits",
+    "pdfa_convert",
+    "replace_text",
+    "table_of_authorities",
     "status",
     "render_template",
     // Togavsu: the shell commands that run the same way (docs/contracts/serverd.md).
@@ -339,6 +342,61 @@ struct ApplyEditsArgs {
     output_dir: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfAConvertArgs {
+    #[serde(alias = "path")]
+    grant: String,
+    #[serde(rename = "output_dir", alias = "outputDir")]
+    output_dir: String,
+    #[serde(default)]
+    flavor: Option<String>,
+    #[serde(default)]
+    strict: Option<bool>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceTextOperationArg {
+    find: String,
+    replace: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplaceTextArgs {
+    #[serde(alias = "path")]
+    grant: String,
+    operations: Vec<ReplaceTextOperationArg>,
+    #[serde(rename = "output_dir", alias = "outputDir")]
+    output_dir: String,
+    #[serde(default)]
+    whole_word: Option<bool>,
+    #[serde(default)]
+    page_indexes: Option<Value>,
+    #[serde(default)]
+    allow_signature_invalidation: Option<bool>,
+    #[serde(default, rename = "allowPdfAIdentificationRemoval")]
+    allow_pdf_a_identification_removal: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TableOfAuthoritiesArgs {
+    #[serde(alias = "path")]
+    grant: String,
+    #[serde(rename = "output_dir", alias = "outputDir")]
+    output_dir: String,
+    #[serde(default)]
+    entries: Option<Vec<Value>>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    passim_threshold: Option<u32>,
+    #[serde(default)]
+    prepend: Option<bool>,
+}
+
 // ---------------------------------------------------------------------------
 // Staging and publication
 // ---------------------------------------------------------------------------
@@ -595,6 +653,9 @@ pub fn prepare(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiE
         "prepare_filing" => prepare_filing(op, args, state),
         "build_binder" => prepare_binder(op, args, state),
         "apply_edits" => prepare_apply_edits(op, args, state),
+        "pdfa_convert" => prepare_pdfa_convert(op, args, state),
+        "replace_text" => prepare_replace_text(op, args, state),
+        "table_of_authorities" => prepare_table_of_authorities(op, args, state),
         "render_template" => templates::prepare_render(args, state),
         "build_production_set" => prepare_production_set(op, args, state),
         "batch_cleanup" => prepare_batch_cleanup(op, args, state),
@@ -1247,6 +1308,8 @@ struct BatchCleanupArgs {
     #[serde(default)]
     pack_id: Option<String>,
     operations: package_commands::BatchCleanupOperations,
+    #[serde(default)]
+    firm_pack: Option<Value>,
 }
 
 /// `build_filing_packet`'s Tauri arguments.
@@ -1266,6 +1329,8 @@ struct FilingPacketArgs {
     selected_step_ids: Vec<String>,
     #[serde(default)]
     split_size_mb: Option<f64>,
+    #[serde(default)]
+    firm_pack: Option<Value>,
 }
 
 /// `read_production_continuation`'s Tauri argument.
@@ -1386,12 +1451,15 @@ fn prepare_batch_cleanup(op: &str, args: Value, state: &AppState) -> Result<Prep
         .iter()
         .map(|grant| utf8(state.jail.input_file(grant, "inputGrants")?, "inputGrants"))
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let input = to_json(package_commands::BatchCleanupOneShotInput {
+    let mut input = to_json(package_commands::BatchCleanupOneShotInput {
         inputs,
         output_dir,
         pack_id: args.pack_id,
         operations: args.operations,
     });
+    if let Some(firm_pack) = args.firm_pack {
+        input["firmPack"] = firm_pack;
+    }
     Ok(Box::new(move |env: &OpEnv| {
         run_package(env, "batch_cleanup", input, |stdout| {
             package_commands::batch_cleanup_shell_output(stdout).map(to_json)
@@ -1415,7 +1483,7 @@ fn prepare_filing_packet(op: &str, args: Value, state: &AppState) -> Result<Prep
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let input = to_json(package_commands::FilingPacketOneShotInput {
+    let mut input = to_json(package_commands::FilingPacketOneShotInput {
         sources,
         output_dir,
         pack: args.pack,
@@ -1426,6 +1494,9 @@ fn prepare_filing_packet(op: &str, args: Value, state: &AppState) -> Result<Prep
         selected_step_ids: args.selected_step_ids,
         split_size_mb: args.split_size_mb,
     });
+    if let Some(firm_pack) = args.firm_pack {
+        input["firmPack"] = firm_pack;
+    }
     Ok(Box::new(move |env: &OpEnv| {
         run_package(env, "build_filing_packet", input, |stdout| {
             package_commands::filing_packet_shell_output(stdout).map(to_json)
@@ -1533,6 +1604,323 @@ fn prepare_apply_edits(op: &str, args: Value, state: &AppState) -> Result<Prepar
                 lane_notes(),
             ),
         ))
+    }))
+}
+
+/// Check a Node-lane op result, preserving specific error codes returned by the
+/// one-shot handler (`NO_AUTHORITIES`, `GARBLED_TEXT`, `SIGNED_DOCUMENT`, etc.).
+fn check_agent_lane_output(
+    op: &str,
+    stdout: &Value,
+    expected: &Path,
+    failure: &str,
+) -> Result<(), CallError> {
+    if stdout.get("ok").and_then(Value::as_bool) != Some(true) {
+        if let Some(error) = stdout.get("error") {
+            let code = match error.get("code").and_then(Value::as_str) {
+                Some("INVALID_ARGUMENT") | Some("PATH_POLICY") => core_ops::ERR_INVALID_INPUT,
+                Some(code) if !code.is_empty() => code,
+                _ => core_ops::ERR_OP_FAILED,
+            };
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or(failure);
+            let full = match error.get("action").and_then(Value::as_str) {
+                Some(action) if !action.is_empty() => format!("{message} {action}"),
+                _ => message.to_string(),
+            };
+            return Err(CallError::new(code, full));
+        }
+        return Err(CallError::new(core_ops::ERR_OP_FAILED, format!("{op} failed")));
+    }
+    if stdout.get("output").and_then(Value::as_str) != Some(expected.to_string_lossy().as_ref()) {
+        return Err(CallError::new(core_ops::ERR_OP_FAILED, failure));
+    }
+    Ok(())
+}
+
+fn prepare_pdfa_convert(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiError> {
+    let args: PdfAConvertArgs = parse(op, args)?;
+    let flavor = args.flavor.unwrap_or_else(|| "pdfa-2b".to_string());
+    if !matches!(flavor.as_str(), "pdfa-1" | "pdfa-2b" | "pdfa-3b") {
+        return Err(ApiError::bad_request(format!(
+            "Unsupported PDF/A flavor \"{flavor}\". Choose pdfa-1, pdfa-2b, or pdfa-3b."
+        )));
+    }
+    let strict = args.strict.unwrap_or(false);
+    let input = state.jail.input_file(&args.grant, "grant")?;
+    let out_dir = state.jail.output_dir(&args.output_dir)?;
+    Ok(Box::new(move |env: &OpEnv| {
+        let toolchain = env.toolchain();
+        if !toolchain.node_one_shot {
+            return Err(lane_error("pdfa_convert", LaneError::Missing(String::new())));
+        }
+        if toolchain.qpdf.is_none() {
+            return Err(CallError::new(
+                core_ops::ERR_TOOLCHAIN_MISSING,
+                "A built-in PDF tool is missing from your installation. Reinstall RaioPDF and try again.",
+            ));
+        }
+        let stage = Stage::new(&out_dir)?;
+        let name = output_name(&input, "pdfa");
+        let staged = stage.path(&name);
+        let before = snapshot(&input)?;
+        let max_input_bytes = env.state.node_lane_max_bytes();
+        if before.len > max_input_bytes {
+            return Err(CallError::new(
+                core_ops::ERR_INVALID_INPUT,
+                format!(
+                    "This PDF is too large for PDF/A conversion (limit about {} MB).",
+                    max_input_bytes / (1024 * 1024)
+                ),
+            ));
+        }
+        let started = Instant::now();
+        let request = json!({
+            "inputPath": input,
+            "outputPath": staged,
+            "flavor": flavor,
+            "strict": strict,
+            "maxInputBytes": max_input_bytes,
+        });
+        let failure = "RaioPDF couldn't finish converting to PDF/A. Please try again.";
+        let stdout = node_lane::run(
+            &env.state.lane_env(),
+            node_lane::OneShot {
+                tool: "pdfa_convert",
+                input: &request,
+                node_options: Some(node_options_heap_arg()),
+                cancel: Arc::clone(&env.cancel),
+            },
+        )
+        .map_err(|error| lane_error("pdfa_convert", error))?;
+        check_agent_lane_output("pdfa_convert", &stdout, &staged, failure)?;
+        ensure_unchanged(&input, before)?;
+        let page_count = core_ops::page_count(&toolchain, &staged)?;
+        let size = file_size(&staged)?;
+        env.check_cancelled()?;
+        let path = stage.publish(&staged, &name)?;
+        Ok(json!({
+            "path": path,
+            "name": name,
+            "sizeBytes": size,
+            "pageCount": page_count,
+            "flavor": flavor,
+            "strict": strict,
+            "opReport": op_report(
+                "pdfa_convert",
+                "node+ghostscript",
+                started,
+                before.len,
+                size,
+                lane_notes(),
+            ),
+        }))
+    }))
+}
+
+fn prepare_replace_text(op: &str, args: Value, state: &AppState) -> Result<Prepared, ApiError> {
+    let args: ReplaceTextArgs = parse(op, args)?;
+    if args.operations.is_empty() {
+        return Err(ApiError::bad_request(
+            "replace_text requires at least one replacement operation.",
+        ));
+    }
+    if args.operations.iter().any(|item| item.find.is_empty()) {
+        return Err(ApiError::bad_request(
+            "Each replace_text operation requires a non-empty find string.",
+        ));
+    }
+    let input = state.jail.input_file(&args.grant, "grant")?;
+    let out_dir = state.jail.output_dir(&args.output_dir)?;
+    let operations = args.operations;
+    let whole_word = args.whole_word;
+    let page_indexes = args.page_indexes;
+    let allow_signature_invalidation = args.allow_signature_invalidation;
+    let allow_pdf_a_identification_removal = args.allow_pdf_a_identification_removal;
+    Ok(Box::new(move |env: &OpEnv| {
+        let toolchain = env.toolchain();
+        if !toolchain.node_one_shot {
+            return Err(lane_error("replace_text", LaneError::Missing(String::new())));
+        }
+        if toolchain.qpdf.is_none() {
+            return Err(CallError::new(
+                core_ops::ERR_TOOLCHAIN_MISSING,
+                "A built-in PDF tool is missing from your installation. Reinstall RaioPDF and try again.",
+            ));
+        }
+        let stage = Stage::new(&out_dir)?;
+        let name = output_name(&input, "text-edited");
+        let staged = stage.path(&name);
+        let before = snapshot(&input)?;
+        let max_input_bytes = env.state.node_lane_max_bytes();
+        if before.len > max_input_bytes {
+            return Err(CallError::new(
+                core_ops::ERR_INVALID_INPUT,
+                format!(
+                    "This PDF is too large for replace_text (limit about {} MB).",
+                    max_input_bytes / (1024 * 1024)
+                ),
+            ));
+        }
+        let started = Instant::now();
+        let mut request = json!({
+            "inputPath": input,
+            "outputPath": staged,
+            "operations": operations,
+            "maxInputBytes": max_input_bytes,
+        });
+        if let Some(whole_word) = whole_word {
+            request["wholeWord"] = json!(whole_word);
+        }
+        if let Some(page_indexes) = page_indexes {
+            request["pageIndexes"] = page_indexes;
+        }
+        if let Some(allow) = allow_signature_invalidation {
+            request["allowSignatureInvalidation"] = json!(allow);
+        }
+        if let Some(allow) = allow_pdf_a_identification_removal {
+            request["allowPdfAIdentificationRemoval"] = json!(allow);
+        }
+        let failure = "RaioPDF couldn't finish replacing text. Please try again.";
+        let stdout = node_lane::run(
+            &env.state.lane_env(),
+            node_lane::OneShot {
+                tool: "replace_text",
+                input: &request,
+                node_options: Some(node_options_heap_arg()),
+                cancel: Arc::clone(&env.cancel),
+            },
+        )
+        .map_err(|error| lane_error("replace_text", error))?;
+        check_agent_lane_output("replace_text", &stdout, &staged, failure)?;
+        let warnings = stdout
+            .get("warnings")
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        ensure_unchanged(&input, before)?;
+        let page_count = core_ops::page_count(&toolchain, &staged)?;
+        let size = file_size(&staged)?;
+        env.check_cancelled()?;
+        let path = stage.publish(&staged, &name)?;
+        Ok(json!({
+            "path": path,
+            "name": name,
+            "sizeBytes": size,
+            "pageCount": page_count,
+            "warnings": warnings,
+            "opReport": op_report(
+                "replace_text",
+                "node+stirling",
+                started,
+                before.len,
+                size,
+                lane_notes(),
+            ),
+        }))
+    }))
+}
+
+fn prepare_table_of_authorities(
+    op: &str,
+    args: Value,
+    state: &AppState,
+) -> Result<Prepared, ApiError> {
+    let args: TableOfAuthoritiesArgs = parse(op, args)?;
+    let input = state.jail.input_file(&args.grant, "grant")?;
+    let out_dir = state.jail.output_dir(&args.output_dir)?;
+    let entries = args.entries;
+    let title = args.title;
+    let passim_threshold = args.passim_threshold;
+    let prepend = args.prepend;
+    Ok(Box::new(move |env: &OpEnv| {
+        let toolchain = env.toolchain();
+        if !toolchain.node_one_shot {
+            return Err(lane_error(
+                "table_of_authorities",
+                LaneError::Missing(String::new()),
+            ));
+        }
+        if toolchain.qpdf.is_none() {
+            return Err(CallError::new(
+                core_ops::ERR_TOOLCHAIN_MISSING,
+                "A built-in PDF tool is missing from your installation. Reinstall RaioPDF and try again.",
+            ));
+        }
+        let stage = Stage::new(&out_dir)?;
+        let name = output_name(&input, "table-of-authorities");
+        let staged = stage.path(&name);
+        let before = snapshot(&input)?;
+        let max_input_bytes = env.state.node_lane_max_bytes();
+        if before.len > max_input_bytes {
+            return Err(CallError::new(
+                core_ops::ERR_INVALID_INPUT,
+                format!(
+                    "This PDF is too large for table_of_authorities (limit about {} MB).",
+                    max_input_bytes / (1024 * 1024)
+                ),
+            ));
+        }
+        let started = Instant::now();
+        let mut request = json!({
+            "inputPath": input,
+            "outputPath": staged,
+            "maxInputBytes": max_input_bytes,
+        });
+        if let Some(entries) = entries {
+            request["entries"] = Value::Array(entries);
+        }
+        if let Some(title) = title {
+            request["title"] = json!(title);
+        }
+        if let Some(passim_threshold) = passim_threshold {
+            request["passimThreshold"] = json!(passim_threshold);
+        }
+        if let Some(prepend) = prepend {
+            request["prepend"] = json!(prepend);
+        }
+        let failure = "RaioPDF couldn't finish building the Table of Authorities. Please try again.";
+        let stdout = node_lane::run(
+            &env.state.lane_env(),
+            node_lane::OneShot {
+                tool: "table_of_authorities",
+                input: &request,
+                node_options: Some(node_options_heap_arg()),
+                cancel: Arc::clone(&env.cancel),
+            },
+        )
+        .map_err(|error| lane_error("table_of_authorities", error))?;
+        check_agent_lane_output("table_of_authorities", &stdout, &staged, failure)?;
+        let authority_count = stdout
+            .get("authorityCount")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let prepended = stdout
+            .get("prepended")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        ensure_unchanged(&input, before)?;
+        let page_count = core_ops::page_count(&toolchain, &staged)?;
+        let size = file_size(&staged)?;
+        env.check_cancelled()?;
+        let path = stage.publish(&staged, &name)?;
+        Ok(json!({
+            "path": path,
+            "name": name,
+            "sizeBytes": size,
+            "pageCount": page_count,
+            "authorityCount": authority_count,
+            "prepended": prepended,
+            "opReport": op_report(
+                "table_of_authorities",
+                "node",
+                started,
+                before.len,
+                size,
+                lane_notes(),
+            ),
+        }))
     }))
 }
 

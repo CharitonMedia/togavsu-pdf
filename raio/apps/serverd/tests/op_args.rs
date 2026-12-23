@@ -279,12 +279,14 @@ esac"#,
     assert_eq!(sent["continuationOverride"]["reason"], "Reserved numbers");
     assert!(sent.get("continuationOverrideReason").is_none());
 
-    let outcome = call(
-        server.port,
-        "batch_cleanup",
-        "p2",
-        substitute(&ops["batch_cleanup"]["required"], &at),
-    );
+    let mut cleanup_args = substitute(&ops["batch_cleanup"]["required"], &at);
+    cleanup_args["firmPack"] = json!({
+        "id": "testcounty-efiling",
+        "source": "bundled",
+        "pack": { "id": "testcounty-efiling" },
+        "firm_values": [{ "pointer": "/maxFileBytes", "value": 100, "changed_by": "u1", "changed_at": "2026-12-19T00:00:00Z" }]
+    });
+    let outcome = call(server.port, "batch_cleanup", "p2", cleanup_args);
     assert_eq!(
         outcome["result"]["reportPdf"], "batch-report.pdf",
         "{outcome}"
@@ -298,6 +300,7 @@ esac"#,
             .unwrap();
     assert_eq!(sent["inputs"][0], at.file);
     assert_eq!(sent["operations"]["ocrMode"], "auto-image-only");
+    assert_eq!(sent["firmPack"]["id"], "testcounty-efiling");
 
     // A tool's refusal keeps its code, with the shell's wording.
     let outcome = call(
@@ -383,4 +386,31 @@ fn continuation_and_scrub_answer_the_shell_commands_results() {
     );
     let scrubbed = outcome["result"]["text"].as_str().expect("text");
     assert!(!scrubbed.contains("/home/avery"), "{scrubbed}");
+}
+
+#[test]
+fn pdfa_convert_and_replace_text_validate_arguments_before_running() {
+    let server = start("agent-op-validation", None);
+    let at = places(&server);
+
+    let bad_flavor = ops::prepare(
+        "pdfa_convert",
+        json!({ "grant": at.file, "output_dir": at.out, "flavor": "pdfa-9" }),
+        &server.state,
+    );
+    assert_eq!(bad_flavor.err().map(|e| e.status), Some(400));
+
+    let empty_ops = ops::prepare(
+        "replace_text",
+        json!({ "grant": at.file, "output_dir": at.out, "operations": [] }),
+        &server.state,
+    );
+    assert_eq!(empty_ops.err().map(|e| e.status), Some(400));
+
+    let empty_find = ops::prepare(
+        "replace_text",
+        json!({ "grant": at.file, "output_dir": at.out, "operations": [{ "find": "", "replace": "x" }] }),
+        &server.state,
+    );
+    assert_eq!(empty_find.err().map(|e| e.status), Some(400));
 }

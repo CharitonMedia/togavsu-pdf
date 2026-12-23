@@ -111,11 +111,15 @@ func (f *fakeServerd) inRoot(p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
-// paths lists every absolute path in args.
+// paths lists every absolute path in args, skipping firmPack whose JSON pointers
+// start with / but are not filesystem paths.
 func paths(x any, out *[]string) {
 	switch t := x.(type) {
 	case map[string]any:
-		for _, v := range t {
+		for k, v := range t {
+			if k == "firmPack" {
+				continue
+			}
 			paths(v, out)
 		}
 	case []any:
@@ -457,6 +461,26 @@ func (f *fakeServerd) op(w http.ResponseWriter, r *http.Request) {
 	if op == "protect" {
 		res["verification"] = map[string]any{"encryption": "AES-256", "pageCount": 1}
 	}
+	switch op {
+	case "pdfa_convert":
+		flavor := str("flavor")
+		if flavor == "" {
+			flavor = "pdfa-2b"
+		}
+		strict, _ := a["strict"].(bool)
+		res["flavor"] = flavor
+		res["strict"] = strict
+	case "replace_text":
+		res["warnings"] = []map[string]any{{"code": "COUNTS_UNAVAILABLE", "message": "Text changes were applied."}}
+	case "table_of_authorities":
+		prepended, _ := a["prepend"].(bool)
+		count := 1
+		if entries, ok := a["entries"].([]any); ok {
+			count = len(entries)
+		}
+		res["authorityCount"] = count
+		res["prepended"] = prepended
+	}
 	result(res)
 }
 
@@ -594,7 +618,11 @@ func (f *fakeServerd) tool(name string, a map[string]any, result func(any), fail
 	case "locate_text":
 		result(map[string]any{"ok": true, "input": first, "matches": []any{}})
 	case "prepare_for_filing":
-		result(map[string]any{"ok": true, "pack": str("pack"), "warnings": []any{}, "confirmedReady": true})
+		res := map[string]any{"ok": true, "pack": str("pack"), "warnings": []any{}, "confirmedReady": true}
+		if fp, ok := a["firmPack"]; ok {
+			res["firmPack"] = fp
+		}
+		result(res)
 	default:
 		result(map[string]any{"ok": true})
 	}

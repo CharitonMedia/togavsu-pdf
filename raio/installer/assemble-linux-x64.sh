@@ -619,8 +619,7 @@ copy_engine_jar() {
   pinned_tag=$(<"$REPO_ROOT/engine/PINNED_TAG")
   dist_jar="$REPO_ROOT/engine/dist/stirling-pdf-${pinned_tag#v}-${ENGINE_PLATFORM}.jar"
 
-  # Reuse an already-verified engine JAR (matching tag/commit/platform/sha256)
-  # to skip a costly re-vendor + gradle rebuild.
+  # Togavsu: reuse a verified engine JAR only while its build inputs match.
   if ! verify_engine_dist_jar "$dist_jar"; then
     bash "$REPO_ROOT/engine/vendor.sh"
     PLATFORM="$ENGINE_PLATFORM" bash "$REPO_ROOT/engine/build.sh"
@@ -634,17 +633,8 @@ copy_engine_jar() {
 }
 
 verify_engine_dist_jar() {
-  local dist_jar=$1 manifest="$1.source" expected_tag expected_commit actual_sha
-  expected_tag=$(<"$REPO_ROOT/engine/PINNED_TAG")
-  expected_commit=$(<"$REPO_ROOT/engine/PINNED_COMMIT")
-  if [[ ! -f "$dist_jar" || ! -f "$manifest" ]]; then
-    return 1
-  fi
-  actual_sha=$(sha256_file "$dist_jar")
-  grep -Fx "tag=$expected_tag" "$manifest" >/dev/null &&
-    grep -Fx "commit=$expected_commit" "$manifest" >/dev/null &&
-    grep -Fx "platform=$ENGINE_PLATFORM" "$manifest" >/dev/null &&
-    grep -Fx "sha256=$actual_sha" "$manifest" >/dev/null
+  # Togavsu: the cached JAR must also match the dependency overrides.
+  bash "$REPO_ROOT/engine/verify-dist.sh" "$1" "$ENGINE_PLATFORM"
 }
 
 # ---------------------------------------------------------------------------

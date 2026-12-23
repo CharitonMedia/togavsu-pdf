@@ -17,8 +17,8 @@ import (
 )
 
 // MOD-PDF-11 (storage side): a firm admin changes a pack value and it is stored and
-// returned with who changed it; reset restores the bundled value; staff can't change
-// packs. The merge over the pack and preflight's citation are @raiopdf/rules' (slice 5).
+// returned with who changed it; reset restores the bundled value; only a firm admin can
+// change packs. The merge over the pack and preflight's citation are @raiopdf/rules' (slice 5).
 func TestMODPDF11PackValuesAreFirmSettings(t *testing.T) {
 	k := installed(t)
 	admin := k.ctx(coretest.Admin, "")

@@ -74,6 +74,10 @@ func (s *Server) runHostCommand(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, err)
 		return
 	}
+	if _, ok := args[fieldFirmPack]; ok {
+		s.fail(w, r, invalid("firmPack is set by the module and isn't accepted from callers."))
+		return
+	}
 	ctx := r.Context()
 	switch cmd {
 	case "engine_start":
@@ -734,14 +738,10 @@ func deref(p *string) string {
 	return *p
 }
 
-// publishOutput publishes one output as the viewer. A staff member can't publish an
-// attorney-only file; the refusal says so plainly.
+// publishOutput publishes one output as the viewer. Attorney-only means firm only, so
+// admins, attorneys and staff publish attorney-only outputs the same.
 func (s *Server) publishOutput(ctx context.Context, v viewer, matterID, name, path string, attorneyOnly bool) (coreFile, error) {
-	f, err := s.publishFile(ctx, v.Token, matterID, name, path, attorneyOnly)
-	if err != nil && attorneyOnly && !v.has("admin", "attorney") && (isCoreStatus(err, http.StatusNotFound) || isCoreStatus(err, http.StatusForbidden)) {
-		return coreFile{}, &serverd.OpError{Code: "ATTORNEY_ONLY", Message: "These outputs are published attorney-only, which an attorney or admin has to do."}
-	}
-	return f, err
+	return s.publishFile(ctx, v.Token, matterID, name, path, attorneyOnly)
 }
 
 // builder runs a production set, batch cleanup or filing packet and publishes every
@@ -758,6 +758,18 @@ func (s *Server) builder(w http.ResponseWriter, r *http.Request, v viewer, cmd, 
 	var prior *coreFile
 	if cmd == "build_production_set" {
 		if prior, err = s.continuation(ctx, v, args); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	if args[fieldFirmPack] == nil {
+		switch cmd {
+		case "build_filing_packet":
+			err = s.checkPack(ctx, v.Token, args, fieldPack, true)
+		case "batch_cleanup":
+			err = s.checkPack(ctx, v.Token, args, fieldPackID, false)
+		}
+		if err != nil {
 			s.fail(w, r, err)
 			return
 		}

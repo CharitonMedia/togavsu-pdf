@@ -85,6 +85,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     staged: new Map(),
     /** Ids of staged documents closed with DELETE /documents/{id}. */
     closed: [],
+    // Togavsu: one recovered copy can be held by only one frame.
+    recoveryClaims: new Map(),
+    largeDocumentThreshold: 52_428_800,
   };
   const uploads = new Map();
   let stagedCounter = 0;
@@ -245,7 +248,7 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       json(response, 200, {
         default_pack: DEFAULT_PACK_ID,
         ocr_languages: ["eng"],
-        large_doc_threshold_bytes: 52_428_800,
+        large_doc_threshold_bytes: state.largeDocumentThreshold,
         node_lane_max_bytes: 209_715_200,
         max_input_bytes: 524_288_000,
       });
@@ -297,8 +300,27 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       dirty: state.working !== null,
       has_draft: state.draft !== null,
     });
+    // Togavsu: the fake mirrors the server's linked output and browser claim.
+    const recoveryOutput = () => [...state.staged.values()].find((item) => item.recoveryFrom === doc.id && item.dirty);
+    const claimMatch = /^\/documents\/([^/]+)\/recovery-claim$/.exec(route);
+    if (claimMatch && (method === "PUT" || method === "DELETE")) {
+      const id = claimMatch[1];
+      const tab = url.searchParams.get("tab_id");
+      const owner = state.recoveryClaims.get(id);
+      if (method === "DELETE") {
+        if (owner === tab) state.recoveryClaims.delete(id);
+        json(response, 200, { released: true });
+      } else if (owner && owner !== tab && url.searchParams.get("take_over") !== "1") {
+        apiError(response, 409, "RECOVERY_CLAIMED");
+      } else {
+        state.recoveryClaims.set(id, tab);
+        json(response, 200, { id });
+      }
+      return;
+    }
     if (method === "POST" && route === "/documents") {
-      json(response, 200, docView());
+      const output = recoveryOutput();
+      json(response, 200, output ? stagedView(output) : docView());
       return;
     }
     if (method === "GET" && route === "/documents") {
@@ -363,6 +385,7 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
         if (url.searchParams.get("drop_draft") === "1") {
           staged.draft = null;
         }
+        if (url.searchParams.has("recovery_from")) staged.recoveryFrom = url.searchParams.get("recovery_from");
         staged.dirty = true;
         json(response, 200, stagedView(staged));
         return;
@@ -385,7 +408,8 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       }
     }
     if (method === "GET" && route === `/documents/${doc.id}`) {
-      json(response, 200, docView());
+      const output = url.searchParams.get("recover") === "1" ? recoveryOutput() : null;
+      json(response, 200, output ? stagedView(output) : docView());
       return;
     }
     if (method === "GET" && route === `/documents/${doc.id}/content`) {
@@ -515,6 +539,14 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       state.draft = null;
       state.staged.clear();
       state.closed.length = 0;
+      state.recoveryClaims.clear();
+      state.largeDocumentThreshold = 52_428_800;
+    },
+    // Togavsu: synthesize the result of a page operation with a source link.
+    stageRecoveryOutput: (bytes) => {
+      const id = `staged-${++stagedCounter}`;
+      state.staged.set(id, { id, name: "Recovered Exhibit.pdf", bytes, dirty: true, draft: null, published: false, recoveryFrom: doc.id });
+      return id;
     },
     close: () => new Promise((resolve) => server.close(() => resolve())),
   };
