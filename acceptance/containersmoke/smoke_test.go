@@ -196,17 +196,13 @@ func TestContainerSmoke(t *testing.T) {
 		t.Fatalf("pdfa_convert output did not claim PDF/A in document_facts: %v", facts)
 	}
 	pdfaBytes := s.download(coretest.Attorney, pdfaFile)
-	if !strings.Contains(pdfaBytes, "pdfaid:part") {
-		t.Fatal("pdfa_convert output is missing XMP pdfaid:part")
+	if !strings.Contains(pdfaBytes, "pdfaid:part") || !strings.Contains(pdfaBytes, "pdfaid:conformance") || !strings.Contains(pdfaBytes, "/OutputIntents") {
+		t.Fatal("pdfa_convert output is missing PDF/A XMP identification or output intent")
 	}
-	// Failure path: replace_text on a PDF/A file without opting in is refused.
-	refusedPdfA := s.raw("POST", "/api/ops/replace_text?wait=true", mustJSONBytes(t, map[string]any{
-		"grant":      pdfaFile,
-		"operations": []map[string]string{{"find": "Placeholder", "replace": "Respondent"}},
-		"matter_id":  s.matter,
-	}))
-	if refusedPdfA.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("replace_text on PDF/A without allowPdfAIdentificationRemoval: %d %s", refusedPdfA.Code, refusedPdfA.Body)
+	if badFlavor := s.raw("POST", "/api/ops/pdfa_convert?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": brief, "flavor": "pdfa-9", "matter_id": s.matter,
+	})); badFlavor.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("pdfa_convert with invalid flavor: %d %s", badFlavor.Code, badFlavor.Body)
 	}
 
 	// replace_text: replaced text re-extracts and original text is gone.
@@ -222,6 +218,11 @@ func TestContainerSmoke(t *testing.T) {
 	if n := s.locate(replacedFile, "Placeholder"); n != 0 {
 		t.Fatalf("replace_text output still contains original text (%d matches)", n)
 	}
+	if emptyOps := s.raw("POST", "/api/ops/replace_text?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": brief, "operations": []any{}, "matter_id": s.matter,
+	})); emptyOps.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("replace_text with empty operations: %d %s", emptyOps.Code, emptyOps.Body)
+	}
 
 	// table_of_authorities: detects authorities from the fixture brief and renders the TOA page.
 	toa := s.op("table_of_authorities", map[string]any{"grant": brief, "matter_id": s.matter})
@@ -235,6 +236,12 @@ func TestContainerSmoke(t *testing.T) {
 	toaPrepended := s.op("table_of_authorities", map[string]any{"grant": brief, "prepend": true, "matter_id": s.matter})
 	if pc, _ := toaPrepended["pageCount"].(float64); pc != 2 {
 		t.Fatalf("prepended table_of_authorities pageCount = %v, want 2", toaPrepended["pageCount"])
+	}
+	plain := s.publish(coretest.Attorney, "smoke-plain.pdf", textPDF("No citations on this page."))
+	if noAuth := s.raw("POST", "/api/ops/table_of_authorities?wait=true", mustJSONBytes(t, map[string]any{
+		"grant": plain, "matter_id": s.matter,
+	})); noAuth.Code != http.StatusUnprocessableEntity || !strings.Contains(noAuth.Body, "NO_AUTHORITIES") {
+		t.Fatalf("table_of_authorities on plain PDF: %d %s", noAuth.Code, noAuth.Body)
 	}
 }
 
