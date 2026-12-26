@@ -12,7 +12,8 @@ serde_json = "1"
 quick-xml = "0.41"
 # Togavsu: sha256_file moved here from the shell (op_support).
 sha2 = "0.11"
-zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
+# Togavsu: zip 4.6.1 -> 9.x (dependency scan asks for 9.0.5 or newer).
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -39,6 +39,14 @@ What we changed
              moved: each was already its project's newest stable release.
   raio/engine/dependency-overrides.gradle and raio/UPSTREAM.md  Comments no longer point to
              docs/SCAN.md, which is gone. No rule changed.
+  raio/crates/engine-sidecar-core/ (Cargo.toml, src/docx_scan.rs) and raio/Cargo.lock  The zip
+             library moved from 4.6.1 to 9.10.1 for a dependency scan finding. The DOCX markup
+             scanner now reports a file as uninspectable when an entry name in the archive
+             cannot be read.
+  raio/apps/mcp/package.json and raio/pnpm-lock.yaml  The MCP SDK moved to 1.32 and the
+             lockfile was refreshed so body-parser, cross-spawn, fast-uri, proxy-addr, vite,
+             undici and source-map-js resolve to releases with their security fixes. No
+             RaioPDF source code changed.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in
