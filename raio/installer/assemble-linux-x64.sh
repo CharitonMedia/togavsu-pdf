@@ -79,6 +79,11 @@ ALLOWED_SYSTEM_LIBS=(
   "ld-linux-x86-64.so.2"
 )
 
+# Togavsu: --native-ocr-tools builds and stages only Ghostscript, qpdf and
+# Tesseract (with the eng language data) under $RAIOPDF_PAYLOAD_DIR/ocr, with the
+# same builders, pins and self-contained binary check as a full assembly. The
+# Togavsu PDF module image uses it in a build stage; the rest of that image's
+# payload comes from its Dockerfile.
 MODE=assemble
 case "${1:-}" in
   "")
@@ -87,13 +92,17 @@ case "${1:-}" in
     MODE=verify
     shift
     ;;
+  --native-ocr-tools)
+    MODE=native-ocr-tools
+    shift
+    ;;
   *)
-    echo "Usage: $0 [--verify]" >&2
+    echo "Usage: $0 [--verify | --native-ocr-tools]" >&2
     exit 2
     ;;
 esac
 if [[ "$#" -ne 0 ]]; then
-  echo "Usage: $0 [--verify]" >&2
+  echo "Usage: $0 [--verify | --native-ocr-tools]" >&2
   exit 2
 fi
 
@@ -751,7 +760,10 @@ if [[ "$MODE" == "verify" ]]; then
 fi
 
 need curl
-need node
+# Togavsu: the native OCR tools need no Node or host Python.
+if [[ "$MODE" != "native-ocr-tools" ]]; then
+  need node
+fi
 need tar
 need xz "xz-utils, for the Ghostscript and libpng source archives"
 need cmake "build tool for qpdf/libjpeg-turbo"
@@ -764,6 +776,16 @@ need libtoolize "libtool for tesseract"
 need pkg-config "pkg-config for tesseract/leptonica"
 need readelf "binutils, for the self-contained binary check"
 need objdump "binutils, for the glibc symbol report"
+
+# Togavsu: build and stage only the native OCR tools, leaving anything else
+# already in the payload folder alone.
+if [[ "$MODE" == "native-ocr-tools" ]]; then
+  mkdir -p -- "$DOWNLOAD_DIR" "$WORK_DIR" "$PREFIX_ROOT" "$PAYLOAD_DIR/ocr"
+  stage_native_ocr_tools
+  printf 'Native OCR tools staged at %s\n' "$PAYLOAD_DIR/ocr"
+  exit 0
+fi
+
 HOST_PYTHON=$(find_host_python)
 
 if [[ "$(sha256_file "$REQ_FILE")" != "$OCRMYPDF_REQUIREMENTS_SHA256" ]]; then

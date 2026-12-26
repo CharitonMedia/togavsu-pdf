@@ -4,4 +4,7 @@
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
 export TESSDATA_PREFIX="$DIR/tesseract/share/tessdata"
+# OCRmyPDF runs tesseract, gs and qpdf by name. They are only in the payload, so put them
+# first on PATH (raio-serverd does the same when it starts this launcher).
+export PATH="$DIR/tesseract/bin:$DIR/gs/bin:$DIR/qpdf/bin:$PATH"
 exec "$DIR/python/bin/python3" -B "$DIR/raiopdf_ocr_progress.py" "$@"

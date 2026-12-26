@@ -2,15 +2,41 @@
 # Writes /usr/share/togavsu-pdf/SOURCE.md during the image build (PRD section 2): the
 # repository, tag and commit the image was built from, and where to get the source of
 # every program it carries. Run as root in the runtime-base stage; prints to stdout.
+#
+#   write-source-md.sh <payload> <pins file>
+#
+# The pins file is raio/installer/PINS.linux-x64.env, the one the OCR tools were built
+# from: the versions, source URLs and SHA-256 values of Ghostscript, qpdf, Tesseract and
+# the libraries linked into them come from it, never from a package database.
 set -eu
 
 payload=$1
+pins=$2
 . /usr/lib/togavsu-pdf/build-info.env
+. "$pins"
+for pin in GHOSTSCRIPT_VERSION GHOSTSCRIPT_SOURCE_URL GHOSTSCRIPT_SOURCE_SHA256 \
+  QPDF_VERSION QPDF_SOURCE_URL QPDF_SOURCE_SHA256 \
+  TESSERACT_VERSION TESSERACT_SOURCE_URL TESSERACT_SOURCE_SHA256 \
+  TESSDATA_FAST_VERSION TESSDATA_ENG_URL TESSDATA_ENG_SHA256 \
+  LEPTONICA_VERSION LEPTONICA_SOURCE_URL LEPTONICA_SOURCE_SHA256 \
+  LIBPNG_VERSION LIBPNG_SOURCE_URL LIBPNG_SOURCE_SHA256 \
+  LIBTIFF_VERSION LIBTIFF_SOURCE_URL LIBTIFF_SOURCE_SHA256 \
+  LIBJPEG_TURBO_VERSION LIBJPEG_TURBO_SOURCE_URL LIBJPEG_TURBO_SOURCE_SHA256 \
+  ZLIB_VERSION ZLIB_SOURCE_URL ZLIB_SOURCE_SHA256; do
+  eval "value=\${$pin:-}"
+  [ -n "$value" ] || { echo "write-source-md: $pins has no $pin" >&2; exit 1; }
+done
+# The binaries in the payload must be the pinned releases.
+gs_built=$("$payload/ocr/gs/bin/gs" --version)
+[ "$gs_built" = "$GHOSTSCRIPT_VERSION" ] || { echo "write-source-md: gs is $gs_built, the pin is $GHOSTSCRIPT_VERSION" >&2; exit 1; }
+qpdf_built=$("$payload/ocr/qpdf/bin/qpdf" --version | sed -n '1s/^qpdf version //p')
+[ "$qpdf_built" = "$QPDF_VERSION" ] || { echo "write-source-md: qpdf is $qpdf_built, the pin is $QPDF_VERSION" >&2; exit 1; }
+tess_built=$("$payload/ocr/tesseract/bin/tesseract" --version 2>&1 | sed -n '1s/^tesseract //p')
+[ "$tess_built" = "$TESSERACT_VERSION" ] || { echo "write-source-md: tesseract is $tess_built, the pin is $TESSERACT_VERSION" >&2; exit 1; }
 
 repo=https://github.com/CharitonMedia/togavsu-pdf
 stirling_tag=$(sed -n 's/^tag=//p' "$payload/engine/stirling.jar.source")
 stirling_commit=$(sed -n 's/^commit=//p' "$payload/engine/stirling.jar.source")
-gs_src=$(dpkg-query -W -f='${source:Package} ${source:Version}' ghostscript)
 
 cat <<EOF
 # Source code for this image
@@ -47,6 +73,43 @@ The repository holds, at that commit:
   Their npm and crates.io dependencies are listed with versions in \`raio/pnpm-lock.yaml\`
   and \`raio/Cargo.lock\`; each package's source is on npmjs.com and crates.io.
 - The module server \`pdf\`: this repository; Go dependencies in \`go.sum\`.
+
+## Built from pinned source archives in the image build
+
+Ghostscript, qpdf and Tesseract are built by \`raio/installer/assemble-linux-x64.sh
+--native-ocr-tools\` from the archives below, unmodified. The libraries listed with them
+are linked into those programs and are not separate files in the image. The pins are in
+\`raio/installer/PINS.linux-x64.env\` of this repository. Each license text is in
+/usr/share/togavsu-pdf/licenses/ocr-tools/.
+
+| Program or library | Version | License | Source archive | SHA-256 |
+| --- | --- | --- | --- | --- |
+| Ghostscript | $GHOSTSCRIPT_VERSION | AGPL-3.0 | $GHOSTSCRIPT_SOURCE_URL | $GHOSTSCRIPT_SOURCE_SHA256 |
+| qpdf | $QPDF_VERSION | Apache-2.0 | $QPDF_SOURCE_URL | $QPDF_SOURCE_SHA256 |
+| Tesseract | $TESSERACT_VERSION | Apache-2.0 | $TESSERACT_SOURCE_URL | $TESSERACT_SOURCE_SHA256 |
+| tessdata_fast English language data | $TESSDATA_FAST_VERSION | Apache-2.0 | $TESSDATA_ENG_URL | $TESSDATA_ENG_SHA256 |
+| Leptonica (in Tesseract) | $LEPTONICA_VERSION | Leptonica (BSD 2-Clause) | $LEPTONICA_SOURCE_URL | $LEPTONICA_SOURCE_SHA256 |
+| libpng (in Tesseract) | $LIBPNG_VERSION | libpng-2.0 | $LIBPNG_SOURCE_URL | $LIBPNG_SOURCE_SHA256 |
+| libtiff (in Tesseract) | $LIBTIFF_VERSION | libtiff | $LIBTIFF_SOURCE_URL | $LIBTIFF_SOURCE_SHA256 |
+| libjpeg-turbo (in Tesseract and qpdf) | $LIBJPEG_TURBO_VERSION | IJG and BSD-3-Clause and Zlib | $LIBJPEG_TURBO_SOURCE_URL | $LIBJPEG_TURBO_SOURCE_SHA256 |
+| zlib (in Tesseract and qpdf) | $ZLIB_VERSION | Zlib | $ZLIB_SOURCE_URL | $ZLIB_SOURCE_SHA256 |
+
+Ghostscript is licensed under the GNU Affero General Public License, version 3. Its
+corresponding source is the Ghostscript $GHOSTSCRIPT_VERSION archive in the table,
+$GHOSTSCRIPT_SOURCE_URL
+(SHA-256 $GHOSTSCRIPT_SOURCE_SHA256), built unmodified by the script
+named above. This offer is made to everyone who uses the module over a network, through
+this file and the module's About page.
+
+The Ghostscript archive carries its own copies of the libraries it builds in (FreeType,
+OpenJPEG, jbig2dec, Little CMS, the IJG JPEG library, libpng, libtiff, zlib and others),
+and that archive is their source too. Their license texts are in
+/usr/share/togavsu-pdf/licenses/ocr-tools/ghostscript/bundled/.
+
+Tesseract and qpdf also have GCC's runtime libraries (libstdc++ and libgcc) linked in, from
+Debian 13's GCC in the build stage. They are GPL-3.0-or-later with the GCC Runtime Library
+Exception 3.1; the notice is /usr/share/togavsu-pdf/licenses/ocr-tools/gcc-runtime/copyright,
+and their source is the Debian source package of libstdc++6 in the Debian table below.
 
 ## Programs downloaded as release binaries
 
@@ -90,11 +153,8 @@ Installed from Debian 13 (trixie). Get the source of any of them with
 \`apt-get source <source package>=<version>\` from deb.debian.org, or browse it at
 https://sources.debian.org/src/<source package>/<version>/.
 
-Ghostscript is licensed under the GNU Affero General Public License, version 3. Its
-complete corresponding source is Debian's source package \`$gs_src\`:
-https://sources.debian.org/src/$(echo "$gs_src" | tr ' ' '/')/ and
-\`apt-get source $(echo "$gs_src" | tr ' ' '=')\`. This offer is made to everyone who
-uses the module over a network, through this file and the module's About page.
+Ghostscript, qpdf and Tesseract are not Debian packages in this image; see "Built from
+pinned source archives in the image build" above.
 
 | Package | Version | Source package | Source version |
 | --- | --- | --- | --- |

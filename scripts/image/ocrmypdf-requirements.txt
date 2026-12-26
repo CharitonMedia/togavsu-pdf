@@ -1,10 +1,15 @@
 # OCRmyPDF 17.8.0 and its dependencies for the module image, hash-pinned.
 #
 # This is RaioPDF's raio/installer/ocrmypdf-linux-requirements.txt (cp313 manylinux
-# x86_64 wheels, which fit Debian 13's Python 3.13 as they are) with two security
-# updates the image scan asked for (docs/SCAN.md, Dec 18 2026):
-#   cryptography 49.0.0 -> 50.0.0  (CVE-2026-69247)
-#   pillow       12.3.0 -> 13.0.0  (5 CRITICAL, 24 HIGH, fixed in 13.0.0)
+# x86_64 wheels, which fit Debian 13's Python 3.13 as they are) with three security
+# updates (docs/SCAN.md):
+#   cryptography 49.0.0 -> 50.0.0  (CVE-2026-69247; image scan of Dec 18 2026)
+#   pillow       12.3.0 -> 13.0.0  (5 CRITICAL, 24 HIGH, fixed in 13.0.0; same scan)
+#   lxml         6.1.1  -> 6.2.1   (Dec 25 2026. The wheel has its own libxml2 2.14.6 and
+#                                   libxslt 1.1.43 linked in, which Trivy can't see. From
+#                                   6.2.0 the wheels build them with backported security
+#                                   fixes, and 6.2.0 and 6.2.1 fix lxml's own parser. The
+#                                   wheel still reports libxml2 2.14.6.)
 # Same wheel tags as RaioPDF's pins; hashes from PyPI's JSON API. Everything else is
 # RaioPDF's list unchanged. scripts/ci/image-tools-check.sh runs OCRmyPDF on these.
 annotated-types==0.7.0 \
@@ -25,8 +30,8 @@ fpdf2==2.8.7 \
     --hash=sha256:d391fc508a3ce02fc43a577c830cda4fe6f37646f2d143d489839940932fbc19
 img2pdf==0.6.3 \
     --hash=sha256:44d12d235752edd17c43c04ff39952cdc5dd4c6aba90569c4902bd445085266b
-lxml==6.1.1 \
-    --hash=sha256:762ff394d5bd56da0cf034a23dcce4e13923f15321a2adfa2ac00201dc6d3fca
+lxml==6.2.1 \
+    --hash=sha256:81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169
 markdown-it-py==4.2.0 \
     --hash=sha256:9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a
 mdurl==0.1.2 \
