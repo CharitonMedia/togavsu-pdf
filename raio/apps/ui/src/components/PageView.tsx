@@ -33,6 +33,16 @@ import { EditLayer } from "./EditLayer";
 import { FormLayer } from "./FormLayer";
 import { LoadingSun } from "./LoadingSun";
 
+// Togavsu: C04 test hook. While this holds a page index, that page's next
+// render fails through the real failure path ("This page could not be
+// displayed.") instead of drawing, so the failure path can be tested without
+// a corrupt fixture. Tests set it from the page and clear it to recover.
+declare global {
+  interface Window {
+    __RAIOPDF_TEST_FAIL_RENDER_PAGE__?: number;
+  }
+}
+
 export interface PendingRedactionOverlay {
   id: string;
   area: PdfRedactionArea;
@@ -213,7 +223,18 @@ export function PageView({
         canvas.style.width = `${viewport.width}px`;
         canvas.style.height = `${viewport.height}px`;
 
-        renderTask = page.render({ canvas, viewport });
+        // Togavsu: C04 test hook -- see the Window declaration above. The
+        // simulated failure rides the real renderTask.promise path, so the
+        // error surface and the diagnostic record behave exactly as they do
+        // for a genuine render failure.
+        if (window.__RAIOPDF_TEST_FAIL_RENDER_PAGE__ === pageIndex) {
+          renderTask = {
+            promise: Promise.reject(new Error("Simulated page render failure (test hook).")),
+            cancel: () => undefined,
+          } as ReturnType<typeof page.render>;
+        } else {
+          renderTask = page.render({ canvas, viewport });
+        }
         setRenderPending(true);
 
         return renderTask.promise.catch((renderError: unknown) => {

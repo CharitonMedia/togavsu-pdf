@@ -532,7 +532,9 @@ async function verifyRedactedAreasTextLayer(
       return pass("No extractable text remains inside the redacted areas.");
     } finally {
       if (pdfDocument !== injectedPdfDocument) {
-        await pdfDocument.loadingTask.destroy();
+        // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+        const { destroyPdfDocument } = await import("./pdfjs");
+        await destroyPdfDocument(pdfDocument);
       }
     }
   } catch (error) {

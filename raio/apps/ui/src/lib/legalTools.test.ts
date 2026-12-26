@@ -34,6 +34,10 @@ vi.mock("./pdfjs", () => ({
 
     return pdfjsMock.document;
   },
+  // Togavsu: C04 — legalTools destroys through the shared-queue helper.
+  destroyPdfDocument: async (pdfDocument: PDFDocumentProxy) => {
+    await pdfDocument.loadingTask.destroy();
+  },
 }));
 
 describe("legalTools", () => {

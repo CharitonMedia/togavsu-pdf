@@ -37,6 +37,10 @@ vi.mock("../lib/pdfjs", () => ({
     numPages: 1,
     loadingTask: { destroy: async () => undefined },
   }),
+  // Togavsu: C04 — useTextEdit destroys through the shared-queue helper.
+  destroyPdfDocument: async (pdfDocument: { loadingTask: { destroy: () => Promise<void> } }) => {
+    await pdfDocument.loadingTask.destroy();
+  },
 }));
 
 vi.mock("../lib/pageTextCache", async (importOriginal) => ({

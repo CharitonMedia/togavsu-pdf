@@ -182,3 +182,16 @@ What we changed
              registerEffectivePack in packages/rules/src/registry.ts, firmPack merging in
              apps/mcp/src/index.ts one-shot mode, and optional firmPack forwarding in
              apps/serverd/src/ops.rs for batch_cleanup and build_filing_packet.
+  raio/apps/ui/  (C04: the preview survives rotation) A page mutation commits new bytes and
+             reloads the preview, and the module shares ONE pdf.js worker across every
+             document (GlobalWorkerOptions.workerPort). The reload used to race the old
+             document's teardown on that port ("PDFWorker.create - the worker is being
+             destroyed"), leaving zero canvases and a failed preview. lib/pdfjs.ts now runs
+             every load and every destroy through one task queue (destroyPdfDocument), in
+             order; desktop and plain-browser builds, which never set workerPort, take the
+             unchanged pass-through path. App.tsx, components/PdfMiniThumb.tsx,
+             hooks/useTextEdit.ts, lib/legalTools.ts and lib/textLayer.ts destroy through
+             destroyPdfDocument. components/PageView.tsx gains a test-only one-shot page
+             render failure hook (window.__RAIOPDF_TEST_FAIL_RENDER_PAGE__) so the failure
+             path is testable. Regressions: src/lib/pdfjsQueue.test.ts and
+             smoke-togavsu/preview-rotation.smoke.ts.
