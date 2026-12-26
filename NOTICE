@@ -191,7 +191,9 @@ What we changed
              order; desktop and plain-browser builds, which never set workerPort, take the
              unchanged pass-through path. App.tsx, components/PdfMiniThumb.tsx,
              hooks/useTextEdit.ts, lib/legalTools.ts and lib/textLayer.ts destroy through
-             destroyPdfDocument. components/PageView.tsx gains a test-only one-shot page
+             destroyPdfDocument. lib/pdfRangeTransport.ts notifies abort listeners so
+             lib/pdfjs.ts destroys canceled streamed loading tasks and releases the shared
+             queue. components/PageView.tsx gains a test-only one-shot page
              render failure hook (window.__RAIOPDF_TEST_FAIL_RENDER_PAGE__) so the failure
              path is testable. Regressions: src/lib/pdfjsQueue.test.ts and
              smoke-togavsu/preview-rotation.smoke.ts.

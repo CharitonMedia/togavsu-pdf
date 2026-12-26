@@ -81,6 +81,14 @@ export async function loadPdfDocument(bytes: Uint8Array): Promise<PDFDocumentPro
   );
 }
 
+// Togavsu: C04 — duck-typed abort surface implemented by RaioPdfRangeTransport
+// so canceled streamed loads can destroy their loadingTask and release the
+// shared worker queue.
+type AbortableRangeTransport = PDFDataRangeTransport & {
+  readonly aborted?: boolean;
+  onAbort?: (listener: () => void) => () => void;
+};
+
 /**
  * Streamed open over a range transport [R1-4]. BOTH `disableAutoFetch` and
  * `disableStream` are required together — per pdf.js docs, autoFetch only
@@ -90,8 +98,15 @@ export async function loadPdfDocument(bytes: Uint8Array): Promise<PDFDocumentPro
 export async function loadStreamedPdfDocument(
   transport: PDFDataRangeTransport,
 ): Promise<PDFDocumentProxy> {
-  return runOnTaskQueue(() =>
-    getDocument({
+  const abortable = transport as AbortableRangeTransport;
+  return runOnTaskQueue(async () => {
+    // Togavsu: C04 — skip starting getDocument if the transport was already
+    // aborted while waiting in the shared queue.
+    if (abortable.aborted) {
+      throw new Error("Streamed PDF load aborted.");
+    }
+
+    const loadingTask = getDocument({
       range: transport,
       rangeChunkSize: STREAMED_RANGE_CHUNK_SIZE,
       disableAutoFetch: true,
@@ -100,8 +115,48 @@ export async function loadStreamedPdfDocument(
       cMapPacked: true,
       standardFontDataUrl: `${pdfjsAssetBaseUrl}standard_fonts/`,
       wasmUrl: `${pdfjsAssetBaseUrl}wasm/`,
-    }).promise,
-  );
+    });
+
+    if (typeof abortable.onAbort !== "function") {
+      return loadingTask.promise;
+    }
+
+    // Togavsu: C04 — if the transport aborts before the streamed open resolves
+    // (closing or switching away from a large PDF), destroy the loadingTask
+    // and await its teardown before releasing the shared worker queue.
+    let destroyPromise: Promise<void> | null = null;
+    let rejectCancelled: ((reason: Error) => void) | null = null;
+    const cancelledPromise = new Promise<never>((_resolve, reject) => {
+      rejectCancelled = reject;
+    });
+
+    const unsubscribe = abortable.onAbort(() => {
+      if (destroyPromise) {
+        return;
+      }
+      destroyPromise = Promise.resolve()
+        .then(() =>
+          typeof loadingTask.destroy === "function" ? loadingTask.destroy() : undefined,
+        )
+        .catch(() => undefined);
+      void destroyPromise.finally(() => {
+        rejectCancelled?.(new Error("Streamed PDF load aborted."));
+      });
+    });
+
+    const taskPromise = loadingTask.promise;
+    void taskPromise.catch(() => undefined);
+    void cancelledPromise.catch(() => undefined);
+
+    try {
+      return await Promise.race([taskPromise, cancelledPromise]);
+    } finally {
+      unsubscribe();
+      if (destroyPromise) {
+        await destroyPromise;
+      }
+    }
+  });
 }
 
 // Togavsu: C04. The module build shares ONE blob-URL worker across every

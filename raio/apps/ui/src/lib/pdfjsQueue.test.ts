@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import { destroyPdfDocument, loadPdfDocument, loadStreamedPdfDocument } from "./pdfjs";
+import { RaioPdfRangeTransport } from "./pdfRangeTransport";
 
 const pdfjsMock = vi.hoisted(() => ({
   getDocument: vi.fn(),
@@ -27,6 +28,8 @@ vi.mock("pdfjs-dist", () => ({
       this.length = length;
       void _progressiveDoneCallback;
     }
+
+    abort() {}
   },
 }));
 
@@ -130,6 +133,108 @@ describe("the shared worker task queue (C04)", () => {
     await Promise.all([destroying, loading]);
 
     expect(events.indexOf("destroy:end")).toBeLessThan(events.indexOf("stream:start"));
+  });
+
+  it("releases the shared queue when an in-flight streamed load is aborted", async () => {
+    GlobalWorkerOptions.workerPort = sharedPort;
+    const events: Events = [];
+
+    pdfjsMock.getDocument
+      .mockImplementationOnce(() => {
+        events.push("stream:start");
+        return {
+          // Simulates a stranded streamed load whose range transport dropped reads.
+          promise: new Promise(() => undefined),
+          destroy: async () => {
+            events.push("stream-destroy:start");
+            await delay(15);
+            events.push("stream-destroy:end");
+          },
+        };
+      })
+      .mockImplementationOnce(() => {
+        events.push("next-load:start");
+        return { promise: Promise.resolve({ numPages: 1 }) };
+      });
+
+    const transport = new RaioPdfRangeTransport(1024, async () => new Uint8Array(0));
+    const streamed = loadStreamedPdfDocument(transport);
+    const nextLoad = loadPdfDocument(new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+
+    await delay(5);
+    transport.abort();
+
+    await expect(streamed).rejects.toThrow("Streamed PDF load aborted.");
+    await expect(nextLoad).resolves.toEqual({ numPages: 1 });
+    expect(events).toEqual([
+      "stream:start",
+      "stream-destroy:start",
+      "stream-destroy:end",
+      "next-load:start",
+    ]);
+  });
+
+  it("awaits loadingTask.destroy() before starting the next load even if promise rejects early", async () => {
+    GlobalWorkerOptions.workerPort = sharedPort;
+    const events: Events = [];
+
+    pdfjsMock.getDocument
+      .mockImplementationOnce(() => {
+        events.push("stream:start");
+        let rejectTask!: (error: Error) => void;
+        const promise = new Promise((_resolve, reject) => {
+          rejectTask = reject;
+        });
+        return {
+          promise,
+          destroy: async () => {
+            events.push("stream-destroy:start");
+            rejectTask(new Error("Worker was destroyed"));
+            await delay(15);
+            events.push("stream-destroy:end");
+          },
+        };
+      })
+      .mockImplementationOnce(() => {
+        events.push("next-load:start");
+        return { promise: Promise.resolve({ numPages: 2 }) };
+      });
+
+    const transport = new RaioPdfRangeTransport(1024, async () => new Uint8Array(0));
+    const streamed = loadStreamedPdfDocument(transport);
+    const nextLoad = loadPdfDocument(new Uint8Array([1]));
+
+    await delay(5);
+    transport.abort();
+
+    await expect(streamed).rejects.toThrow("Worker was destroyed");
+    await expect(nextLoad).resolves.toEqual({ numPages: 2 });
+    expect(events).toEqual([
+      "stream:start",
+      "stream-destroy:start",
+      "stream-destroy:end",
+      "next-load:start",
+    ]);
+  });
+
+  it("skips getDocument when a queued streamed load is aborted before its turn", async () => {
+    GlobalWorkerOptions.workerPort = sharedPort;
+    const events: Events = [];
+    recordLoads(events, "next-load");
+
+    const destroying = destroyPdfDocument(fakeDocument(events, "destroy", 15));
+    const transport = new RaioPdfRangeTransport(1024, async () => new Uint8Array(0));
+    const streamed = loadStreamedPdfDocument(transport);
+    const nextLoad = loadPdfDocument(new Uint8Array([1]));
+
+    // Abort while still waiting behind the prior destroy.
+    transport.abort();
+
+    await destroying;
+    await expect(streamed).rejects.toThrow("Streamed PDF load aborted.");
+    await expect(nextLoad).resolves.toEqual({ numPages: 2 });
+    expect(pdfjsMock.getDocument).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(["destroy:start", "destroy:end", "next-load:start"]);
   });
 });
 
