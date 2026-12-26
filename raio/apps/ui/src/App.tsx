@@ -175,6 +175,7 @@ import {
   type AppUpdateStatus,
 } from "./lib/appUpdates";
 import {
+  destroyPdfDocument,
   getPdfLoadErrorMessage,
   loadPdfDocument,
   loadStreamedPdfDocument,
@@ -527,7 +528,9 @@ async function inspectPathOpOutputTextLayer(output: {
     return await pdfDocumentTextLayerCoverage(pdfDocument);
   } finally {
     transport.abort();
-    await pdfDocument.loadingTask.destroy();
+    // Togavsu: C04 — destroy through the shared queue (lib/pdfjs.ts) so the
+    // next load never races it on the module's shared worker port.
+    await destroyPdfDocument(pdfDocument);
   }
 }
 
@@ -2356,7 +2359,8 @@ export function App() {
           loadedDocument = loaded;
 
           if (disposed) {
-            void loaded.loadingTask.destroy();
+            // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+            void destroyPdfDocument(loaded);
             return;
           }
 
@@ -2414,7 +2418,8 @@ export function App() {
           loadedDocument = loaded;
 
           if (disposed) {
-            void loaded.loadingTask.destroy();
+            // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+            void destroyPdfDocument(loaded);
             return;
           }
 
@@ -2463,7 +2468,11 @@ export function App() {
     return () => {
       disposed = true;
       transport?.abort();
-      void loadedDocument?.loadingTask.destroy();
+      // Togavsu: C04 — the preview reload that follows a source swap must not
+      // race this destroy on the module's shared worker port (lib/pdfjs.ts).
+      if (loadedDocument) {
+        void destroyPdfDocument(loadedDocument);
+      }
     };
     // fileName/filePath intentionally excluded: this effect should only
     // reload the preview when the document identity changes (source swap on
@@ -7249,7 +7258,10 @@ export function App() {
       try {
         return await scanSensitivePatternsWithReadability({ bytes: sourceBytes, pdfDocument: scanDocument });
       } finally {
-        await loadedForScan?.loadingTask.destroy();
+        // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+        if (loadedForScan) {
+          await destroyPdfDocument(loadedForScan);
+        }
       }
     })()
       .then(({ hits, noReadableText }) => {
@@ -10745,7 +10757,8 @@ async function withPdfDocument<T>(
   try {
     return await read(pdfDocument);
   } finally {
-    await pdfDocument.loadingTask.destroy();
+    // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+    await destroyPdfDocument(pdfDocument);
   }
 }
 
@@ -10825,7 +10838,10 @@ async function readOccupiedRegions(
   } catch {
     return new Map();
   } finally {
-    await loadedDocument?.loadingTask.destroy();
+    // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+    if (loadedDocument) {
+      await destroyPdfDocument(loadedDocument);
+    }
   }
 }
 

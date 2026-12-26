@@ -165,7 +165,9 @@ async function withPdfDocument<T>(
   try {
     return await read(pdfDocument);
   } finally {
-    await pdfDocument.loadingTask.destroy();
+    // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+    const { destroyPdfDocument } = await import("./pdfjs");
+    await destroyPdfDocument(pdfDocument);
   }
 }
 
