@@ -604,26 +604,19 @@ func TestMODPDF18_ContainerSecurityIdleStopAndTrivy(t *testing.T) {
 			time.Sleep(idlePoll)
 		}
 
-		// Trivy rule in PRD section 10: docs/SCAN.md records unfixed findings, and zero HIGH or
-		// CRITICAL findings in the image have a fixed version.
-		scanDoc, err := os.ReadFile(filepath.Join("..", "..", "docs", "SCAN.md"))
-		if err != nil {
-			t.Fatalf("read docs/SCAN.md: %v", err)
-		}
-		if !strings.Contains(string(scanDoc), "PRD section 10") {
-			t.Fatal("docs/SCAN.md does not reference PRD section 10")
-		}
+		// Trivy rule in PRD section 10: the image has no HIGH or CRITICAL finding, with or
+		// without a fixed version, and nothing is filtered out of the scan.
 		if os.Getenv("CI") != "" && os.Getenv("TRIVY_IMAGE") == "" {
 			t.Fatal("TRIVY_IMAGE is not set in CI; cannot verify PRD section 10 Trivy rule")
 		}
 		if os.Getenv("TRIVY_IMAGE") != "" {
-			script := filepath.Join("..", "..", "scripts", "ci", "trivy-fixable.sh")
+			script := filepath.Join("..", "..", "scripts", "ci", "trivy-high-critical.sh")
 			out, err := exec.Command("bash", script, s.image).CombinedOutput()
 			if err != nil {
-				t.Fatalf("trivy-fixable.sh failed: %v\n%s", err, string(out))
+				t.Fatalf("image has HIGH or CRITICAL Trivy findings, or could not be scanned (PRD section 10): %v\n%s", err, string(out))
 			}
-			if !strings.Contains(string(out), "No HIGH or CRITICAL finding has a fixed version.") {
-				t.Fatalf("image has fixable HIGH or CRITICAL Trivy findings (PRD section 10):\n%s", string(out))
+			if !strings.Contains(string(out), "PASS: "+s.image+": 0 HIGH, 0 CRITICAL") {
+				t.Fatalf("trivy-high-critical.sh did not report a clean scan (PRD section 10):\n%s", string(out))
 			}
 		}
 	})

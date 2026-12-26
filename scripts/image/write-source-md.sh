@@ -3,18 +3,28 @@
 # repository, tag and commit the image was built from, and where to get the source of
 # every program it carries. Run as root in the runtime-base stage; prints to stdout.
 #
-#   write-source-md.sh <payload> <pins file>
+#   write-source-md.sh <payload> <pins file> <source-built file>
 #
 # The pins file is raio/installer/PINS.linux-x64.env, the one the OCR tools were built
 # from: the versions, source URLs and SHA-256 values of Ghostscript, qpdf, Tesseract and
 # the libraries linked into them come from it, never from a package database.
+#
+# It also writes <source-built file> (/usr/share/licenses/togavsu/source-built.txt): one
+# line for each program or library compiled from source for this image, with its name,
+# version, source URL, checksum and the date it was last checked against its project's
+# releases and security page. An image scan reads package lists and does not see these.
 set -eu
 
 payload=$1
 pins=$2
+source_built=$3
 . /usr/lib/togavsu-pdf/build-info.env
 . "$pins"
-for pin in GHOSTSCRIPT_VERSION GHOSTSCRIPT_SOURCE_URL GHOSTSCRIPT_SOURCE_SHA256 \
+# The base system this image is built on. The package table below is for Ubuntu.
+. /etc/os-release
+[ "${ID:-}" = ubuntu ] || { echo "write-source-md: the image is ${ID:-unknown}, not Ubuntu" >&2; exit 1; }
+[ -n "${VERSION_ID:-}" ] && [ -n "${VERSION_CODENAME:-}" ] || { echo "write-source-md: /etc/os-release names no Ubuntu release" >&2; exit 1; }
+for pin in SOURCE_PINS_CHECKED GHOSTSCRIPT_VERSION GHOSTSCRIPT_SOURCE_URL GHOSTSCRIPT_SOURCE_SHA256 \
   QPDF_VERSION QPDF_SOURCE_URL QPDF_SOURCE_SHA256 \
   TESSERACT_VERSION TESSERACT_SOURCE_URL TESSERACT_SOURCE_SHA256 \
   TESSDATA_FAST_VERSION TESSDATA_ENG_URL TESSDATA_ENG_SHA256 \
@@ -33,10 +43,38 @@ qpdf_built=$("$payload/ocr/qpdf/bin/qpdf" --version | sed -n '1s/^qpdf version /
 [ "$qpdf_built" = "$QPDF_VERSION" ] || { echo "write-source-md: qpdf is $qpdf_built, the pin is $QPDF_VERSION" >&2; exit 1; }
 tess_built=$("$payload/ocr/tesseract/bin/tesseract" --version 2>&1 | sed -n '1s/^tesseract //p')
 [ "$tess_built" = "$TESSERACT_VERSION" ] || { echo "write-source-md: tesseract is $tess_built, the pin is $TESSERACT_VERSION" >&2; exit 1; }
+printf '%s' "$SOURCE_PINS_CHECKED" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
+  || { echo "write-source-md: SOURCE_PINS_CHECKED is not a date (YYYY-MM-DD): $SOURCE_PINS_CHECKED" >&2; exit 1; }
 
 repo=https://github.com/CharitonMedia/togavsu-pdf
+java_runtime=$(sed -n 's/^JAVA_RUNTIME_VERSION="\(.*\)"/\1/p' "$payload/jre/release")
+[ -n "$java_runtime" ] || { echo "write-source-md: $payload/jre/release names no JAVA_RUNTIME_VERSION" >&2; exit 1; }
 stirling_tag=$(sed -n 's/^tag=//p' "$payload/engine/stirling.jar.source")
 stirling_commit=$(sed -n 's/^commit=//p' "$payload/engine/stirling.jar.source")
+[ -n "$stirling_tag" ] && [ -n "$stirling_commit" ] || { echo "write-source-md: stirling.jar.source names no tag or commit" >&2; exit 1; }
+
+# Everything compiled from source for this image. Fields are separated by " | ".
+{
+  cat <<EOF
+# Programs and libraries compiled from source for this image.
+# An image scan reads package lists and does not see them, so each one is checked by hand
+# against its project's releases and security page. "Checked" is the date of that check.
+# For this repository's own programs it is the date their Rust, npm and Go dependency lists
+# were last scanned.
+#
+# Name | Version | Source URL | Checksum | Checked
+Ghostscript | $GHOSTSCRIPT_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+qpdf | $QPDF_VERSION | $QPDF_SOURCE_URL | sha256:$QPDF_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+Tesseract | $TESSERACT_VERSION | $TESSERACT_SOURCE_URL | sha256:$TESSERACT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+Leptonica (in Tesseract) | $LEPTONICA_VERSION | $LEPTONICA_SOURCE_URL | sha256:$LEPTONICA_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+libpng (in Tesseract) | $LIBPNG_VERSION | $LIBPNG_SOURCE_URL | sha256:$LIBPNG_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+libtiff (in Tesseract) | $LIBTIFF_VERSION | $LIBTIFF_SOURCE_URL | sha256:$LIBTIFF_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+libjpeg-turbo (in Tesseract and qpdf) | $LIBJPEG_TURBO_VERSION | $LIBJPEG_TURBO_SOURCE_URL | sha256:$LIBJPEG_TURBO_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+zlib (in Tesseract and qpdf) | $ZLIB_VERSION | $ZLIB_SOURCE_URL | sha256:$ZLIB_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+Stirling-PDF (stirling.jar) | $stirling_tag | https://github.com/Stirling-Tools/Stirling-PDF/tree/$stirling_commit | git:$stirling_commit | $SOURCE_PINS_CHECKED
+raio-serverd, the RaioPDF MCP bundle and UI, and the module server pdf | $SOURCE_TAG | $repo/tree/$SOURCE_COMMIT | git:$SOURCE_COMMIT | $SOURCE_PINS_CHECKED
+EOF
+} > "$source_built"
 
 cat <<EOF
 # Source code for this image
@@ -107,14 +145,17 @@ and that archive is their source too. Their license texts are in
 /usr/share/togavsu-pdf/licenses/ocr-tools/ghostscript/bundled/.
 
 Tesseract and qpdf also have GCC's runtime libraries (libstdc++ and libgcc) linked in, from
-Debian 13's GCC in the build stage. They are GPL-3.0-or-later with the GCC Runtime Library
+Ubuntu $VERSION_ID's GCC in the build stage. They are GPL-3.0-or-later with the GCC Runtime Library
 Exception 3.1; the notice is /usr/share/togavsu-pdf/licenses/ocr-tools/gcc-runtime/copyright,
-and their source is the Debian source package of libstdc++6 in the Debian table below.
+and their source is the Ubuntu source package of libstdc++6 in the Ubuntu table below.
+
+/usr/share/licenses/togavsu/source-built.txt lists everything compiled from source for
+this image, with the date each was last checked against its project's security page.
 
 ## Programs downloaded as release binaries
 
-- Eclipse Temurin JRE $(sed -n 's/^JAVA_RUNTIME_VERSION="\(.*\)"/\1/p' "$payload/jre/release"):
-  https://github.com/adoptium/jdk25u (tag jdk-25.0.3+9). GPL-2.0 with the Classpath Exception.
+- Eclipse Temurin JRE $java_runtime:
+  https://github.com/adoptium/jdk25u (tag jdk-$java_runtime). GPL-2.0 with the Classpath Exception.
 - Node.js $("$payload/mcp/node/bin/node" --version): https://nodejs.org/download/release/$("$payload/mcp/node/bin/node" --version)/
   (the node-*.tar.gz source tarball there).
 - Typst $("$payload/typst/typst" --version | awk '{print $2}'): https://github.com/typst/typst (tag v$("$payload/typst/typst" --version | awk '{print $2}')).
@@ -125,7 +166,8 @@ and their source is the Debian source package of libstdc++6 in the Debian table 
 ## Python packages (OCRmyPDF and its dependencies)
 
 Installed from PyPI wheels pinned by hash in \`scripts/image/ocrmypdf-requirements.txt\`
-of this repository (RaioPDF's \`raio/installer/ocrmypdf-linux-requirements.txt\` with security updates).
+of this repository (RaioPDF's \`raio/installer/ocrmypdf-linux-requirements.txt\`, rebuilt for
+Ubuntu's Python $("$payload/ocr/python/bin/python3" -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2])')).
 Each package's source distribution is on its PyPI page.
 
 | Package | Version | License | Source |
@@ -147,13 +189,14 @@ PY
 
 cat <<EOF
 
-## Debian packages
+## Ubuntu packages
 
-Installed from Debian 13 (trixie). Get the source of any of them with
-\`apt-get source <source package>=<version>\` from deb.debian.org, or browse it at
-https://sources.debian.org/src/<source package>/<version>/.
+Installed from Ubuntu $VERSION_ID ($VERSION_CODENAME). Get the source of any of them with
+\`apt-get source <source package>=<version>\` from archive.ubuntu.com (with a deb-src
+line for $VERSION_CODENAME, $VERSION_CODENAME-updates and $VERSION_CODENAME-security), or
+browse it at https://launchpad.net/ubuntu/+source/<source package>/<source version>.
 
-Ghostscript, qpdf and Tesseract are not Debian packages in this image; see "Built from
+Ghostscript, qpdf and Tesseract are not Ubuntu packages in this image; see "Built from
 pinned source archives in the image build" above.
 
 | Package | Version | Source package | Source version |

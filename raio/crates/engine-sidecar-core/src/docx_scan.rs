@@ -36,7 +36,11 @@ where
         return MarkupScan::Uninspectable;
     };
 
-    let parts = inspected_word_parts(&mut archive);
+    // Togavsu: zip 9 decodes entry names lazily and can fail on one. A name
+    // that cannot be decoded fails closed, like any other unreadable part.
+    let Some(parts) = inspected_word_parts(&mut archive) else {
+        return MarkupScan::Uninspectable;
+    };
     let mut inspected_part = false;
     for part_name in parts {
         let mut xml = String::new();
@@ -63,15 +67,20 @@ where
     }
 }
 
-fn inspected_word_parts<R>(archive: &mut ZipArchive<R>) -> Vec<String>
+// Togavsu: zip 9's file_names() yields a Result per entry name. Returns None
+// when any name cannot be decoded, so the caller reports Uninspectable.
+fn inspected_word_parts<R>(archive: &mut ZipArchive<R>) -> Option<Vec<String>>
 where
     R: Read + Seek,
 {
-    archive
-        .file_names()
-        .filter(|name| is_inspected_word_part(name))
-        .map(ToOwned::to_owned)
-        .collect()
+    let mut parts = Vec::new();
+    for name in archive.file_names() {
+        let name = name.ok()?;
+        if is_inspected_word_part(&name) {
+            parts.push(name.into_owned());
+        }
+    }
+    Some(parts)
 }
 
 fn is_inspected_word_part(name: &str) -> bool {

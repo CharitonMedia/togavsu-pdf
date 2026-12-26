@@ -6,13 +6,14 @@
 #
 #   scripts/ci/start-postgres.sh [container name]
 #
-# POSTGRES_IMAGE names the image (default mirror.gcr.io/library/postgres:17, PRD section 12).
+# POSTGRES_IMAGE names the image (default mirror.gcr.io/library/postgres:17-alpine, PRD
+# section 12). It only runs tests; no Debian-based image is used anywhere.
 # The superuser URL is exported: unit suites make their own scratch schema, and the
 # coretest acceptance suite makes and drops its own databases and roles.
 set -euo pipefail
 
 name=${1:-claude-pdf-ci-postgres}
-image=${POSTGRES_IMAGE:-mirror.gcr.io/library/postgres:17}
+image=${POSTGRES_IMAGE:-mirror.gcr.io/library/postgres:17-alpine}
 : "${GITHUB_ENV:?GITHUB_ENV is not set; this script runs inside a GitHub Actions job}"
 
 # Hex only, so the password needs no escaping in the URL.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # OCRmyPDF launcher for the module image, at the payload path RaioPDF's engine-sidecar-core
 # looks for (ocr/ocrmypdf). It follows raio/installer/assemble-linux-x64.sh's launcher,
-# except that ocr/python is a venv on Debian's Python, so PYTHONHOME is left unset, and
+# except that ocr/python is a venv on Ubuntu's Python, so PYTHONHOME is left unset, and
 # TESSDATA_PREFIX points at the payload's tessdata, since the source-built tesseract has
 # its build folder baked in.
 DIR="$(cd "$(dirname "$0")" && pwd)"

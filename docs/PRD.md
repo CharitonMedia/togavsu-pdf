@@ -12,7 +12,7 @@ Patrick's decisions this PRD carries out:
 
 1. Import RaioPDF whole instead of a clean-room build. GPL-3.0 is fine for this module.
 2. Give clear credit and reference to RaioPDF and formbook in the module.
-3. OCR and other C-library tools live in this module's image (no separate dependencies module). The image is built on the newest patched Debian base and kept as small as the features allow.
+3. OCR and other C-library tools live in this module's image (no separate dependencies module). The image is built on Ubuntu 26.04, pinned by digest and patched at build, and kept as small as the features allow.
 4. Word to and from PDF is left out.
 5. Court rules: Missouri and federal court packs, built from formbook and the courts' published rules, and every rule is a firm setting the attorney can change. Togavsu never hard-codes a legal rule.
 6. Module name "PDF", id `pdf`, repo CharitonMedia/togavsu-pdf.
@@ -34,7 +34,7 @@ Credit is required in all of these places, naming RaioPDF (Macrify LLC, with lin
 - `LICENSE`, the GPL-3.0 text. Every original copyright and license notice in `raio/` and `formbook/` stays in place, untouched.
 - The manifest description and a help page titled "About and credits" (section 9).
 - RaioPDF's own About screen (`AboutMacrifySection.tsx`) stays, with one added line naming the Togavsu module, Chariton Media and formbook, and a link to the module's source.
-- The image carries `/usr/share/togavsu-pdf/` with `NOTICE`, `LICENSE`, RaioPDF's `licenses/` and `installer/RAIOPDF-LICENSE-NOTICES.txt`, formbook's `LICENSE`, and `SOURCE.md` naming the repository, tag and commit the image was built from, plus where to get the source of each bundled program (Debian source packages for Ghostscript, qpdf and Tesseract; upstream tags for the rest). Ghostscript is AGPL-3.0, so the module offers its source to network users through that file and the About page link.
+- The image carries `/usr/share/togavsu-pdf/` with `NOTICE`, `LICENSE`, RaioPDF's `licenses/` and `installer/RAIOPDF-LICENSE-NOTICES.txt`, formbook's `LICENSE`, and `SOURCE.md` naming the repository, tag and commit the image was built from, plus where to get the source of each bundled program (pinned source archives for Ghostscript, qpdf and Tesseract; Ubuntu source packages for the base system; upstream tags for the rest). Ghostscript is AGPL-3.0, so the module offers its source to network users through that file and the About page link.
 
 ## 3. How it fits together
 
@@ -58,7 +58,7 @@ raio-serverd  (Rust, built on raio/crates/engine-sidecar-core)
 
 - **Go server** (`cmd/pdf`, `internal/...`): the module's front door, built on the Togavsu kit like the other modules (`pkg/modulekit`, coretest acceptance). It owns everything Togavsu-specific and is the only process the core talks to.
 - **raio-serverd** (`raio/apps/serverd`, new Rust crate in RaioPDF's cargo workspace): a small HTTP server that exposes what the Tauri shell did, reusing `engine-sidecar-core` as a library instead of copying its code. It listens on 127.0.0.1 only and requires the per-boot token the Go server hands it. It never reads core files; it works only on paths inside the work folder the Go server names, and it refuses any path outside it (the same rules as the shell's grants and the MCP server's `paths.ts`).
-- **Stirling-PDF**: launched by `engine-sidecar-core`'s `SidecarManager` exactly as the desktop does (loopback, per-boot token, `GLIBC_TUNABLES=glibc.rtld.execstack=2` for the JVM on Debian 13), with heap and idle time from module settings.
+- **Stirling-PDF**: launched by `engine-sidecar-core`'s `SidecarManager` exactly as the desktop does (loopback, per-boot token, `GLIBC_TUNABLES=glibc.rtld.execstack=2` for the JVM), with heap and idle time from module settings.
 - **Node lane**: the esbuild bundle of `raio/apps/mcp` that RaioPDF ships, run in one-shot mode. One-shot mode is extended to every MCP tool (not just the five the shell uses), so the agent API can call any of them with paths in the work folder. The MCP enable flag does not apply: access is controlled by Togavsu scopes and roles.
 
 The UI is RaioPDF's React app (`raio/apps/ui`), built with Vite with `base` set to `/m/pdf/app/`, served by the Go server. A web host adapter (section 5) replaces the Tauri bridge.
@@ -169,19 +169,19 @@ Per-user preferences (stamp designs, case profiles, filing preferences, binder p
 
 `Dockerfile`, multi-stage, every download pinned by version and SHA-256:
 
-- **Build stages:** Go (`golang:1.27`) for `pdf`; Rust (stable, pinned) for `raio-serverd`; Node 24.18.0 with pnpm 10.33.2 for the UI build and the MCP bundle (`installer/build-mcp-runtime.mjs`); JDK 25 with RaioPDF's `engine/vendor.sh` and `engine/build.sh` (`PLATFORM=linux-x64`, `STIRLING_FLAVOR=core`) for `stirling.jar`.
-- **Runtime base:** `debian:trixie-slim` pinned by digest, `apt-get upgrade` at build, `--no-install-recommends`, package lists removed.
-- **Runtime contents:** Temurin JRE 25.0.3 (tarball, SHA-256 pinned); Node 24.18.0 runtime only (no npm); qpdf, Ghostscript and Tesseract with `eng`, built from RaioPDF's pinned sources in a build stage (`installer/assemble-linux-x64.sh --native-ocr-tools`, pins in `installer/PINS.linux-x64.env`); each is one binary that links only glibc, with zlib, libjpeg-turbo, libpng, libtiff and Leptonica linked in. None of the three comes from Debian: Debian's Tesseract brings libarchive, libcurl and libxml2, and the image must not carry them. OCRmyPDF 17.8.0 in a Python venv from hash-pinned requirements (RaioPDF's `installer/ocrmypdf-linux-requirements.txt`, adjusted for Debian's Python). Typst 0.15.1 (static musl release binary, SHA-256 pinned). RaioPDF's OCR progress wrapper. The built UI, MCP bundle, `stirling.jar`, `raio-serverd`, `pdf`, `formbook/` subset, and `/usr/share/togavsu-pdf/` notices.
-- **Runs as** user 65532, `ENTRYPOINT ["/usr/local/bin/pdf", "serve"]`, port 8080, `tini` (Debian package) as PID 1 so child processes are reaped.
-- **Scan:** Trivy (HIGH, CRITICAL) on the built image. The image has no CRITICAL finding, with or without a fixed version: the marketplace rejects one, and CI fails on one (`scripts/ci/trivy-critical.sh`). A CRITICAL finding with no fix yet is removed by taking out the package that has it. Every HIGH finding with a fixed version available must be fixed before release. HIGH findings Debian has no fix for yet are listed in `docs/SCAN.md` with package, CVE and status, so Patrick sees them before publishing.
-- **Libraries Trivy can't see:** Trivy reads package lists, so it doesn't see a library linked into a source-built binary. Each time a pin in `installer/PINS.linux-x64.env` moves, and before each release, the pinned zlib, libjpeg-turbo, libpng, libtiff, Leptonica, Tesseract, Ghostscript and qpdf are checked against their published security advisories and moved to a release with the known fixes. `docs/SCAN.md` lists the versions and what was checked.
+- **Build stages:** every stage is Ubuntu 26.04, pinned by one digest; no stage uses a Debian-based image. Go 1.27 from the official go.dev tarball (SHA-256 pinned, `GOTOOLCHAIN=local`) for `pdf`; Rust (stable, pinned) through rustup for `raio-serverd`; Node 24.24.0 with pnpm 10.33.2 for the UI build and the MCP bundle (`installer/build-mcp-runtime.mjs`); JDK 25 with RaioPDF's `engine/vendor.sh` and `engine/build.sh` (`PLATFORM=linux-x64`, `STIRLING_FLAVOR=core`) for `stirling.jar`.
+- **Runtime base:** `ubuntu:26.04` pinned by digest, `apt-get upgrade` at build, `--no-install-recommends`, package lists removed, `/usr/bin/pebble` removed (nothing uses it). It installs only what runs: Python, tini, fontconfig and the DejaVu fonts.
+- **Runtime contents:** Temurin JRE 25 (tarball, SHA-256 pinned); Node 24.24.0 runtime only (no npm); qpdf, Ghostscript and Tesseract with `eng`, built from RaioPDF's pinned sources in a build stage (`installer/assemble-linux-x64.sh --native-ocr-tools`, pins in `installer/PINS.linux-x64.env`); each is one binary that links only glibc, with zlib, libjpeg-turbo, libpng, libtiff and Leptonica linked in. None of the three comes from an Ubuntu package: a packaged Tesseract brings libarchive, libcurl and libxml2, and the image must not carry them. OCRmyPDF 17.8.0 in a Python venv from hash-pinned requirements (RaioPDF's `installer/ocrmypdf-linux-requirements.txt`, rebuilt for Ubuntu's Python 3.14). Typst 0.15.1 (static musl release binary, SHA-256 pinned). RaioPDF's OCR progress wrapper. The built UI, MCP bundle, `stirling.jar`, `raio-serverd`, `pdf`, `formbook/` subset, and `/usr/share/togavsu-pdf/` notices.
+- **Runs as** user 65532, `ENTRYPOINT ["/usr/local/bin/pdf", "serve"]`, port 8080, `tini` (Ubuntu package) as PID 1 so child processes are reaped.
+- **Scan:** Trivy (HIGH, CRITICAL) on the built image: `trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1`. The image has no HIGH or CRITICAL finding, with or without a fixed version, and CI fails on one (`scripts/ci/trivy-high-critical.sh`). A scan never passes by hiding something: no ignore file, no severity override, no "unfixed" filter, and the package database stays in the image. The Togavsu release check runs the same scan on the built digest before anything is signed.
+- **Programs Trivy can't see:** Trivy reads package lists, so it doesn't see a program compiled from source or a library linked into one. Each is built at its newest stable release. Each time a pin in `installer/PINS.linux-x64.env` moves, and before each release, the pinned zlib, libjpeg-turbo, libpng, libtiff, Leptonica, Tesseract, Ghostscript and qpdf are checked against their projects' releases and security pages, and the date goes in the pins file. The image records name, version, source URL, checksum and that date for everything compiled from source in `/usr/share/licenses/togavsu/source-built.txt`.
 
 ## 11. Repository layout
 
 ```
 togavsu-pdf/
   AGENTS.md  README.md  NOTICE  LICENSE (GPL-3.0)  Dockerfile  go.mod
-  docs/PRD.md  docs/SCAN.md  docs/contracts/ (none yet)
+  docs/PRD.md  docs/contracts/
   cmd/pdf/                 serve and package subcommands
   internal/                Go server: auth, core files, workspace, jobs, prefs, packs, proxy, pages
   package/                 togavsu-module.yaml, pending.yaml, migrations/
@@ -197,7 +197,7 @@ Go module path `github.com/CharitonMedia/togavsu-pdf`, pinned to the current Tog
 
 ## 12. CI
 
-`.github/workflows/ci.yml` on GitHub-hosted `ubuntu-latest` (the LawLab runners are registered to the core repository only). Postgres 17 from `mirror.gcr.io/library/postgres:17` to avoid Docker Hub rate limits.
+`.github/workflows/ci.yml` on GitHub-hosted `ubuntu-latest` (the LawLab runners are registered to the core repository only). Postgres 17 from `mirror.gcr.io/library/postgres:17-alpine` to avoid Docker Hub rate limits (it only runs tests; no Debian-based image is used).
 
 - Go: gofmt, go vet, `go test -race -timeout 0 ./...` with the acceptance suite, `togavsu-module check -installable -strict package`, the settings source check.
 - RaioPDF: `pnpm install --frozen-lockfile`, typecheck, Vitest for every package and app (desktop and module builds), help-content build, UI build in `togavsu` mode, MCP bundle build. RaioPDF's own tests keep passing; a test that covered a desktop-only feature is kept for the desktop build, not deleted.
@@ -239,7 +239,7 @@ Sized by the dependency graph. Slice 0 lands first; slices 1 to 5 then run in pa
 1. **Go server:** manifest, migrations (`mod_pdf`: workspace_documents, jobs, prefs, firm_prefs, pack_overrides, firm_packs), `cmd/pdf`, context-token auth, core files open/save/publish, workspace and retention, job queue with SSE, prefs API, packs API, proxy to raio-serverd, module pages, help pages, OpenAPI, acceptance harness.
 2. **raio-serverd:** the Rust HTTP server over `engine-sidecar-core`: path ops, `/local/*`, Stirling lifecycle and proxy, Node one-shot lane for every MCP tool, cancel, NDJSON progress, path jail, token auth; plus the one-shot extension in `raio/apps/mcp`.
 3. **Web host adapter:** section 5 in `raio/apps/ui`, the `togavsu` build mode, storage shim, blob worker, pickers, print-in-new-tab, hidden desktop features, Playwright sandbox harness.
-4. **Image and CI:** section 10 Dockerfile, section 12 workflows, container smoke test, `docs/SCAN.md`, release workflow calling the core's `module-release.yml`.
+4. **Image and CI:** section 10 Dockerfile, section 12 workflows, container smoke test, image scan, release workflow calling the core's `module-release.yml`.
 5. **Packs and templates:** the four new packs with citations, firm-setting merge in `raio/packages/rules` (pure functions the Go server and UI both use through the API), formbook subset wiring, Typst rendering in raio-serverd, the Court template choice in the caption tool.
 6. **Agent API:** section 6 endpoints mapped onto raio-serverd and the Node lane, result mapping to core file ids, OpenAPI and the Agents help page.
 7. **Integration:** full acceptance, browser smoke, image scan, credits check, release drafts.
