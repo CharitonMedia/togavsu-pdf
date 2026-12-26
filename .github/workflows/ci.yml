@@ -228,9 +228,14 @@ jobs:
       # release; findings with no fix yet are listed in docs/SCAN.md. This step reports the
       # fixable ones on every run and fails on any in a Java library (the Stirling-PDF JAR,
       # whose versions raio/engine/dependency-overrides.gradle sets); the others warn, and
-      # the release gate for them is docs/SCAN.md's count being zero.
+      # the release gate for them is docs/SCAN.md's count being zero. A CRITICAL finding
+      # fails the job whether or not a fixed version exists (scripts/ci/trivy-critical.sh).
       - name: Trivy (fixable HIGH and CRITICAL; fails on Java libraries)
         run: bash scripts/ci/trivy-fixable.sh claude-pdf-base:ci
+      # The marketplace rejects an image with any CRITICAL finding, fixed version or not.
+      - name: Trivy (fails on any CRITICAL, with or without a fix)
+        if: ${{ !cancelled() }}
+        run: bash scripts/ci/trivy-critical.sh claude-pdf-base:ci
       - name: Build the module image
         if: needs.parts.outputs.all == 'true'
         run: docker buildx build --progress=plain --load -t claude-pdf-module:ci .
@@ -247,3 +252,6 @@ jobs:
       - name: Trivy on the module image (fixable HIGH and CRITICAL; fails on Java libraries)
         if: needs.parts.outputs.all == 'true'
         run: bash scripts/ci/trivy-fixable.sh claude-pdf-module:ci
+      - name: Trivy on the module image (fails on any CRITICAL, with or without a fix)
+        if: ${{ !cancelled() && needs.parts.outputs.all == 'true' }}
+        run: bash scripts/ci/trivy-critical.sh claude-pdf-module:ci

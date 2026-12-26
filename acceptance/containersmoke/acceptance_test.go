@@ -632,11 +632,12 @@ func TestMODPDF18_ContainerSecurityIdleStopAndTrivy(t *testing.T) {
 // --- helpers for real-engine acceptance tests ---
 
 // rasterizePDF renders src into an image-only PDF using Ghostscript inside the already
-// running module container (UID 65532, scratch files under /tmp/claude-pdf-*).
+// running module container (UID 65532, scratch files under /tmp/claude-pdf-*). It calls the
+// payload's Ghostscript by path: the image has no gs on PATH.
 func rasterizePDF(t *testing.T, containerName string, src []byte) []byte {
 	t.Helper()
 	cmd := exec.Command("docker", "exec", "-i", containerName, "sh", "-eu", "-c",
-		`in=$(mktemp /tmp/claude-pdf-in-XXXXXX.pdf); out=$(mktemp /tmp/claude-pdf-out-XXXXXX.pdf); trap 'rm -f "$in" "$out"' EXIT; cat > "$in"; gs -q -dBATCH -dNOPAUSE -sDEVICE=pdfimage8 -r200 -sOutputFile="$out" "$in"; cat "$out"`)
+		`in=$(mktemp /tmp/claude-pdf-in-XXXXXX.pdf); out=$(mktemp /tmp/claude-pdf-out-XXXXXX.pdf); trap 'rm -f "$in" "$out"' EXIT; cat > "$in"; /usr/lib/togavsu-pdf/payload/ocr/gs/bin/gs -q -dBATCH -dNOPAUSE -sDEVICE=pdfimage8 -r200 -sOutputFile="$out" "$in"; cat "$out"`)
 	cmd.Stdin = bytes.NewReader(src)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

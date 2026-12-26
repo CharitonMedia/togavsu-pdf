@@ -3,8 +3,9 @@
 //! Finding the bundled programs. The payload layout is engine-sidecar-core's
 //! (`runtime::find_payload_tool`), plus `typst/` for formbook rendering. When a
 //! program is not in the payload, the `RAIOPDF_ENGINE_*` overrides the core
-//! already honors are used, then `PATH` (so an image that installs qpdf,
-//! Ghostscript or OCRmyPDF from Debian packages works without a copy).
+//! already honors are used, then `PATH`. The module image carries qpdf,
+//! Ghostscript and Tesseract in the payload, built from RaioPDF's pinned
+//! sources, and has none of them on `PATH`.
 
 use engine_sidecar_core::{
     path_ops::PathOpsToolchain,

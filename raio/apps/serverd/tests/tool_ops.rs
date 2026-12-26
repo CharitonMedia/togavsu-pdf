@@ -139,7 +139,7 @@ fn qpdf_ops_write_verified_outputs_into_output_dir() {
     );
     assert_eq!(result(&insert)["pageCount"], 6);
 
-    // RaioPDF pins qpdf 12.3.2; scrub_metadata uses --remove-metadata, which
+    // RaioPDF pins qpdf 12.3.2 or later; scrub_metadata uses --remove-metadata, which
     // older qpdf releases lack.
     let mut qpdf_ops = vec![
         ("repair", "repaired"),

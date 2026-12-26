@@ -3,7 +3,9 @@
 # every bundled tool's version, and a real OCR run through the payload's OCRmyPDF launcher
 # and RaioPDF's OCR progress wrapper (OCRmyPDF checks the tesseract, Ghostscript and
 # pikepdf/qpdf versions it finds before it does any work, so a pass here is OCRmyPDF 17.8.0
-# accepting Debian's tools). Runs the image the way the supervisor runs a module: user
+# accepting the source-built tools). It also checks that Ghostscript, qpdf and Tesseract are
+# the payload's own source-built binaries at the versions SOURCE.md names, and that libxml2,
+# libarchive and libcurl are not in the image. Runs the image the way the supervisor runs a module: user
 # 65532, every capability dropped, no-new-privileges, and no network.
 #
 #   scripts/ci/image-tools-check.sh <image> [expected-commit] [expected-tag]
@@ -45,7 +47,19 @@ if [ -n "$2" ]; then
   grep -Fxq -- "- Tag: $2" "$d/SOURCE.md" || fail "SOURCE.md does not name the expected tag"
 fi
 grep -q 'Ghostscript is licensed under the GNU Affero' "$d/SOURCE.md" || fail "SOURCE.md has no Ghostscript source offer"
-grep -q '| ghostscript |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
+grep -q '^| tini |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Debian packages"
+for row in Ghostscript qpdf Tesseract 'tessdata_fast English language data' 'Leptonica (in Tesseract)' 'libpng (in Tesseract)' \
+  'libtiff (in Tesseract)' 'libjpeg-turbo (in Tesseract and qpdf)' 'zlib (in Tesseract and qpdf)'; do
+  grep -Eq "^\| $(printf '%s' "$row" | sed 's/[()]/\\&/g') \| [0-9][0-9.]* \| [^|]+ \| https://[^ |]+ \| [0-9a-f]{64} \|$" "$d/SOURCE.md" \
+    || fail "SOURCE.md does not list $row with its version, source archive and SHA-256"
+done
+for f in ghostscript/LICENSE ghostscript/COPYING ghostscript/bundled/freetype/FTL.TXT ghostscript/bundled/openjpeg/LICENSE \
+  ghostscript/bundled/jbig2dec/LICENSE ghostscript/bundled/lcms2mt/COPYING ghostscript/bundled/jpeg/README \
+  ghostscript/bundled/libpng/LICENSE ghostscript/bundled/tiff/LICENSE.md ghostscript/bundled/zlib/LICENSE \
+  qpdf/LICENSE.txt qpdf/NOTICE.md tesseract/LICENSE leptonica/leptonica-license.txt libpng/LICENSE libtiff/LICENSE.md \
+  libjpeg-turbo/LICENSE.md libjpeg-turbo/README.ijg zlib/LICENSE gcc-runtime/copyright; do
+  [ -s "$d/licenses/ocr-tools/$f" ] || fail "$d/licenses/ocr-tools/$f is missing or empty"
+done
 grep -q '| ocrmypdf | 17.8.0 |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Python packages"
 grep -q 'The Typst package cmarker 0.1.10 (' "$d/SOURCE.md" || fail "SOURCE.md does not list the cmarker Typst package"
 
@@ -56,9 +70,35 @@ v=$("$P/mcp/node/bin/node" --version); echo "node: $v"; want "$v" '^v24\.18\.0$'
 v=$("$P/typst/typst" --version); echo "typst: $v"; want "$v" '^typst 0\.15\.1( |$)' "Typst"
 [ -f "$P/typst/packages/preview/cmarker/0.1.10/plugin.wasm" ] || fail "the cmarker Typst package formbook imports is missing"
 v=$("$P/ocr/ocrmypdf" --version 2>&1); echo "ocrmypdf: $v"; want "$v" '^17\.8\.0$' "OCRmyPDF"
-echo "gs: $("$P/ocr/gs/bin/gs" --version)"
-echo "qpdf: $("$P/ocr/qpdf/bin/qpdf" --version | head -1)"
-echo "tesseract: $("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | head -1)"
+# Ghostscript, qpdf and Tesseract: the payload's own files, at the versions SOURCE.md names
+# (which the image build took from raio/installer/PINS.linux-x64.env).
+pinned() { sed -n "s/^| $1 | \([0-9][0-9.]*\) | .*/\1/p" "$d/SOURCE.md"; }
+v=$("$P/ocr/gs/bin/gs" --version); echo "gs: $v"
+[ -n "$v" ] && [ "$v" = "$(pinned Ghostscript)" ] || fail "gs is '$v'; SOURCE.md names Ghostscript '$(pinned Ghostscript)'"
+v=$("$P/ocr/qpdf/bin/qpdf" --version | sed -n '1s/^qpdf version //p'); echo "qpdf: $v"
+[ -n "$v" ] && [ "$v" = "$(pinned qpdf)" ] || fail "qpdf is '$v'; SOURCE.md names qpdf '$(pinned qpdf)'"
+v=$("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | sed -n '1s/^tesseract //p'); echo "tesseract: $v"
+[ -n "$v" ] && [ "$v" = "$(pinned Tesseract)" ] || fail "tesseract is '$v'; SOURCE.md names Tesseract '$(pinned Tesseract)'"
+[ "$v" != "5.4.0" ] || fail "Tesseract 5.4.0 is the release OCRmyPDF refuses"
+"$P/ocr/tesseract/bin/tesseract" --version 2>&1 | grep -Ei 'libarchive|libcurl' && fail "tesseract was built with libarchive or libcurl"
+for tool in ocr/gs/bin/gs ocr/qpdf/bin/qpdf ocr/tesseract/bin/tesseract; do
+  if [ -L "$P/$tool" ] || [ ! -f "$P/$tool" ]; then fail "$tool is not a regular file in the payload"; fi
+  # Only glibc's own libraries: nothing a Debian package would have to supply.
+  needed=$(ldd "$P/$tool" | awk '{print $1}' | grep -Ev '^(linux-vdso\.so\.1|libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|libgcc_s\.so\.1|/lib64/ld-linux-x86-64\.so\.2)$' || true)
+  [ -z "$needed" ] || fail "$tool needs shared libraries outside glibc: $needed"
+done
+for tool in gs qpdf tesseract; do
+  if command -v "$tool" >/dev/null 2>&1; then fail "$tool is on PATH outside the payload ($(command -v "$tool"))"; fi
+done
+[ ! -e /usr/share/ghostscript ] && [ ! -e /usr/share/tesseract-ocr ] || fail "Debian's Ghostscript or Tesseract folder is in the image"
+echo "== libxml2, libarchive and libcurl are gone"
+# Outside the OCRmyPDF venv: its lxml wheel has its own libxml2 linked in, which is not the
+# Debian library and is reported below (docs/SCAN.md).
+found=$(find / -xdev -path "$P/ocr/python" -prune -o \( -name 'libxml2*' -o -name 'libarchive*' -o -name 'libcurl*' \) -print 2>/dev/null || true)
+[ -z "$found" ] || fail "the image carries: $found"
+"$P/ocr/python/bin/python3" -I -B -c 'from lxml import etree; print("libxml2 inside the lxml wheel:", ".".join(map(str, etree.LIBXML_VERSION)))'
+found=$(grep -E '^\| (libxml2|libarchive|libcurl)' "$d/SOURCE.md" || true)
+[ -z "$found" ] || fail "SOURCE.md lists a Debian package: $found"
 TESSDATA_PREFIX="$P/ocr/tesseract/share/tessdata" "$P/ocr/tesseract/bin/tesseract" --list-langs 2>&1 | grep -qx eng || fail "tesseract has no eng language data"
 [ -f "$P/engine/stirling.jar" ] || fail "stirling.jar is missing"
 [ -s "$P/rules/data/packs.manifest.json" ] && [ -s "$P/rules/data/missouri-efiling.json" ] || fail "the bundled court packs are missing from $P/rules/data"

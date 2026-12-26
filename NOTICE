@@ -26,6 +26,13 @@ What we changed
              A failed initial read releases its claim.
   raio/installer/ and raio/scripts/  The packaging and release tests accept native
              path separators and checkout line endings.
+  raio/installer/assemble-linux-x64.sh  New mode --native-ocr-tools: builds only
+             Ghostscript, qpdf and Tesseract with the script's own build functions and its
+             self-contained binary check. The module image build uses it.
+  raio/installer/PINS.linux-x64.env  The Linux pins moved to releases with the published
+             security fixes: Tesseract 5.5.6, Leptonica 1.87.0, libpng 1.6.59, libtiff 4.7.2,
+             libjpeg-turbo 3.2.2, zlib 1.4, Ghostscript 10.08.1, qpdf 12.4.4. The macOS pins
+             are unchanged.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in

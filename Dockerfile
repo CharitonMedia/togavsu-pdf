@@ -8,6 +8,7 @@
 #   runtime       (default, last stage) the module image the core's module-release.yml builds
 #   runtime-base  everything except the Go server, raio-serverd and the module UI build;
 #                 scanned and tool-checked on its own while those slices land
+#   ocr-tools-build  Ghostscript, qpdf and Tesseract built from RaioPDF's pinned sources
 #   engine-check  runs RaioPDF's engine/verify-live.sh against the runtime JRE and stirling.jar
 #   serverd-test  runtime-base plus Rust and raio-serverd's compiled tests, for CI's
 #                 serverd-payload job (scripts/ci/serverd-payload-tests.sh)
@@ -20,7 +21,9 @@
 # Gradle and pnpm fetch their own dependencies: Stirling's from Maven Central at the
 # pinned Stirling commit (engine/vendor.sh refuses any other commit), RaioPDF's from npm
 # through pnpm-lock.yaml (integrity hashes, --frozen-lockfile). OCRmyPDF's wheels install
-# with pip --require-hashes (scripts/image/ocrmypdf-requirements.txt).
+# with pip --require-hashes (scripts/image/ocrmypdf-requirements.txt). Ghostscript, qpdf,
+# Tesseract and the libraries linked into them are built from the source archives pinned by
+# URL and SHA-256 in raio/installer/PINS.linux-x64.env.
 
 # debian:trixie-slim, Debian 13.
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
@@ -227,15 +230,63 @@ RUN python3 -m venv "$PAYLOAD/ocr/python" \
  && "$PAYLOAD/ocr/python/bin/python3" -B -c 'import ocrmypdf; print("ocrmypdf", ocrmypdf.__version__)'
 
 # --------------------------------------------------------------------------------------
+# Ghostscript, qpdf and Tesseract (with eng), built from RaioPDF's pinned sources by
+# RaioPDF's own assembler: `assemble-linux-x64.sh --native-ocr-tools` runs its
+# build_ghostscript, build_qpdf, build_tesseract and stage_native_ocr_tools with the pins
+# in PINS.linux-x64.env, and its check that each binary needs only glibc's own libraries.
+# Tesseract is built --without-archive --without-curl, so libarchive, libxml2 and libcurl
+# never reach the image (Debian's tesseract-ocr package brought all three). Debian packages
+# here are build tools only; nothing from them is linked in.
+#
+# The stage also collects each source archive's license files for the image
+# (/usr/share/togavsu-pdf/licenses/ocr-tools/), Ghostscript's own copies of the libraries
+# it builds in included, and the notice for GCC's libstdc++ and libgcc, which the script
+# links into Tesseract and qpdf.
+# --------------------------------------------------------------------------------------
+FROM ${DEBIAN_IMAGE} AS ocr-tools-build
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      autoconf automake binutils ca-certificates cmake curl file g++ gcc libc6-dev libtool make nasm pkg-config xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src/raio
+COPY raio/installer/assemble-linux-x64.sh raio/installer/PINS.linux-x64.env installer/
+RUN RAIOPDF_PAYLOAD_DIR=/out/payload RAIOPDF_PAYLOAD_CACHE=/build bash installer/assemble-linux-x64.sh --native-ocr-tools \
+ && L=/out/licenses && W=/build/work \
+ && mkdir -p $L/ghostscript/bundled $L/qpdf $L/tesseract $L/leptonica $L/libpng $L/libtiff $L/libjpeg-turbo $L/zlib \
+ && cp $W/gs/*/LICENSE $W/gs/*/doc/COPYING $L/ghostscript/ \
+ && for lib in brotli extract freetype jbig2dec lcms2mt libpng openjpeg tiff zlib; do \
+      mkdir $L/ghostscript/bundled/$lib; \
+      for f in LICENSE LICENSE.TXT LICENSE.md COPYING docs/FTL.TXT; do \
+        if [ -f $W/gs/*/$lib/$f ]; then cp $W/gs/*/$lib/$f $L/ghostscript/bundled/$lib/; fi; \
+      done; \
+      [ -n "$(ls $L/ghostscript/bundled/$lib)" ] || { echo "no license file found for Ghostscript's $lib" >&2; exit 1; }; \
+    done \
+ && mkdir $L/ghostscript/bundled/jpeg && cp $W/gs/*/jpeg/README $L/ghostscript/bundled/jpeg/ \
+ && cp $W/qpdf/*/LICENSE.txt $W/qpdf/*/NOTICE.md $L/qpdf/ \
+ && cp $W/tess/*/LICENSE $L/tesseract/ \
+ && cp $W/lept/*/leptonica-license.txt $L/leptonica/ \
+ && cp $W/png/*/LICENSE $L/libpng/ \
+ && cp $W/tiff/*/LICENSE.md $L/libtiff/ \
+ && cp $W/jpeg/*/LICENSE.md $W/jpeg/*/README.ijg $L/libjpeg-turbo/ \
+ && cp $W/zlib/*/LICENSE $L/zlib/ \
+ && mkdir $L/gcc-runtime \
+ && cp -L "$(ls /usr/share/doc/gcc-*-base/copyright /usr/share/doc/libstdc++6/copyright 2>/dev/null | head -n 1)" $L/gcc-runtime/copyright \
+ && grep -qi 'runtime library exception' $L/gcc-runtime/copyright \
+ && strip /out/payload/ocr/gs/bin/gs /out/payload/ocr/qpdf/bin/qpdf /out/payload/ocr/tesseract/bin/tesseract \
+ && /out/payload/ocr/gs/bin/gs --version \
+ && /out/payload/ocr/qpdf/bin/qpdf --version \
+ && TESSDATA_PREFIX=/out/payload/ocr/tesseract/share/tessdata /out/payload/ocr/tesseract/bin/tesseract --list-langs \
+ && rm -rf /build
+
+# --------------------------------------------------------------------------------------
 # Runtime base: Debian 13 with every runtime tool and the RaioPDF payload.
 #
-# qpdf, Ghostscript and Tesseract come from Debian 13 (trixie): qpdf 12.2.0, Ghostscript
-# 10.05.1 and Tesseract 5.5.0 on Dec 18 2026. OCRmyPDF 17.8.0's own version checks accept
-# all three: it checks the tesseract and gs it finds before doing any work, and
+# qpdf, Ghostscript and Tesseract are the ocr-tools-build stage's binaries, not Debian
+# packages. OCRmyPDF 17.8.0 checks the tesseract and gs it finds before doing any work, and
 # scripts/ci/image-tools-check.sh runs it (default PDF/A output through Ghostscript, and
-# RaioPDF's OCR progress wrapper) on a scanned page in this image; both passed on LawLab
-# on Dec 18 2026. So they are not built from RaioPDF's pinned sources. CI runs the same
-# check on every build, so a Debian update that trips OCRmyPDF's gates fails there.
+# RaioPDF's OCR progress wrapper) on a scanned page in this image on every build, so a pin
+# that trips OCRmyPDF's gates fails there.
 # --------------------------------------------------------------------------------------
 FROM ${DEBIAN_IMAGE} AS runtime-base
 ARG PAYLOAD
@@ -243,14 +294,14 @@ SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ghostscript qpdf tesseract-ocr tesseract-ocr-eng python3 tini fontconfig fonts-dejavu-core \
+      python3 tini fontconfig fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb \
  && groupadd -g 65532 togavsu \
  && useradd -u 65532 -g 65532 -d /nonexistent -M -s /usr/sbin/nologin togavsu \
  && install -d -o 65532 -g 65532 -m 0750 /var/lib/togavsu-pdf
 
 # The engine-sidecar-core payload layout (raio/installer/assemble-linux-x64.sh,
-# raio/crates/engine-sidecar-core/src/runtime.rs), with Debian's OCR tools linked in.
+# raio/crates/engine-sidecar-core/src/runtime.rs), with the source-built OCR tools.
 COPY --from=fetch /opt/jre ${PAYLOAD}/jre
 COPY --from=stirling-build /out/stirling.jar /out/stirling.jar.source ${PAYLOAD}/engine/
 COPY --from=mcp-build /out/payload/mcp ${PAYLOAD}/mcp
@@ -259,22 +310,30 @@ COPY --from=fetch /opt/node/LICENSE ${PAYLOAD}/mcp/node/LICENSE
 COPY --from=ocr-venv ${PAYLOAD}/ocr/python ${PAYLOAD}/ocr/python
 COPY raio/installer/ocr/raiopdf_ocr_progress.py raio/installer/ocr/raiopdf_ocr_progress_plugin.py ${PAYLOAD}/ocr/
 COPY scripts/image/ocrmypdf scripts/image/raiopdf-ocr-progress ${PAYLOAD}/ocr/
+COPY --from=ocr-tools-build /out/payload/ocr/gs ${PAYLOAD}/ocr/gs
+COPY --from=ocr-tools-build /out/payload/ocr/qpdf ${PAYLOAD}/ocr/qpdf
+COPY --from=ocr-tools-build /out/payload/ocr/tesseract ${PAYLOAD}/ocr/tesseract
 COPY --from=fetch /opt/typst ${PAYLOAD}/typst
 COPY formbook/ ${PAYLOAD}/formbook/
 # RaioPDF's bundled court packs and packs.manifest.json: pdf serve reads them from here
 # (rules/data in the payload) and checks each pack against the manifest before serving it.
 COPY raio/packages/rules/data/ ${PAYLOAD}/rules/data/
-RUN gsdir=$(ls -d /usr/share/ghostscript/[0-9]*) \
- && test -f "$gsdir/lib/PDFA_def.ps" && test -f "$gsdir/iccprofiles/srgb.icc" \
- && mkdir -p "$PAYLOAD/ocr/gs/bin" "$PAYLOAD/ocr/gs/lib" "$PAYLOAD/ocr/gs/iccprofiles" \
-      "$PAYLOAD/ocr/qpdf/bin" "$PAYLOAD/ocr/tesseract/bin" "$PAYLOAD/ocr/tesseract/share" \
- && ln -s /usr/bin/gs "$PAYLOAD/ocr/gs/bin/gs" \
- && ln -s "$gsdir/lib/PDFA_def.ps" "$PAYLOAD/ocr/gs/lib/PDFA_def.ps" \
- && ln -s "$gsdir/iccprofiles/srgb.icc" "$PAYLOAD/ocr/gs/iccprofiles/srgb.icc" \
- && ln -s /usr/bin/qpdf "$PAYLOAD/ocr/qpdf/bin/qpdf" \
- && ln -s /usr/bin/tesseract "$PAYLOAD/ocr/tesseract/bin/tesseract" \
- && ln -s "$(dirname "$(ls /usr/share/tesseract-ocr/*/tessdata/eng.traineddata)")" "$PAYLOAD/ocr/tesseract/share/tessdata" \
- && chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
+# The OCR tools are real files in the payload, and no copy of them is on PATH: a caller
+# that still reached for /usr/bin/gs, qpdf or tesseract fails instead of finding Debian's.
+# libxml2, libarchive and libcurl came only with Debian's Tesseract; the build stops if a
+# package brings any of them back.
+RUN chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
+ && for f in ocr/gs/bin/gs ocr/qpdf/bin/qpdf ocr/tesseract/bin/tesseract ocr/gs/lib/PDFA_def.ps \
+      ocr/gs/iccprofiles/srgb.icc ocr/tesseract/share/tessdata/eng.traineddata; do \
+      if [ -L "$PAYLOAD/$f" ] || [ ! -f "$PAYLOAD/$f" ]; then echo "payload $f is not a regular file" >&2; exit 1; fi; \
+    done \
+ && [ -z "$(find "$PAYLOAD/ocr/gs" "$PAYLOAD/ocr/qpdf" "$PAYLOAD/ocr/tesseract" -type l)" ] \
+ && for tool in gs qpdf tesseract; do \
+      if command -v "$tool" >/dev/null 2>&1; then echo "$tool is on PATH outside the payload" >&2; exit 1; fi; \
+    done \
+ && if dpkg-query -W -f='${Package}\n' | grep -E '^(libxml2|libarchive|libcurl)'; then \
+      echo "a Debian package brought libxml2, libarchive or libcurl into the image" >&2; exit 1; \
+    fi \
  && for f in jre/bin/java engine/stirling.jar mcp/app/index.mjs mcp/node/bin/node ocr/ocrmypdf \
       ocr/raiopdf-ocr-progress ocr/python/bin/python3 ocr/tesseract/bin/tesseract \
       ocr/tesseract/share/tessdata/eng.traineddata ocr/tesseract/share/tessdata/configs/hocr \
@@ -291,15 +350,19 @@ COPY raio/licenses/ /usr/share/togavsu-pdf/licenses/raiopdf/
 COPY raio/LICENSE /usr/share/togavsu-pdf/licenses/raiopdf/LICENSE
 COPY raio/installer/RAIOPDF-LICENSE-NOTICES.txt /usr/share/togavsu-pdf/RAIOPDF-LICENSE-NOTICES.txt
 COPY formbook/LICENSE /usr/share/togavsu-pdf/licenses/formbook/LICENSE
+COPY --from=ocr-tools-build /out/licenses /usr/share/togavsu-pdf/licenses/ocr-tools
 COPY scripts/image/write-source-md.sh /usr/lib/togavsu-pdf/write-source-md.sh
+# The pins the OCR tools were built from: write-source-md.sh takes their versions, source
+# URLs and SHA-256 values from it.
+COPY raio/installer/PINS.linux-x64.env /usr/lib/togavsu-pdf/PINS.linux-x64.env
 COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
 RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
  && cp "$PAYLOAD/typst/LICENSE" /usr/share/togavsu-pdf/licenses/typst-LICENSE \
  && cp "$PAYLOAD/typst/NOTICE" /usr/share/togavsu-pdf/licenses/typst-NOTICE \
  && cp "$PAYLOAD/typst/packages/preview/cmarker/0.1.10/LICENSE" /usr/share/togavsu-pdf/licenses/cmarker-LICENSE \
  && cp "$PAYLOAD/jre/NOTICE" /usr/share/togavsu-pdf/licenses/temurin-NOTICE \
- && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" > /usr/share/togavsu-pdf/SOURCE.md \
- && rm /usr/lib/togavsu-pdf/write-source-md.sh
+ && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" /usr/lib/togavsu-pdf/PINS.linux-x64.env > /usr/share/togavsu-pdf/SOURCE.md \
+ && rm /usr/lib/togavsu-pdf/write-source-md.sh /usr/lib/togavsu-pdf/PINS.linux-x64.env
 
 # GLIBC_TUNABLES is not set here: raio-serverd sets glibc.rtld.execstack=2 for the
 # engine JVM alone (engine-sidecar-core's linux_engine_glibc_tunables).
@@ -344,9 +407,11 @@ COPY --from=rust-toolchain --chown=65532:65532 /usr/local/rustup /usr/local/rust
 COPY --from=rust-toolchain --chown=65532:65532 /usr/local/cargo /usr/local/cargo
 COPY --chown=65532:65532 raio/ /src/raio/
 COPY --chown=65532:65532 formbook/ /src/formbook/
+# The tests build their fixtures with qpdf and gs by name, so this stage (and only this
+# stage) puts the payload's source-built tools on PATH; the module image has none there.
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
-    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PAYLOAD}/ocr/qpdf/bin:${PAYLOAD}/ocr/gs/bin:${PAYLOAD}/ocr/tesseract/bin \
     RAIO_SERVERD_TEST_STRICT=1 \
     RAIO_SERVERD_TEST_PAYLOAD=${PAYLOAD} \
     RAIO_SERVERD_TEST_ENGINE_PAYLOAD=${PAYLOAD} \
