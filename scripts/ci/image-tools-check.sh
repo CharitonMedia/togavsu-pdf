@@ -93,10 +93,12 @@ done
 [ ! -e /usr/share/ghostscript ] && [ ! -e /usr/share/tesseract-ocr ] || fail "Debian's Ghostscript or Tesseract folder is in the image"
 echo "== libxml2, libarchive and libcurl are gone"
 # Outside the OCRmyPDF venv: its lxml wheel has its own libxml2 linked in, which is not the
-# Debian library and is reported below (docs/SCAN.md).
+# Debian library. lxml 6.2.0 and later build it with backported security fixes and still
+# report the unpatched version number, so the check is on lxml's version (docs/SCAN.md).
 found=$(find / -xdev -path "$P/ocr/python" -prune -o \( -name 'libxml2*' -o -name 'libarchive*' -o -name 'libcurl*' \) -print 2>/dev/null || true)
 [ -z "$found" ] || fail "the image carries: $found"
-"$P/ocr/python/bin/python3" -I -B -c 'from lxml import etree; print("libxml2 inside the lxml wheel:", ".".join(map(str, etree.LIBXML_VERSION)))'
+"$P/ocr/python/bin/python3" -I -B -c 'from lxml import etree; print("lxml:", ".".join(map(str, etree.LXML_VERSION[:3])), "with libxml2", ".".join(map(str, etree.LIBXML_VERSION)), "inside the wheel"); assert etree.LXML_VERSION[:3] >= (6, 2, 0)' \
+  || fail "lxml is older than 6.2.0, the first release whose wheels have the libxml2 security fixes"
 found=$(grep -E '^\| (libxml2|libarchive|libcurl)' "$d/SOURCE.md" || true)
 [ -z "$found" ] || fail "SOURCE.md lists a Debian package: $found"
 TESSDATA_PREFIX="$P/ocr/tesseract/share/tessdata" "$P/ocr/tesseract/bin/tesseract" --list-langs 2>&1 | grep -qx eng || fail "tesseract has no eng language data"
