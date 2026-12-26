@@ -65,8 +65,8 @@ grep -q '^## Ubuntu packages$' "$d/SOURCE.md" || fail "SOURCE.md has no Ubuntu p
 grep -q 'Installed from Ubuntu 26.04 (' "$d/SOURCE.md" || fail "SOURCE.md does not name Ubuntu 26.04"
 grep -Eq '^## Debian packages|Debian 1[0-9]|deb\.debian\.org' "$d/SOURCE.md" && fail "SOURCE.md still describes a Debian image"
 grep -q '^| tini |' "$d/SOURCE.md" || fail "SOURCE.md does not list the Ubuntu packages"
-for row in Ghostscript qpdf Tesseract 'tessdata_fast English language data' 'Leptonica (in Tesseract)' 'libpng (in Tesseract)' \
-  'libtiff (in Tesseract)' 'libjpeg-turbo (in Tesseract and qpdf)' 'zlib (in Tesseract and qpdf)'; do
+for row in Ghostscript qpdf Tesseract 'tessdata_fast English language data' 'Leptonica (in Tesseract)' 'libpng (in Tesseract and Ghostscript)' \
+  'libtiff (in Tesseract and Ghostscript)' 'libjpeg-turbo (in Tesseract and qpdf)' 'zlib (in Tesseract, qpdf and Ghostscript)'; do
   grep -Eq "^\| $(printf '%s' "$row" | sed 's/[()]/\\&/g') \| [0-9][0-9.]* \| [^|]+ \| https://[^ |]+ \| [0-9a-f]{64} \|$" "$d/SOURCE.md" \
     || fail "SOURCE.md does not list $row with its version, source archive and SHA-256"
 done
@@ -85,8 +85,8 @@ echo "== source-built list"
 # the date it was last checked. Each row must agree with SOURCE.md's table.
 sb=/usr/share/licenses/togavsu/source-built.txt
 [ -s "$sb" ] || fail "$sb is missing or empty"
-for row in Ghostscript qpdf Tesseract 'Leptonica (in Tesseract)' 'libpng (in Tesseract)' \
-  'libtiff (in Tesseract)' 'libjpeg-turbo (in Tesseract and qpdf)' 'zlib (in Tesseract and qpdf)'; do
+for row in Ghostscript qpdf Tesseract 'Leptonica (in Tesseract)' 'libpng (in Tesseract and Ghostscript)' \
+  'libtiff (in Tesseract and Ghostscript)' 'libjpeg-turbo (in Tesseract and qpdf)' 'zlib (in Tesseract, qpdf and Ghostscript)'; do
   pat=$(printf '%s' "$row" | sed 's/[()]/\\&/g')
   line=$(grep -E "^$pat \| [0-9][0-9.]* \| https://[^ |]+ \| sha256:[0-9a-f]{64} \| [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$sb" || true)
   [ -n "$line" ] || fail "$sb does not list $row with its version, source URL, SHA-256 and date checked"
@@ -95,6 +95,13 @@ for row in Ghostscript qpdf Tesseract 'Leptonica (in Tesseract)' 'libpng (in Tes
   grep -Eq "^\| $pat \| $(printf '%s' "$ver" | sed 's/[.]/\\./g') \| .* \| $sum \|$" "$d/SOURCE.md" \
     || fail "$sb and SOURCE.md disagree on $row"
 done
+# The libraries Ghostscript builds from its own archive, and the two OpenJPEG patches.
+for row in 'FreeType' 'OpenJPEG' 'jbig2dec' 'Little CMS lcms2mt' 'IJG JPEG library'; do
+  grep -Eq "^$row \(in Ghostscript, from the Ghostscript archive[^|]*\) \| [0-9][0-9a-z.]* \| https://[^ |]+ \| sha256:[0-9a-f]{64} \| [0-9]{4}-[0-9]{2}-[0-9]{2}$" "$sb" \
+    || fail "$sb does not list Ghostscript's $row"
+done
+[ "$(grep -Ec '^OpenJPEG patch openjpeg-[0-9a-f]{8}-[a-z0-9-]+\.patch \| upstream commit \| https://github\.com/uclouvain/openjpeg/commit/[0-9a-f]{40}\.patch \| sha256:[0-9a-f]{64} \| [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$sb")" -eq 2 ] \
+  || fail "$sb does not list the two OpenJPEG patches"
 grep -Eq '^Stirling-PDF \(stirling\.jar\) \| v[0-9][0-9.]* \| https://github\.com/Stirling-Tools/Stirling-PDF/tree/[0-9a-f]{40} \| git:[0-9a-f]{40} \| [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$sb" \
   || fail "$sb does not list Stirling-PDF"
 grep -Eq '^raio-serverd, .* \| [^|]+ \| https://github\.com/CharitonMedia/togavsu-pdf/tree/[0-9a-f]{40} \| git:[0-9a-f]{40} \| [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$sb" \
@@ -124,6 +131,18 @@ v=$("$P/ocr/qpdf/bin/qpdf" --version | sed -n '1s/^qpdf version //p'); echo "qpd
 [ -n "$v" ] && [ "$v" = "$(pinned qpdf)" ] || fail "qpdf is '$v'; SOURCE.md names qpdf '$(pinned qpdf)'"
 v=$("$P/ocr/tesseract/bin/tesseract" --version 2>&1 | sed -n '1s/^tesseract //p'); echo "tesseract: $v"
 [ -n "$v" ] && [ "$v" = "$(pinned Tesseract)" ] || fail "tesseract is '$v'; SOURCE.md names Tesseract '$(pinned Tesseract)'"
+# Ghostscript is built against the pinned zlib, libpng and libtiff: the binary carries their
+# version strings, and no other version of them.
+gs_has_only() {
+  found=$(grep -a -o -E -- "$2" "$P/ocr/gs/bin/gs" | sort -u)
+  want_v=$(sed -n "s/^$1 ([^|]*) | \([0-9][0-9.]*\) | .*/\1/p" "$sb")
+  [ -n "$want_v" ] || fail "$sb names no version for $1"
+  [ "$found" = "$(printf "$3" "$want_v")" ] || fail "gs should carry only $1 $want_v, found: ${found:-nothing}"
+  echo "gs is built with $1 $want_v"
+}
+gs_has_only zlib ' deflate [0-9][0-9.]* Copyright' ' deflate %s Copyright'
+gs_has_only libpng ' libpng version [0-9][0-9.]*' ' libpng version %s'
+gs_has_only libtiff 'LIBTIFF, Version [0-9][0-9.]*' 'LIBTIFF, Version %s'
 [ "$v" != "5.4.0" ] || fail "Tesseract 5.4.0 is the release OCRmyPDF refuses"
 "$P/ocr/tesseract/bin/tesseract" --version 2>&1 | grep -Ei 'libarchive|libcurl' && fail "tesseract was built with libarchive or libcurl"
 for tool in ocr/gs/bin/gs ocr/qpdf/bin/qpdf ocr/tesseract/bin/tesseract; do

@@ -20,6 +20,8 @@ pins=$2
 source_built=$3
 . /usr/lib/togavsu-pdf/build-info.env
 . "$pins"
+# The versions of the libraries Ghostscript built from its own source archive.
+. /usr/lib/togavsu-pdf/gs-bundled.env
 # The base system this image is built on. The package table below is for Ubuntu.
 . /etc/os-release
 [ "${ID:-}" = ubuntu ] || { echo "write-source-md: the image is ${ID:-unknown}, not Ubuntu" >&2; exit 1; }
@@ -32,7 +34,10 @@ for pin in SOURCE_PINS_CHECKED GHOSTSCRIPT_VERSION GHOSTSCRIPT_SOURCE_URL GHOSTS
   LIBPNG_VERSION LIBPNG_SOURCE_URL LIBPNG_SOURCE_SHA256 \
   LIBTIFF_VERSION LIBTIFF_SOURCE_URL LIBTIFF_SOURCE_SHA256 \
   LIBJPEG_TURBO_VERSION LIBJPEG_TURBO_SOURCE_URL LIBJPEG_TURBO_SOURCE_SHA256 \
-  ZLIB_VERSION ZLIB_SOURCE_URL ZLIB_SOURCE_SHA256; do
+  ZLIB_VERSION ZLIB_SOURCE_URL ZLIB_SOURCE_SHA256 \
+  GHOSTSCRIPT_OPENJPEG_PATCH_1 GHOSTSCRIPT_OPENJPEG_PATCH_1_URL GHOSTSCRIPT_OPENJPEG_PATCH_1_SHA256 \
+  GHOSTSCRIPT_OPENJPEG_PATCH_2 GHOSTSCRIPT_OPENJPEG_PATCH_2_URL GHOSTSCRIPT_OPENJPEG_PATCH_2_SHA256 \
+  GS_FREETYPE_VERSION GS_OPENJPEG_VERSION GS_JBIG2DEC_VERSION GS_LCMS2MT_VERSION GS_JPEG_VERSION; do
   eval "value=\${$pin:-}"
   [ -n "$value" ] || { echo "write-source-md: $pins has no $pin" >&2; exit 1; }
 done
@@ -43,6 +48,14 @@ qpdf_built=$("$payload/ocr/qpdf/bin/qpdf" --version | sed -n '1s/^qpdf version /
 [ "$qpdf_built" = "$QPDF_VERSION" ] || { echo "write-source-md: qpdf is $qpdf_built, the pin is $QPDF_VERSION" >&2; exit 1; }
 tess_built=$("$payload/ocr/tesseract/bin/tesseract" --version 2>&1 | sed -n '1s/^tesseract //p')
 [ "$tess_built" = "$TESSERACT_VERSION" ] || { echo "write-source-md: tesseract is $tess_built, the pin is $TESSERACT_VERSION" >&2; exit 1; }
+# Ghostscript must carry the pinned zlib, libpng and libtiff and no other version of them.
+gs_has_only() {
+  found=$(grep -a -o -E -- "$2" "$payload/ocr/gs/bin/gs" | sort -u)
+  [ "$found" = "$3" ] || { echo "write-source-md: gs should carry only '$3' for $1, found: ${found:-nothing}" >&2; exit 1; }
+}
+gs_has_only zlib ' deflate [0-9][0-9.]* Copyright' " deflate $ZLIB_VERSION Copyright"
+gs_has_only libpng ' libpng version [0-9][0-9.]*' " libpng version $LIBPNG_VERSION"
+gs_has_only libtiff 'LIBTIFF, Version [0-9][0-9.]*' "LIBTIFF, Version $LIBTIFF_VERSION"
 printf '%s' "$SOURCE_PINS_CHECKED" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \
   || { echo "write-source-md: SOURCE_PINS_CHECKED is not a date (YYYY-MM-DD): $SOURCE_PINS_CHECKED" >&2; exit 1; }
 
@@ -67,10 +80,17 @@ Ghostscript | $GHOSTSCRIPT_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRI
 qpdf | $QPDF_VERSION | $QPDF_SOURCE_URL | sha256:$QPDF_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
 Tesseract | $TESSERACT_VERSION | $TESSERACT_SOURCE_URL | sha256:$TESSERACT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
 Leptonica (in Tesseract) | $LEPTONICA_VERSION | $LEPTONICA_SOURCE_URL | sha256:$LEPTONICA_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
-libpng (in Tesseract) | $LIBPNG_VERSION | $LIBPNG_SOURCE_URL | sha256:$LIBPNG_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
-libtiff (in Tesseract) | $LIBTIFF_VERSION | $LIBTIFF_SOURCE_URL | sha256:$LIBTIFF_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+libpng (in Tesseract and Ghostscript) | $LIBPNG_VERSION | $LIBPNG_SOURCE_URL | sha256:$LIBPNG_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+libtiff (in Tesseract and Ghostscript) | $LIBTIFF_VERSION | $LIBTIFF_SOURCE_URL | sha256:$LIBTIFF_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
 libjpeg-turbo (in Tesseract and qpdf) | $LIBJPEG_TURBO_VERSION | $LIBJPEG_TURBO_SOURCE_URL | sha256:$LIBJPEG_TURBO_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
-zlib (in Tesseract and qpdf) | $ZLIB_VERSION | $ZLIB_SOURCE_URL | sha256:$ZLIB_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+zlib (in Tesseract, qpdf and Ghostscript) | $ZLIB_VERSION | $ZLIB_SOURCE_URL | sha256:$ZLIB_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+FreeType (in Ghostscript, from the Ghostscript archive) | $GS_FREETYPE_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+OpenJPEG (in Ghostscript, from the Ghostscript archive, with the two patches below) | $GS_OPENJPEG_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+OpenJPEG patch $GHOSTSCRIPT_OPENJPEG_PATCH_1 | upstream commit | $GHOSTSCRIPT_OPENJPEG_PATCH_1_URL | sha256:$GHOSTSCRIPT_OPENJPEG_PATCH_1_SHA256 | $SOURCE_PINS_CHECKED
+OpenJPEG patch $GHOSTSCRIPT_OPENJPEG_PATCH_2 | upstream commit | $GHOSTSCRIPT_OPENJPEG_PATCH_2_URL | sha256:$GHOSTSCRIPT_OPENJPEG_PATCH_2_SHA256 | $SOURCE_PINS_CHECKED
+jbig2dec (in Ghostscript, from the Ghostscript archive) | $GS_JBIG2DEC_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+Little CMS lcms2mt (in Ghostscript, from the Ghostscript archive) | $GS_LCMS2MT_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
+IJG JPEG library (in Ghostscript, from the Ghostscript archive) | $GS_JPEG_VERSION | $GHOSTSCRIPT_SOURCE_URL | sha256:$GHOSTSCRIPT_SOURCE_SHA256 | $SOURCE_PINS_CHECKED
 Stirling-PDF (stirling.jar) | $stirling_tag | https://github.com/Stirling-Tools/Stirling-PDF/tree/$stirling_commit | git:$stirling_commit | $SOURCE_PINS_CHECKED
 raio-serverd, the RaioPDF MCP bundle and UI, and the module server pdf | $SOURCE_TAG | $repo/tree/$SOURCE_COMMIT | git:$SOURCE_COMMIT | $SOURCE_PINS_CHECKED
 EOF
@@ -115,7 +135,8 @@ The repository holds, at that commit:
 ## Built from pinned source archives in the image build
 
 Ghostscript, qpdf and Tesseract are built by \`raio/installer/assemble-linux-x64.sh
---native-ocr-tools\` from the archives below, unmodified. The libraries listed with them
+--native-ocr-tools\` from the archives below. Ghostscript's source is changed only as
+described under the table; the others are unmodified. The libraries listed with them
 are linked into those programs and are not separate files in the image. The pins are in
 \`raio/installer/PINS.linux-x64.env\` of this repository. Each license text is in
 /usr/share/togavsu-pdf/licenses/ocr-tools/.
@@ -127,21 +148,31 @@ are linked into those programs and are not separate files in the image. The pins
 | Tesseract | $TESSERACT_VERSION | Apache-2.0 | $TESSERACT_SOURCE_URL | $TESSERACT_SOURCE_SHA256 |
 | tessdata_fast English language data | $TESSDATA_FAST_VERSION | Apache-2.0 | $TESSDATA_ENG_URL | $TESSDATA_ENG_SHA256 |
 | Leptonica (in Tesseract) | $LEPTONICA_VERSION | Leptonica (BSD 2-Clause) | $LEPTONICA_SOURCE_URL | $LEPTONICA_SOURCE_SHA256 |
-| libpng (in Tesseract) | $LIBPNG_VERSION | libpng-2.0 | $LIBPNG_SOURCE_URL | $LIBPNG_SOURCE_SHA256 |
-| libtiff (in Tesseract) | $LIBTIFF_VERSION | libtiff | $LIBTIFF_SOURCE_URL | $LIBTIFF_SOURCE_SHA256 |
+| libpng (in Tesseract and Ghostscript) | $LIBPNG_VERSION | libpng-2.0 | $LIBPNG_SOURCE_URL | $LIBPNG_SOURCE_SHA256 |
+| libtiff (in Tesseract and Ghostscript) | $LIBTIFF_VERSION | libtiff | $LIBTIFF_SOURCE_URL | $LIBTIFF_SOURCE_SHA256 |
 | libjpeg-turbo (in Tesseract and qpdf) | $LIBJPEG_TURBO_VERSION | IJG and BSD-3-Clause and Zlib | $LIBJPEG_TURBO_SOURCE_URL | $LIBJPEG_TURBO_SOURCE_SHA256 |
-| zlib (in Tesseract and qpdf) | $ZLIB_VERSION | Zlib | $ZLIB_SOURCE_URL | $ZLIB_SOURCE_SHA256 |
+| zlib (in Tesseract, qpdf and Ghostscript) | $ZLIB_VERSION | Zlib | $ZLIB_SOURCE_URL | $ZLIB_SOURCE_SHA256 |
 
 Ghostscript is licensed under the GNU Affero General Public License, version 3. Its
 corresponding source is the Ghostscript $GHOSTSCRIPT_VERSION archive in the table,
 $GHOSTSCRIPT_SOURCE_URL
-(SHA-256 $GHOSTSCRIPT_SOURCE_SHA256), built unmodified by the script
-named above. This offer is made to everyone who uses the module over a network, through
+(SHA-256 $GHOSTSCRIPT_SOURCE_SHA256), built by the script named above with
+the library sources and the two patches described below, which are part of that source. This offer is made to everyone who uses the module over a network, through
 this file and the module's About page.
 
-The Ghostscript archive carries its own copies of the libraries it builds in (FreeType,
-OpenJPEG, jbig2dec, Little CMS, the IJG JPEG library, libpng, libtiff, zlib and others),
-and that archive is their source too. Their license texts are in
+Ghostscript is built against the zlib, libpng and libtiff in the table, not the copies
+inside its own archive. It builds these libraries from its own archive, which is their
+source too: FreeType $GS_FREETYPE_VERSION, OpenJPEG $GS_OPENJPEG_VERSION, jbig2dec $GS_JBIG2DEC_VERSION, Little CMS (lcms2mt, based
+on lcms2 $GS_LCMS2MT_VERSION), the IJG JPEG library release $GS_JPEG_VERSION, and others. Two upstream OpenJPEG
+commits that are in no OpenJPEG release yet are applied to that OpenJPEG copy. The patch
+files are \`raio/installer/ghostscript-patches/\` in this repository:
+
+- $GHOSTSCRIPT_OPENJPEG_PATCH_1_URL
+  (SHA-256 $GHOSTSCRIPT_OPENJPEG_PATCH_1_SHA256)
+- $GHOSTSCRIPT_OPENJPEG_PATCH_2_URL
+  (SHA-256 $GHOSTSCRIPT_OPENJPEG_PATCH_2_SHA256)
+
+The license texts of the libraries Ghostscript builds in are in
 /usr/share/togavsu-pdf/licenses/ocr-tools/ghostscript/bundled/.
 
 Tesseract and qpdf also have GCC's runtime libraries (libstdc++ and libgcc) linked in, from

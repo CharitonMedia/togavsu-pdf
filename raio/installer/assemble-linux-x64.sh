@@ -400,6 +400,19 @@ build_ghostscript() {
     || { echo "Ghostscript's libpng folder is not libpng $LIBPNG_VERSION." >&2; exit 1; }
   [[ "$(tr -d '[:space:]' < "$work/tiff/VERSION")" == "$LIBTIFF_VERSION" ]] \
     || { echo "Ghostscript's tiff folder is not libtiff $LIBTIFF_VERSION." >&2; exit 1; }
+  # Togavsu: upstream OpenJPEG fixes that are in no OpenJPEG release yet, applied
+  # to Ghostscript's OpenJPEG copy. Each patch file is checked against its pin.
+  need patch "apply the pinned OpenJPEG patches"
+  local n patch_name patch_sha
+  for n in 1 2; do
+    patch_name="GHOSTSCRIPT_OPENJPEG_PATCH_$n"; patch_name=${!patch_name}
+    patch_sha="GHOSTSCRIPT_OPENJPEG_PATCH_${n}_SHA256"; patch_sha=${!patch_sha}
+    if [[ "$(sha256_file "$SCRIPT_DIR/ghostscript-patches/$patch_name")" != "$patch_sha" ]]; then
+      echo "Checksum mismatch for ghostscript-patches/$patch_name" >&2
+      exit 1
+    fi
+    patch -p1 -d "$work/openjpeg" < "$SCRIPT_DIR/ghostscript-patches/$patch_name"
+  done
   # Ghostscript's configure prefers the third-party source trees in its source
   # folder (jpeg, libpng, zlib, lcms2mt, freetype, openjpeg, jbig2dec, tiff);
   # clear compiler/pkg-config env and turn off every optional system
