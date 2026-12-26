@@ -41,6 +41,11 @@ What we changed
              no OpenJPEG release yet (91d08b11 and 839936aa, BSD-2-Clause like OpenJPEG) are
              applied to Ghostscript's OpenJPEG 2.5.4; the patch files are pinned by SHA-256.
              Ghostscript keeps its own FreeType, jbig2dec, Little CMS and IJG JPEG copies.
+  raio/scripts/generate-legal-notices.mjs and its test  The Linux legal notices now say
+             what the Linux build changes in the Ghostscript archive: the pinned zlib,
+             libpng and libtiff source in place of the bundled folders, and the two OpenJPEG
+             patches, each with its URL and SHA-256 from the pins file. The Linux check fails
+             if the notices and the pins file differ. Windows and macOS output is unchanged.
   raio/installer/PINS.linux-x64.env  New value SOURCE_PINS_CHECKED: the date the source
              pins were last checked against each project's releases and security pages. The
              module image records it in /usr/share/licenses/togavsu/source-built.txt. No pin

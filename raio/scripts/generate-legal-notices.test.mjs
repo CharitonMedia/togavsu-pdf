@@ -246,6 +246,32 @@ test("Linux legal payload records the source-built pins and platform", (context)
   assert.deepEqual(ghostscript.payloadPaths, ["ocr/gs/bin/gs"]);
   assert.match(ghostscript.modificationStatus, /self-contained x86_64 binary/);
   assert.doesNotMatch(ghostscript.modificationStatus, /arm64/);
+  // Togavsu: the Linux build swaps three library folders and patches OpenJPEG.
+  assert.doesNotMatch(ghostscript.modificationStatus, /makes no functional modifications/);
+  assert.deepEqual(
+    ghostscript.replacedBundledLibraries.map(({ name, folder, version, sha256 }) => ({ name, folder, version, sha256 })),
+    [
+      ["zlib", "zlib", "ZLIB"],
+      ["libpng", "libpng", "LIBPNG"],
+      ["libtiff", "tiff", "LIBTIFF"],
+    ].map(([name, folder, pin]) => ({
+      name,
+      folder,
+      version: readPin("PINS.linux-x64.env", `${pin}_VERSION`),
+      sha256: readPin("PINS.linux-x64.env", `${pin}_SOURCE_SHA256`),
+    })),
+  );
+  assert.deepEqual(
+    ghostscript.patches.map(({ file, url, sha256 }) => ({ file, url, sha256 })),
+    [1, 2].map((number) => ({
+      file: `installer/ghostscript-patches/${readPin("PINS.linux-x64.env", `GHOSTSCRIPT_OPENJPEG_PATCH_${number}`)}`,
+      url: readPin("PINS.linux-x64.env", `GHOSTSCRIPT_OPENJPEG_PATCH_${number}_URL`),
+      sha256: readPin("PINS.linux-x64.env", `GHOSTSCRIPT_OPENJPEG_PATCH_${number}_SHA256`),
+    })),
+  );
+  for (const patch of ghostscript.patches) {
+    assert.ok(existsSync(path.join(repoRoot, ...patch.file.split("/"))), patch.file);
+  }
 
   const python = manifest.components.find((entry) => entry.name === "Python (python-build-standalone)");
   assert.equal(python.binary.url, readPin("PINS.linux-x64.env", "PYTHON_STANDALONE_URL"));
@@ -267,6 +293,19 @@ test("Linux legal payload records the source-built pins and platform", (context)
   for (const file of files) {
     const text = readFileSync(path.join(payloadDir, "legal", ...file.split("/")), "utf8");
     assert.doesNotMatch(text, /gswin64c\.exe|macOS|arm64/, file);
+    // Togavsu: each Ghostscript notice names the swapped libraries and patches.
+    assert.doesNotMatch(text, /no functional (source )?modifications/, file);
+    for (const pin of [
+      "ZLIB_SOURCE_SHA256",
+      "LIBPNG_SOURCE_SHA256",
+      "LIBTIFF_SOURCE_SHA256",
+      "GHOSTSCRIPT_OPENJPEG_PATCH_1_URL",
+      "GHOSTSCRIPT_OPENJPEG_PATCH_1_SHA256",
+      "GHOSTSCRIPT_OPENJPEG_PATCH_2_URL",
+      "GHOSTSCRIPT_OPENJPEG_PATCH_2_SHA256",
+    ]) {
+      assert.ok(text.includes(readPin("PINS.linux-x64.env", pin)), `${file} lacks ${pin}`);
+    }
   }
   const notices = readFileSync(path.join(payloadDir, "legal", "THIRD-PARTY-NOTICES.txt"), "utf8");
   assert.match(notices, /This software is based in part on the work of the Independent JPEG Group\./);
