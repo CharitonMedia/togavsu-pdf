@@ -427,7 +427,7 @@ build_ghostscript() {
     # Togavsu: the build must use the source folders above, not a library from
     # the build host.
     local share
-    for share in SHARE_ZLIB SHARE_LIBPNG SHARE_LIBTIFF SHARE_LIBJPEG; do
+    for share in SHARE_ZLIB SHARE_LIBPNG SHARE_LIBTIFF SHARE_JPEG; do
       grep -Eq "^$share=0\$" Makefile \
         || { echo "Ghostscript's configure did not choose its source folder for $share:" >&2; grep -E "^$share=" Makefile >&2 || true; exit 1; }
     done
