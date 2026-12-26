@@ -431,6 +431,12 @@ build_ghostscript() {
       grep -Eq "^$share=0\$" Makefile \
         || { echo "Ghostscript's configure did not choose its source folder for $share:" >&2; grep -E "^$share=" Makefile >&2 || true; exit 1; }
     done
+    # Togavsu: Ghostscript compiles everything as C90 and stops on a variable
+    # declared after a statement. libtiff from 4.7.1 on is written as C99, so
+    # that one stop is lifted for the libtiff files only.
+    grep -Eq '^TIFF_CFLAGS=' Makefile \
+      || { echo "Ghostscript's Makefile has no TIFF_CFLAGS line" >&2; exit 1; }
+    sed -i -E 's/^(TIFF_CFLAGS=.*)$/\1 -Wno-error=declaration-after-statement/' Makefile
     make -j"$NCPU"
     make install )
   # Togavsu: the built gs must carry the pinned releases and no other version
