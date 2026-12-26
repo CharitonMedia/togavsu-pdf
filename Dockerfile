@@ -279,19 +279,25 @@ RUN python3 -m venv "$PAYLOAD/ocr/python" \
 # never reach the image. Ubuntu packages here are build tools only; nothing from them is
 # linked in except GCC's runtime (libstdc++ and libgcc).
 #
+# Ghostscript builds against the pinned zlib, libpng and libtiff, not the copies in its own
+# archive, and its OpenJPEG copy gets the pinned upstream patches in
+# raio/installer/ghostscript-patches/. The script stops unless the built gs carries those
+# versions and no other.
+#
 # The stage also collects each source archive's license files for the image
-# (/usr/share/togavsu-pdf/licenses/ocr-tools/), Ghostscript's own copies of the libraries
-# it builds in included, and the notice for GCC's libstdc++ and libgcc, which the script
+# (/usr/share/togavsu-pdf/licenses/ocr-tools/), the libraries Ghostscript builds in
+# included, and the notice for GCC's libstdc++ and libgcc, which the script
 # links into Tesseract and qpdf.
 # --------------------------------------------------------------------------------------
 FROM ${UBUNTU_IMAGE} AS ocr-tools-build
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      autoconf automake binutils ca-certificates cmake curl file g++ gcc libc6-dev libtool make nasm pkgconf xz-utils \
+      autoconf automake binutils ca-certificates cmake curl file g++ gcc libc6-dev libtool make nasm patch pkgconf xz-utils \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/raio
 COPY raio/installer/assemble-linux-x64.sh raio/installer/PINS.linux-x64.env installer/
+COPY raio/installer/ghostscript-patches/ installer/ghostscript-patches/
 RUN RAIOPDF_PAYLOAD_DIR=/out/payload RAIOPDF_PAYLOAD_CACHE=/build bash installer/assemble-linux-x64.sh --native-ocr-tools \
  && L=/out/licenses && W=/build/work \
  && mkdir -p $L/ghostscript/bundled $L/qpdf $L/tesseract $L/leptonica $L/libpng $L/libtiff $L/libjpeg-turbo $L/zlib \
@@ -311,6 +317,16 @@ RUN RAIOPDF_PAYLOAD_DIR=/out/payload RAIOPDF_PAYLOAD_CACHE=/build bash installer
  && cp $W/tiff/*/LICENSE.md $L/libtiff/ \
  && cp $W/jpeg/*/LICENSE.md $W/jpeg/*/README.ijg $L/libjpeg-turbo/ \
  && cp $W/zlib/*/LICENSE $L/zlib/ \
+ && G=$(echo $W/gs/*) \
+ && { printf 'GS_FREETYPE_VERSION=%s\n' "$(awk '/^#define FREETYPE_(MAJOR|MINOR|PATCH) /{printf "%s%s", sep, $3; sep="."}' $G/freetype/include/freetype/freetype.h)"; \
+      printf 'GS_OPENJPEG_VERSION=%s\n' "$(sed -n 's/^#define OPJ_PACKAGE_VERSION "\(.*\)"/\1/p' $G/openjpeg/src/lib/openjp2/opj_config_private.h)"; \
+      printf 'GS_JBIG2DEC_VERSION=%s\n' "$(awk '/^#define JBIG2_VERSION_(MAJOR|MINOR) /{gsub(/[()]/, "", $3); printf "%s%s", sep, $3; sep="."}' $G/jbig2dec/jbig2.h)"; \
+      printf 'GS_LCMS2MT_VERSION=%s\n' "$(sed -n 's/^#define LCMS_VERSION  *(\([0-9]\)\([0-9][0-9]\)0 - 2000).*/\1.\2/p' $G/lcms2mt/include/lcms2mt.h)"; \
+      printf 'GS_JPEG_VERSION=%s\n' "$(sed -n 's/^#define JVERSION[[:space:]]*"\([0-9a-z]*\) .*/\1/p' $G/jpeg/jversion.h)"; \
+    } > /out/gs-bundled.env \
+ && cat /out/gs-bundled.env \
+ && ! grep -Eq '=$' /out/gs-bundled.env \
+ && [ "$(wc -l < /out/gs-bundled.env)" -eq 5 ] \
  && mkdir $L/gcc-runtime \
  && cp -L "$(ls /usr/share/doc/gcc-*-base/copyright /usr/share/doc/libstdc++6/copyright 2>/dev/null | head -n 1)" $L/gcc-runtime/copyright \
  && grep -qi 'runtime library exception' $L/gcc-runtime/copyright \
@@ -403,6 +419,9 @@ COPY scripts/image/write-source-md.sh /usr/lib/togavsu-pdf/write-source-md.sh
 # /usr/share/licenses/togavsu/source-built.txt, the list of everything compiled from source
 # for this image (an image scan reads package lists and can't see those programs).
 COPY raio/installer/PINS.linux-x64.env /usr/lib/togavsu-pdf/PINS.linux-x64.env
+# The versions of the libraries Ghostscript built from its own source archive, read from
+# that archive in the ocr-tools-build stage.
+COPY --from=ocr-tools-build /out/gs-bundled.env /usr/lib/togavsu-pdf/gs-bundled.env
 COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
 RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
  && cp "$PAYLOAD/typst/LICENSE" /usr/share/togavsu-pdf/licenses/typst-LICENSE \
@@ -413,7 +432,7 @@ RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE 
  && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" /usr/lib/togavsu-pdf/PINS.linux-x64.env \
       /usr/share/licenses/togavsu/source-built.txt > /usr/share/togavsu-pdf/SOURCE.md \
  && test -s /usr/share/licenses/togavsu/source-built.txt \
- && rm /usr/lib/togavsu-pdf/write-source-md.sh /usr/lib/togavsu-pdf/PINS.linux-x64.env
+ && rm /usr/lib/togavsu-pdf/write-source-md.sh /usr/lib/togavsu-pdf/PINS.linux-x64.env /usr/lib/togavsu-pdf/gs-bundled.env
 
 # GLIBC_TUNABLES is not set here: raio-serverd sets glibc.rtld.execstack=2 for the
 # engine JVM alone (engine-sidecar-core's linux_engine_glibc_tunables).
