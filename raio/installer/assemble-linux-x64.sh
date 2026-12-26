@@ -347,6 +347,34 @@ build_tesseract() {
     make install )
 }
 
+# Togavsu: puts a pinned source release in place of the copy of the same library
+# that ships inside the Ghostscript archive. Ghostscript compiles whatever source
+# sits in that folder, so this is how it comes to use the pinned release. The
+# archive is the same pinned download (URL and SHA256) the library's own builder
+# uses.
+gs_use_pinned_source() {
+  local gs_tree=$1 dir=$2 name=$3 url=$4 sha=$5
+  local archive staged
+  [[ -d "$gs_tree/$dir" ]] || { echo "Ghostscript's source tree has no $dir folder to replace." >&2; exit 1; }
+  archive=$(download_verified "$name" "$url" "$sha")
+  extract_tarball "$archive" "$WORK_DIR/gs-pinned/$dir"
+  staged=$(single_child_dir "$WORK_DIR/gs-pinned/$dir")
+  rm -rf -- "$gs_tree/$dir"
+  mv -- "$staged" "$gs_tree/$dir"
+}
+
+# Togavsu: fails unless every version string of a library found in a binary is
+# the expected one (pattern: a grep -E pattern matching any version's string).
+gs_assert_linked_version() {
+  local binary=$1 label=$2 pattern=$3 expected=$4 found
+  found=$(grep -a -o -E -- "$pattern" "$binary" | sort -u || true)
+  if [[ "$found" != "$expected" ]]; then
+    echo "$binary: expected only '$expected' for $label, found: ${found:-nothing}" >&2
+    exit 1
+  fi
+  printf '%s: built with %s\n' "$(basename -- "$binary")" "$(printf '%s' "$expected" | sed 's/^ *//')" >&2
+}
+
 build_ghostscript() {
   local icc_dest="$PREFIX_GS/share/ghostscript/$GHOSTSCRIPT_VERSION/iccprofiles/srgb.icc"
   if [[ -x "$PREFIX_GS/bin/gs" && -f "$icc_dest" ]] && "$PREFIX_GS/bin/gs" -v >/dev/null 2>&1; then
@@ -358,9 +386,23 @@ build_ghostscript() {
   extract_tarball "$src" "$WORK_DIR/gs"
   work=$(single_child_dir "$WORK_DIR/gs")
   rm -rf -- "$PREFIX_GS"
-  # Ghostscript's configure prefers the third-party source trees shipped in its
-  # own tarball (jpeg, libpng, zlib, lcms2mt, freetype, openjpeg, jbig2dec,
-  # tiff); clear compiler/pkg-config env and turn off every optional system
+  # Togavsu: Ghostscript builds against the pinned zlib, libpng and libtiff
+  # releases (the same pins Tesseract's libraries are built from), not the older
+  # copies inside its own archive. It keeps its own JPEG library: its build
+  # needs libtiff and the JPEG library to come from the same place, and it
+  # compiles its JPEG copy with a setting some PDF files need.
+  gs_use_pinned_source "$work" zlib "zlib-$ZLIB_VERSION.tar.gz" "$ZLIB_SOURCE_URL" "$ZLIB_SOURCE_SHA256"
+  gs_use_pinned_source "$work" libpng "libpng-$LIBPNG_VERSION.tar.xz" "$LIBPNG_SOURCE_URL" "$LIBPNG_SOURCE_SHA256"
+  gs_use_pinned_source "$work" tiff "tiff-$LIBTIFF_VERSION.tar.gz" "$LIBTIFF_SOURCE_URL" "$LIBTIFF_SOURCE_SHA256"
+  grep -Fq "#define ZLIB_VERSION \"$ZLIB_VERSION\"" "$work/zlib/zlib.h" \
+    || { echo "Ghostscript's zlib folder is not zlib $ZLIB_VERSION." >&2; exit 1; }
+  grep -Fq "#define PNG_LIBPNG_VER_STRING \"$LIBPNG_VERSION\"" "$work/libpng/png.h" \
+    || { echo "Ghostscript's libpng folder is not libpng $LIBPNG_VERSION." >&2; exit 1; }
+  [[ "$(tr -d '[:space:]' < "$work/tiff/VERSION")" == "$LIBTIFF_VERSION" ]] \
+    || { echo "Ghostscript's tiff folder is not libtiff $LIBTIFF_VERSION." >&2; exit 1; }
+  # Ghostscript's configure prefers the third-party source trees in its source
+  # folder (jpeg, libpng, zlib, lcms2mt, freetype, openjpeg, jbig2dec, tiff);
+  # clear compiler/pkg-config env and turn off every optional system
   # integration so nothing from the build host is linked.
   ( cd "$work"
     unset PKG_CONFIG_PATH PKG_CONFIG CPPFLAGS LDFLAGS CFLAGS CXXFLAGS CC CXX LIBS
@@ -369,8 +411,20 @@ build_ghostscript() {
       --disable-cups --disable-dbus --disable-gtk --without-x \
       --without-tesseract --with-libpaper=no --disable-fontconfig \
       --without-libidn
+    # Togavsu: the build must use the source folders above, not a library from
+    # the build host.
+    local share
+    for share in SHARE_ZLIB SHARE_LIBPNG SHARE_LIBTIFF SHARE_LIBJPEG; do
+      grep -Eq "^$share=0\$" Makefile \
+        || { echo "Ghostscript's configure did not choose its source folder for $share:" >&2; grep -E "^$share=" Makefile >&2 || true; exit 1; }
+    done
     make -j"$NCPU"
     make install )
+  # Togavsu: the built gs must carry the pinned releases and no other version
+  # of them. Each library leaves its version string in the binary.
+  gs_assert_linked_version "$PREFIX_GS/bin/gs" zlib ' deflate [0-9][0-9.]* Copyright' " deflate $ZLIB_VERSION Copyright"
+  gs_assert_linked_version "$PREFIX_GS/bin/gs" libpng ' libpng version [0-9][0-9.]*' " libpng version $LIBPNG_VERSION"
+  gs_assert_linked_version "$PREFIX_GS/bin/gs" libtiff 'LIBTIFF, Version [0-9][0-9.]*' "LIBTIFF, Version $LIBTIFF_VERSION"
   # Ghostscript bakes its ICC profiles into %rom% and does not install them as
   # files, but the engine's PDF/A path needs srgb.icc on disk (PDFA_def.ps opens
   # it by relative name). Persist it from the source tree.
