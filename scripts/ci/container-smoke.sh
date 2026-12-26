@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Container smoke test (docs/PRD.md section 12): checks the image's runtime contents, then
-# starts the module image against the kit's coretest core, waits for /healthz, opens a
-# fixture PDF through the module API and runs OCR, Bates numbering and verified redaction
-# on it (acceptance/containersmoke). Needs Docker, Go and TOGAVSU_TEST_DATABASE_URL.
+# Container smoke test (docs/PRD.md section 12): checks the image's runtime contents (Ubuntu
+# 26.04, Python 3.14, the source-built OCR tools and the source-built list), then starts the
+# module image against the kit's coretest core, waits for /healthz, opens a fixture PDF
+# through the module API and runs OCR, Bates numbering and verified redaction on it
+# (acceptance/containersmoke). Needs Docker, Go and TOGAVSU_TEST_DATABASE_URL. With
+# TRIVY_IMAGE set (CI sets it) the suite also scans the image and fails on any HIGH or
+# CRITICAL finding (scripts/ci/trivy-high-critical.sh).
 #
 #   scripts/ci/container-smoke.sh <image>
 #
@@ -26,6 +29,11 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 : "${TOGAVSU_TEST_DATABASE_URL:?TOGAVSU_TEST_DATABASE_URL must point at the test Postgres}"
+
+if [[ -n "${CI:-}" && -z "${TRIVY_IMAGE:-}" ]]; then
+  echo "container smoke: TRIVY_IMAGE is not set in CI, so the image scan can't run." >&2
+  exit 1
+fi
 
 bash scripts/ci/image-tools-check.sh "$image"
 

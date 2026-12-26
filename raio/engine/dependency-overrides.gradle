@@ -1,7 +1,7 @@
 // Togavsu: Gradle init script that engine/build.sh passes to Stirling-PDF's build
 // (--init-script). It raises Java libraries that Stirling-PDF's pinned tag bundles at
 // versions with known HIGH or CRITICAL CVEs to the nearest fixed release, so the engine JAR
-// carries no fixable finding (togavsu-pdf docs/SCAN.md). It changes no Stirling source file,
+// carries no HIGH or CRITICAL finding in the module image scan. It changes no Stirling source file,
 // so the vendored tree stays exactly as engine/vendor.sh verifies it.
 //
 // Each rule raises one library line to a fixed patch release on the same line where one

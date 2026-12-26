@@ -1,37 +1,43 @@
 # OCRmyPDF 17.8.0 and its dependencies for the module image, hash-pinned.
 #
-# This is RaioPDF's raio/installer/ocrmypdf-linux-requirements.txt (cp313 manylinux
-# x86_64 wheels, which fit Debian 13's Python 3.13 as they are) with three security
-# updates (docs/SCAN.md):
-#   cryptography 49.0.0 -> 50.0.0  (CVE-2026-69247; image scan of Dec 18 2026)
-#   pillow       12.3.0 -> 13.0.0  (5 CRITICAL, 24 HIGH, fixed in 13.0.0; same scan)
-#   lxml         6.1.1  -> 6.2.1   (Dec 25 2026. The wheel has its own libxml2 2.14.6 and
-#                                   libxslt 1.1.43 linked in, which Trivy can't see. From
-#                                   6.2.0 the wheels build them with backported security
-#                                   fixes, and 6.2.0 and 6.2.1 fix lxml's own parser. The
-#                                   wheel still reports libxml2 2.14.6.)
-# Same wheel tags as RaioPDF's pins; hashes from PyPI's JSON API. Everything else is
-# RaioPDF's list unchanged. scripts/ci/image-tools-check.sh runs OCRmyPDF on these.
+# Built for Ubuntu 26.04's Python 3.14 on x86_64. Each package has one wheel: a cp314
+# or abi3 manylinux x86_64 wheel, or a pure Python wheel. It is the wheel pip picks on
+# that system. Hashes are from PyPI's JSON API.
+#
+# The list started from RaioPDF's raio/installer/ocrmypdf-linux-requirements.txt
+# (cp313 wheels). Versions that differ from RaioPDF's file:
+#   cryptography 49.0.0 -> 50.0.0  (CVE-2026-69247, fixed in 50.0.0)
+#   pillow       12.3.0 -> 13.0.0  (5 CRITICAL and 24 HIGH findings, fixed in 13.0.0)
+#   lxml         6.1.1  -> 6.2.1   (The wheel has its own libxml2 2.14.6 and libxslt
+#                                   1.1.43 linked in. From 6.2.0 the wheels build them
+#                                   with backported security fixes, and 6.2.0 and 6.2.1
+#                                   fix lxml's own parser. The wheel still reports
+#                                   libxml2 2.14.6.)
+#   fpdf2        2.8.7  -> 2.9.0   (CVE-2026-114609 and CVE-2026-114610, fixed in 2.8.8;
+#                                   2.9.0 is the newest release)
+# Every other version is RaioPDF's. fpdf2 2.9.0 no longer needs defusedxml. It stays
+# in the list because Pillow and pi_heif use it to read XMP data when it is installed.
+# scripts/ci/image-tools-check.sh runs OCRmyPDF on these.
 annotated-types==0.7.0 \
     --hash=sha256:1f02e8b43a8fbbc3f3e0d4f0f4bfc8131bcb4eebe8849b8e5c773f3a1c582a53
 cffi==2.1.0 \
-    --hash=sha256:799416bae98336e400981ff6e532d67d5c709cfb30afb79865a1315f94b0e224
+    --hash=sha256:d53d10f7da99ae46f7373b9150393e9c5eab9b224909982b43832668de4779f5
 charset-normalizer==3.4.9 \
-    --hash=sha256:84fd18bcc17526fc2b3c1af7d2b9217d32c9c04448c16ec693b9b4f1985c3d33
+    --hash=sha256:c25fe15c70c59eb7c5ce8c06a1f3fa1da0ecc5ea1e7a5922c40fd2fa9b0d5046
 cryptography==50.0.0 \
-    --hash=sha256:06a32a980526a6ab9a4b9bf8f7385800791e2bb960903cb6b530e4817509a3b7
+    --hash=sha256:82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f
 defusedxml==0.7.1 \
     --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
 deprecation==2.1.0 \
     --hash=sha256:a10811591210e1fb0e768a8c25517cabeabcba6f0bf96564f8ff45189f90b14a
 fonttools==4.63.0 \
-    --hash=sha256:22135da48a348785c5e2d5d2d9d6bec5ed44adacbaeb9db12d9493bf6c6bfa68
-fpdf2==2.8.7 \
-    --hash=sha256:d391fc508a3ce02fc43a577c830cda4fe6f37646f2d143d489839940932fbc19
+    --hash=sha256:308f957cdeaf8abe4e5f2f124902ef405448af92c90f80e302a3b771c2e6116b
+fpdf2==2.9.0 \
+    --hash=sha256:e57f9eb183a61bbfc1a16ccb3eb68654f9ef3de0d9a78e37015a0df2eb29ab89
 img2pdf==0.6.3 \
     --hash=sha256:44d12d235752edd17c43c04ff39952cdc5dd4c6aba90569c4902bd445085266b
 lxml==6.2.1 \
-    --hash=sha256:81307344fdc473cb0755f9162dde016dee27eb33de29066b87c35a2c4b6cc169
+    --hash=sha256:2f42f649a9d5939a73f2a09da4fce97f18f4017a7c54e07f14dcda3e710550a8
 markdown-it-py==4.2.0 \
     --hash=sha256:9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a
 mdurl==0.1.2 \
@@ -43,11 +49,11 @@ packaging==26.2 \
 pdfminer.six==20260107 \
     --hash=sha256:366585ba97e80dffa8f00cebe303d2f381884d8637af4ce422f1df3ef38111a9
 pi_heif==1.4.0 \
-    --hash=sha256:2fd498fabcdc77159414cccfd966ca48735497fd8c038d1b0135025f3cceac90
+    --hash=sha256:298a84c8865a2fa6a795bdd9e532bfa07dd87a6b289caff03b26a0993c06558b
 pikepdf==10.10.0 \
-    --hash=sha256:c3e725ffe276b5ab86734b2a5f7025f3e1cb3b1d26063a39adc7490834846449
+    --hash=sha256:33adc935f6e0a195e1c1aa1e0c47047d6a29835d5643d07dac9c98996a619e05
 pillow==13.0.0 \
-    --hash=sha256:5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582
+    --hash=sha256:e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d
 pluggy==1.6.0 \
     --hash=sha256:e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746
 pycparser==3.0 \
@@ -55,7 +61,7 @@ pycparser==3.0 \
 pydantic==2.13.4 \
     --hash=sha256:45a282cde31d808236fd7ea9d919b128653c8b38b393d1c4ab335c62924d9aba
 pydantic_core==2.46.4 \
-    --hash=sha256:9551187363ffc0de2a00b2e47c25aeaeb1020b69b668762966df15fc5659dd5a
+    --hash=sha256:7a5f930472650a82629163023e630d160863fce524c616f4e5186e5de9d9a49b
 pygments==2.20.0 \
     --hash=sha256:81a9e26dd42fd28a23a2d169d86d7ac03b46e2f8b59ed4698fb4785f946d0176
 pypdfium2==5.12.0 \

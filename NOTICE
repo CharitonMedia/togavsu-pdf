@@ -33,6 +33,12 @@ What we changed
              security fixes: Tesseract 5.5.6, Leptonica 1.87.0, libpng 1.6.59, libtiff 4.7.2,
              libjpeg-turbo 3.2.2, zlib 1.4, Ghostscript 10.08.1, qpdf 12.4.4. The macOS pins
              are unchanged.
+  raio/installer/PINS.linux-x64.env  New value SOURCE_PINS_CHECKED: the date the source
+             pins were last checked against each project's releases and security pages. The
+             module image records it in /usr/share/licenses/togavsu/source-built.txt. No pin
+             moved: each was already its project's newest stable release.
+  raio/engine/dependency-overrides.gradle and raio/UPSTREAM.md  Comments no longer point to
+             docs/SCAN.md, which is gone. No rule changed.
   raio/      Each PR that changes raio/ adds lines here; changed code is marked "Togavsu:".
     packages/rules: four new court packs (missouri-efiling, federal-moed-cmecf,
       federal-mowd-cmecf, eighth-circuit-cmecf) in data/, with their sources in

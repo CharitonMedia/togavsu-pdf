@@ -9,14 +9,14 @@
 #   runtime-base  everything except the Go server, raio-serverd and the module UI build;
 #                 scanned and tool-checked on its own while those slices land
 #   ocr-tools-build  Ghostscript, qpdf and Tesseract built from RaioPDF's pinned sources
+#   rust-toolchain   Ubuntu with rustup and the pinned Rust release
 #   engine-check  runs RaioPDF's engine/verify-live.sh against the runtime JRE and stirling.jar
 #   serverd-test  runtime-base plus Rust and raio-serverd's compiled tests, for CI's
 #                 serverd-payload job (scripts/ci/serverd-payload-tests.sh)
 #
-# Every download is pinned by version and SHA-256. Where a publisher posts a checksum the
-# value below was checked against it; each SHA-256 was computed from the real download on
-# Dec 18 2026. Base images are pinned by digest (multi-arch index, as `docker buildx
-# imagetools inspect` reported it on Dec 18 2026).
+# Every stage is Ubuntu 26.04, pinned by digest. Every download is pinned by version and
+# SHA-256. Where a publisher posts a checksum the value below was checked against it. Go
+# comes from the official tarball and Rust through rustup; no stage uses another base image.
 #
 # Gradle and pnpm fetch their own dependencies: Stirling's from Maven Central at the
 # pinned Stirling commit (engine/vendor.sh refuses any other commit), RaioPDF's from npm
@@ -25,24 +25,30 @@
 # Tesseract and the libraries linked into them are built from the source archives pinned by
 # URL and SHA-256 in raio/installer/PINS.linux-x64.env.
 
-# debian:trixie-slim, Debian 13.
-ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-# golang:1.27.5-trixie (PRD: golang:1.27).
-ARG GO_IMAGE=golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
-# rust:1.100.1-slim-trixie, the stable Rust release on Dec 18 2026.
-ARG RUST_IMAGE=rust:1.100.1-slim-trixie@sha256:996ea1f6b13cbc7c6af06cca5e109a178aadc9717bfcd58ca64240f9bbc15e7c
+# ubuntu:26.04, by digest (multi-arch index). Every Togavsu image uses this one digest.
+ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+# Go 1.27.5, the official tarball from go.dev/dl; SHA-256 values from go.dev/dl.
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+# rustup-init 1.29.4 (matches the publisher's rustup-init.sha256), which installs the
+# Rust release raio-serverd builds with. rustup checks the toolchain's own checksums.
+ARG RUSTUP_INIT_URL=https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+ARG RUSTUP_INIT_SHA256=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+ARG RUST_VERSION=1.100.1
 
-# Temurin JRE 25.0.3+9 (runs Stirling). Same pin as raio/installer/PINS.linux-x64.env;
-# matches the publisher's .sha256.txt.
-ARG TEMURIN_JRE_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jre_x64_linux_hotspot_25.0.3_9.tar.gz
-ARG TEMURIN_JRE_SHA256=487ad434d8b121ae3902d5ad9cb830cd8e1f75fefad6e2ba80f89d60e3db95d7
-# Temurin JDK 25.0.3+9 (builds Stirling; build stage only). Matches the publisher's .sha256.txt.
-ARG TEMURIN_JDK_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.3%2B9/OpenJDK25U-jdk_x64_linux_hotspot_25.0.3_9.tar.gz
-ARG TEMURIN_JDK_SHA256=69264a7a211bf5029830d07bc3370f879769d62ebc5b5488e90c9343a2da0e1f
-# Node.js 24.18.0 (UI and MCP builds; the runtime keeps only bin/node). Same pin as
-# PINS.linux-x64.env; matches nodejs.org SHASUMS256.txt.
-ARG NODE_URL=https://nodejs.org/download/release/v24.18.0/node-v24.18.0-linux-x64.tar.gz
-ARG NODE_SHA256=783130984963db7ba9cbd01089eaf2c2efb055c7c1693c943174b967b3050cb8
+# Temurin JRE 25.0.5.1+2 (runs Stirling), the newest Temurin 25 release on Dec 25 2026.
+# Matches the publisher's checksum. RaioPDF's desktop pins (raio/installer/PINS.*.env)
+# are RaioPDF's own and are not used here.
+ARG TEMURIN_JRE_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz
+ARG TEMURIN_JRE_SHA256=2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf
+# Temurin JDK 25.0.5.1+2 (builds Stirling; build stage only). Matches the publisher's checksum.
+ARG TEMURIN_JDK_URL=https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz
+ARG TEMURIN_JDK_SHA256=760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0
+# Node.js 24.24.0 (UI and MCP builds; the runtime keeps only bin/node), the newest Node 24
+# release on Dec 25 2026. Matches nodejs.org SHASUMS256.txt.
+ARG NODE_URL=https://nodejs.org/download/release/v24.24.0/node-v24.24.0-linux-x64.tar.gz
+ARG NODE_SHA256=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937
 # pnpm 10.33.2 standalone binary (RaioPDF's packageManager). The release posts no
 # checksum; computed from the download.
 ARG PNPM_URL=https://github.com/pnpm/pnpm/releases/download/v10.33.2/pnpm-linux-x64
@@ -66,7 +72,7 @@ ARG PAYLOAD=/usr/lib/togavsu-pdf/payload
 # --------------------------------------------------------------------------------------
 # Downloads, each checked against its pinned SHA-256.
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS fetch
+FROM ${UBUNTU_IMAGE} AS fetch
 ARG TEMURIN_JRE_URL TEMURIN_JRE_SHA256 TEMURIN_JDK_URL TEMURIN_JDK_SHA256 NODE_URL NODE_SHA256 \
     PNPM_URL PNPM_SHA256 TYPST_URL TYPST_SHA256 CMARKER_URL CMARKER_SHA256
 SHELL ["/bin/sh", "-eu", "-c"]
@@ -98,7 +104,7 @@ RUN get() { curl -fsSL --retry 3 --retry-delay 2 -o "$1" "$2"; echo "$3  $1" | s
 # Where this image's source comes from (SOURCE.md). Read from the build context's git
 # checkout; SOURCE_COMMIT and SOURCE_TAG override it for a build without one.
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS source-info
+FROM ${UBUNTU_IMAGE} AS source-info
 ARG SOURCE_COMMIT=""
 ARG SOURCE_TAG=""
 SHELL ["/bin/sh", "-eu", "-c"]
@@ -120,7 +126,7 @@ RUN --mount=type=bind,target=/ctx \
 # --------------------------------------------------------------------------------------
 # Stirling-PDF engine JAR, built by RaioPDF's own scripts (MIT core only, linux-x64 natives).
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS stirling-build
+FROM ${UBUNTU_IMAGE} AS stirling-build
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git unzip \
@@ -146,7 +152,7 @@ RUN bash engine/vendor.sh \
 # --------------------------------------------------------------------------------------
 # RaioPDF's JavaScript workspace (pnpm, frozen lockfile).
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS node-build
+FROM ${UBUNTU_IMAGE} AS node-build
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
@@ -180,8 +186,24 @@ RUN pnpm --filter @raiopdf/help-content build \
 # --------------------------------------------------------------------------------------
 # raio-serverd (slice 2): the Rust server over engine-sidecar-core.
 # --------------------------------------------------------------------------------------
-FROM ${RUST_IMAGE} AS serverd-build
+FROM ${UBUNTU_IMAGE} AS rust-toolchain
+ARG RUSTUP_INIT_URL RUSTUP_INIT_SHA256 RUST_VERSION
 SHELL ["/bin/sh", "-eu", "-c"]
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL --retry 3 --retry-delay 2 -o /tmp/rustup-init "$RUSTUP_INIT_URL" \
+ && echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c - \
+ && chmod 0755 /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_VERSION" \
+ && rm /tmp/rustup-init \
+ && rustc --version | grep -F "rustc $RUST_VERSION " \
+ && cargo --version
+
+FROM rust-toolchain AS serverd-build
 WORKDIR /src/raio
 COPY raio/ ./
 RUN if [ ! -f apps/serverd/Cargo.toml ]; then \
@@ -197,8 +219,26 @@ RUN cargo build --release --locked --manifest-path apps/serverd/Cargo.toml \
 # --------------------------------------------------------------------------------------
 # The Go server, `pdf` (slice 1).
 # --------------------------------------------------------------------------------------
-FROM ${GO_IMAGE} AS go-build
+FROM ${UBUNTU_IMAGE} AS go-build
+ARG GO_VERSION GO_SHA256_AMD64 GO_SHA256_ARM64
 SHELL ["/bin/sh", "-eu", "-c"]
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN arch=$(dpkg --print-architecture) \
+ && case "$arch" in \
+      amd64) sum=$GO_SHA256_AMD64 ;; \
+      arm64) sum=$GO_SHA256_ARM64 ;; \
+      *) echo "go-build: no pinned Go tarball for $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL --retry 3 --retry-delay 2 -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" \
+ && echo "$sum  /tmp/go.tar.gz" | sha256sum -c - \
+ && tar --no-same-owner -C /usr/local -xzf /tmp/go.tar.gz \
+ && rm /tmp/go.tar.gz
+# GOTOOLCHAIN=local: build with this Go and never download another.
+ENV PATH=/usr/local/go/bin:$PATH \
+    GOTOOLCHAIN=local
+RUN go version | grep -F "go${GO_VERSION} "
 WORKDIR /src
 COPY . .
 RUN if [ ! -f go.mod ] || [ ! -d cmd/pdf ]; then \
@@ -208,12 +248,12 @@ RUN if [ ! -f go.mod ] || [ ! -d cmd/pdf ]; then \
 RUN CGO_ENABLED=0 go build -trimpath -o /out/pdf ./cmd/pdf
 
 # --------------------------------------------------------------------------------------
-# OCRmyPDF 17.8.0 in a venv on Debian's Python 3.13, from hash-pinned wheels:
-# scripts/image/ocrmypdf-requirements.txt is RaioPDF's ocrmypdf-linux-requirements.txt
-# (its cp313 wheels fit Debian 13's Python as they are) with the security updates the
-# image scan asked for, listed at its top. pip itself is removed after the install.
+# OCRmyPDF in a venv on Ubuntu 26.04's Python 3.14, from hash-pinned wheels:
+# scripts/image/ocrmypdf-requirements.txt started as RaioPDF's
+# ocrmypdf-linux-requirements.txt and was rebuilt for Python 3.14; its top lists what
+# differs. pip itself is removed after the install.
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS ocr-venv
+FROM ${UBUNTU_IMAGE} AS ocr-venv
 ARG PAYLOAD
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
@@ -224,6 +264,7 @@ COPY scripts/image/ocrmypdf-requirements.txt /tmp/requirements.txt
 RUN python3 -m venv "$PAYLOAD/ocr/python" \
  && "$PAYLOAD/ocr/python/bin/python3" -m pip install --no-input --disable-pip-version-check --no-compile \
       --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
+ && "$PAYLOAD/ocr/python/bin/python3" -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version' \
  && "$PAYLOAD/ocr/python/bin/python3" -m pip uninstall -y pip \
  && rm -f "$PAYLOAD"/ocr/python/bin/pip* \
  && find "$PAYLOAD/ocr/python" -name __pycache__ -type d -prune -exec rm -rf {} + \
@@ -235,19 +276,19 @@ RUN python3 -m venv "$PAYLOAD/ocr/python" \
 # build_ghostscript, build_qpdf, build_tesseract and stage_native_ocr_tools with the pins
 # in PINS.linux-x64.env, and its check that each binary needs only glibc's own libraries.
 # Tesseract is built --without-archive --without-curl, so libarchive, libxml2 and libcurl
-# never reach the image (Debian's tesseract-ocr package brought all three). Debian packages
-# here are build tools only; nothing from them is linked in.
+# never reach the image. Ubuntu packages here are build tools only; nothing from them is
+# linked in except GCC's runtime (libstdc++ and libgcc).
 #
 # The stage also collects each source archive's license files for the image
 # (/usr/share/togavsu-pdf/licenses/ocr-tools/), Ghostscript's own copies of the libraries
 # it builds in included, and the notice for GCC's libstdc++ and libgcc, which the script
 # links into Tesseract and qpdf.
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS ocr-tools-build
+FROM ${UBUNTU_IMAGE} AS ocr-tools-build
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      autoconf automake binutils ca-certificates cmake curl file g++ gcc libc6-dev libtool make nasm pkg-config xz-utils \
+      autoconf automake binutils ca-certificates cmake curl file g++ gcc libc6-dev libtool make nasm pkgconf xz-utils \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/raio
 COPY raio/installer/assemble-linux-x64.sh raio/installer/PINS.linux-x64.env installer/
@@ -280,15 +321,17 @@ RUN RAIOPDF_PAYLOAD_DIR=/out/payload RAIOPDF_PAYLOAD_CACHE=/build bash installer
  && rm -rf /build
 
 # --------------------------------------------------------------------------------------
-# Runtime base: Debian 13 with every runtime tool and the RaioPDF payload.
+# Runtime base: Ubuntu 26.04 with every runtime tool and the RaioPDF payload. It installs
+# only what runs: Python (for the OCRmyPDF venv), tini, fontconfig and the DejaVu fonts.
+# /usr/bin/pebble comes with the base image and nothing here uses it, so it is removed.
 #
-# qpdf, Ghostscript and Tesseract are the ocr-tools-build stage's binaries, not Debian
-# packages. OCRmyPDF 17.8.0 checks the tesseract and gs it finds before doing any work, and
+# qpdf, Ghostscript and Tesseract are the ocr-tools-build stage's binaries, not Ubuntu
+# packages. OCRmyPDF checks the tesseract and gs it finds before doing any work, and
 # scripts/ci/image-tools-check.sh runs it (default PDF/A output through Ghostscript, and
 # RaioPDF's OCR progress wrapper) on a scanned page in this image on every build, so a pin
 # that trips OCRmyPDF's gates fails there.
 # --------------------------------------------------------------------------------------
-FROM ${DEBIAN_IMAGE} AS runtime-base
+FROM ${UBUNTU_IMAGE} AS runtime-base
 ARG PAYLOAD
 SHELL ["/bin/sh", "-eu", "-c"]
 RUN apt-get update \
@@ -296,6 +339,9 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       python3 tini fontconfig fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb \
+ && rm -f /usr/bin/pebble \
+ && . /etc/os-release && [ "$ID" = ubuntu ] && [ "$VERSION_ID" = 26.04 ] \
+ && python3 -c 'import sys; assert sys.version_info[:2] == (3, 14), sys.version' \
  && groupadd -g 65532 togavsu \
  && useradd -u 65532 -g 65532 -d /nonexistent -M -s /usr/sbin/nologin togavsu \
  && install -d -o 65532 -g 65532 -m 0750 /var/lib/togavsu-pdf
@@ -319,9 +365,9 @@ COPY formbook/ ${PAYLOAD}/formbook/
 # (rules/data in the payload) and checks each pack against the manifest before serving it.
 COPY raio/packages/rules/data/ ${PAYLOAD}/rules/data/
 # The OCR tools are real files in the payload, and no copy of them is on PATH: a caller
-# that still reached for /usr/bin/gs, qpdf or tesseract fails instead of finding Debian's.
-# libxml2, libarchive and libcurl came only with Debian's Tesseract; the build stops if a
-# package brings any of them back.
+# that still reached for /usr/bin/gs, qpdf or tesseract fails instead of finding a
+# packaged one. The image carries no libxml2, libarchive or libcurl package; the build
+# stops if a package brings one in.
 RUN chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
  && for f in ocr/gs/bin/gs ocr/qpdf/bin/qpdf ocr/tesseract/bin/tesseract ocr/gs/lib/PDFA_def.ps \
       ocr/gs/iccprofiles/srgb.icc ocr/tesseract/share/tessdata/eng.traineddata; do \
@@ -332,7 +378,7 @@ RUN chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
       if command -v "$tool" >/dev/null 2>&1; then echo "$tool is on PATH outside the payload" >&2; exit 1; fi; \
     done \
  && if dpkg-query -W -f='${Package}\n' | grep -E '^(libxml2|libarchive|libcurl)'; then \
-      echo "a Debian package brought libxml2, libarchive or libcurl into the image" >&2; exit 1; \
+      echo "an Ubuntu package brought libxml2, libarchive or libcurl into the image" >&2; exit 1; \
     fi \
  && for f in jre/bin/java engine/stirling.jar mcp/app/index.mjs mcp/node/bin/node ocr/ocrmypdf \
       ocr/raiopdf-ocr-progress ocr/python/bin/python3 ocr/tesseract/bin/tesseract \
@@ -353,7 +399,9 @@ COPY formbook/LICENSE /usr/share/togavsu-pdf/licenses/formbook/LICENSE
 COPY --from=ocr-tools-build /out/licenses /usr/share/togavsu-pdf/licenses/ocr-tools
 COPY scripts/image/write-source-md.sh /usr/lib/togavsu-pdf/write-source-md.sh
 # The pins the OCR tools were built from: write-source-md.sh takes their versions, source
-# URLs and SHA-256 values from it.
+# URLs, SHA-256 values and the date they were last checked from it. It writes SOURCE.md and
+# /usr/share/licenses/togavsu/source-built.txt, the list of everything compiled from source
+# for this image (an image scan reads package lists and can't see those programs).
 COPY raio/installer/PINS.linux-x64.env /usr/lib/togavsu-pdf/PINS.linux-x64.env
 COPY --from=source-info /out/build-info.env /usr/lib/togavsu-pdf/build-info.env
 RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE \
@@ -361,7 +409,10 @@ RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE 
  && cp "$PAYLOAD/typst/NOTICE" /usr/share/togavsu-pdf/licenses/typst-NOTICE \
  && cp "$PAYLOAD/typst/packages/preview/cmarker/0.1.10/LICENSE" /usr/share/togavsu-pdf/licenses/cmarker-LICENSE \
  && cp "$PAYLOAD/jre/NOTICE" /usr/share/togavsu-pdf/licenses/temurin-NOTICE \
- && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" /usr/lib/togavsu-pdf/PINS.linux-x64.env > /usr/share/togavsu-pdf/SOURCE.md \
+ && install -d -m 0755 /usr/share/licenses/togavsu \
+ && sh /usr/lib/togavsu-pdf/write-source-md.sh "$PAYLOAD" /usr/lib/togavsu-pdf/PINS.linux-x64.env \
+      /usr/share/licenses/togavsu/source-built.txt > /usr/share/togavsu-pdf/SOURCE.md \
+ && test -s /usr/share/licenses/togavsu/source-built.txt \
  && rm /usr/lib/togavsu-pdf/write-source-md.sh /usr/lib/togavsu-pdf/PINS.linux-x64.env
 
 # GLIBC_TUNABLES is not set here: raio-serverd sets glibc.rtld.execstack=2 for the
@@ -394,8 +445,6 @@ RUN JAVA_BIN="$PAYLOAD/jre/bin/java" JAR_PATH="$PAYLOAD/engine/stirling.jar" bas
 # `docker run` as that user with no network. RAIO_SERVERD_TEST_STRICT=1 makes a missing
 # prerequisite (payload, program, package cache) fail instead of skip.
 # --------------------------------------------------------------------------------------
-FROM ${RUST_IMAGE} AS rust-toolchain
-
 FROM runtime-base AS serverd-test
 ARG PAYLOAD
 USER root
