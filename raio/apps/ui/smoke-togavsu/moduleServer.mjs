@@ -71,6 +71,14 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     apiRequests: [],
     /** Bodies posted to POST /documents/doc-1/save. */
     saves: [],
+    /**
+     * Togavsu: the versions written to the matter file, oldest first, each with the
+     * bytes it holds. A successful Save appends one; a failed Save (failNextSave)
+     * appends none, so a test can count versions across a failed save and a retry.
+     */
+    versions: [{ id: "version-1", bytes: initialPdf }],
+    /** Togavsu: one-shot. When true, the next Save answers 503 and changes nothing. */
+    failNextSave: false,
     prefs: new Map(),
     prefWrites: [],
     /** Autosave: the document's draft (JSON text) and its working copy bytes. */
@@ -418,6 +426,13 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     }
     if (method === "POST" && route === `/documents/${doc.id}/save`) {
       const body = await readBody(request);
+      // Togavsu: a failed write changes nothing, so the retry starts clean and
+      // writes exactly one version. The flag is one-shot.
+      if (state.failNextSave) {
+        state.failNextSave = false;
+        apiError(response, 503, "SAVE_FAILED", "The write failed.");
+        return;
+      }
       state.saves.push(new Uint8Array(body));
       // Save writes the working copy as a version and drops the draft.
       if (body.byteLength > 0) {
@@ -427,7 +442,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       }
       state.working = null;
       state.draft = null;
-      json(response, 200, { id: doc.id, file_id: doc.file_id, version_id: `version-${state.saves.length + 1}` });
+      const versionId = `version-${state.versions.length + 1}`;
+      state.versions.push({ id: versionId, bytes: fixturePdf });
+      json(response, 200, { id: doc.id, file_id: doc.file_id, version_id: versionId });
       return;
     }
     if (method === "PUT" && route === `/documents/${doc.id}/working`) {
@@ -541,6 +558,9 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       state.closed.length = 0;
       state.recoveryClaims.clear();
       state.largeDocumentThreshold = 52_428_800;
+      // Togavsu: back to the one original version, and the save-failure knob off.
+      state.versions = [{ id: "version-1", bytes: initialPdf }];
+      state.failNextSave = false;
     },
     // Togavsu: synthesize the result of a page operation with a source link.
     stageRecoveryOutput: (bytes) => {

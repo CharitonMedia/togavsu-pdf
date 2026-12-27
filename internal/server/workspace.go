@@ -527,7 +527,17 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
-	ver, err := s.addVersion(ctx, v.Token, f, s.docPath(d.ID))
+	// When the request carried baked bytes, the app already applied its pending edits
+	// into the working copy above: drop the draft before the version write so a failed
+	// write can't leave a stale draft to resurrect over the saved bytes. For an empty-body
+	// save (working copy untouched), drop the draft only after the version write succeeds.
+	if src != "" {
+		if err := s.dropDraft(d.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	ver, err := s.reuseOrAddVersion(ctx, v, f, d, src)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -539,12 +549,28 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
-	// The app applied its pending edits before it saved: the draft is done with.
-	if err := s.dropDraft(d.ID); err != nil {
-		s.fail(w, r, err)
-		return
+	if src == "" {
+		if err := s.dropDraft(d.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	s.done(w, r, http.StatusOK, d.ID, map[string]string{"id": d.ID, "file_id": f.ID, "version_id": ver.ID})
+}
+
+// reuseOrAddVersion writes the working copy as a new version of f, unless the file's
+// current version already holds the same bytes, in which case it returns that version.
+// That keeps one save to one version (a retry after a failed write, or saving unchanged
+// bytes twice, adds nothing) while still writing a new version when reverting to an
+// older version's bytes. An empty body (src "") always writes a new version, as the
+// documents contract says. The caller holds the document's lock.
+func (s *Server) reuseOrAddVersion(ctx context.Context, v viewer, f coreFile, d docRow, src string) (coreVersion, error) {
+	if src != "" && d.SHA256 != "" {
+		if cur, err := s.fileVersion(ctx, v.Token, f, ""); err == nil && cur.SHA256 != "" && cur.SHA256 == d.SHA256 {
+			return cur, nil
+		}
+	}
+	return s.addVersion(ctx, v.Token, f, s.docPath(d.ID))
 }
 
 // saveDocumentAs publishes the working copy (with the body's new bytes, if any) as a new
@@ -578,6 +604,15 @@ func (s *Server) saveDocumentAs(w http.ResponseWriter, r *http.Request, v viewer
 		s.fail(w, r, err)
 		return
 	}
+	// When the request carried baked bytes, drop the draft before publishing so a failed
+	// publish can't leave a stale draft to resurrect over the saved bytes. For an
+	// empty-body Save As, drop the draft only after the publish succeeds.
+	if src != "" {
+		if err := s.dropDraft(d.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
 	f, err := s.publishFile(ctx, v.Token, matterID, name, s.docPath(d.ID), d.AttorneyOnly)
 	if err != nil {
 		s.fail(w, r, err)
@@ -597,9 +632,11 @@ UPDATE workspace_documents SET file_id = $2, version_id = NULLIF($3, ''), matter
 		s.fail(w, r, err)
 		return
 	}
-	if err := s.dropDraft(d.ID); err != nil {
-		s.fail(w, r, err)
-		return
+	if src == "" {
+		if err := s.dropDraft(d.ID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	s.done(w, r, http.StatusCreated, d.ID, map[string]string{"id": d.ID, "file_id": f.ID, "version_id": ver})
 }

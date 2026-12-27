@@ -27,6 +27,9 @@ type RangeReader = (begin: number, end: number) => Promise<Uint8Array>;
 
 export class RaioPdfRangeTransport extends PDFDataRangeTransport {
   #aborted = false;
+  // Togavsu: C04 — notify listeners when abort() runs so a queued or in-flight
+  // streamed load can destroy its loading task and release the shared queue.
+  readonly #abortListeners = new Set<() => void>();
   readonly #readRange: RangeReader;
   readonly #onReadError: ((error: unknown) => void) | undefined;
 
@@ -42,6 +45,19 @@ export class RaioPdfRangeTransport extends PDFDataRangeTransport {
 
   get aborted(): boolean {
     return this.#aborted;
+  }
+
+  // Togavsu: C04 — subscribe to abort() so lib/pdfjs.ts can cancel a pending
+  // streamed loadingTask when the preview effect disposes.
+  onAbort(listener: () => void): () => void {
+    if (this.#aborted) {
+      listener();
+      return () => undefined;
+    }
+    this.#abortListeners.add(listener);
+    return () => {
+      this.#abortListeners.delete(listener);
+    };
   }
 
   override requestDataRange(begin: number, end: number): void {
@@ -75,6 +91,11 @@ export class RaioPdfRangeTransport extends PDFDataRangeTransport {
   override abort(): void {
     this.#aborted = true;
     super.abort();
+    // Togavsu: C04 — wake abort subscribers (lib/pdfjs.ts) once.
+    for (const listener of this.#abortListeners) {
+      listener();
+    }
+    this.#abortListeners.clear();
   }
 }
 
