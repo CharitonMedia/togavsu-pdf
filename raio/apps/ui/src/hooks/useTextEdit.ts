@@ -6,7 +6,7 @@ import {
 } from "@raiopdf/engine-api";
 import type { TextLayerCoverage } from "@raiopdf/rules";
 import type { PDFDocumentProxy } from "../lib/pdfjs";
-import { loadPdfDocument } from "../lib/pdfjs";
+import { destroyPdfDocument, loadPdfDocument } from "../lib/pdfjs";
 import { extractPageText, type ExtractedPageText } from "../lib/pageTextCache";
 import { readPdfRange, type FileGrant } from "../lib/filePort";
 import { materializePdfBytesGrant } from "../lib/dropMaterialize";
@@ -992,7 +992,8 @@ export function useTextEdit({
                 pdfDocument: candidatePdf,
               });
             } finally {
-              await candidatePdf.loadingTask.destroy();
+              // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+              await destroyPdfDocument(candidatePdf);
             }
             let originalPages: readonly ExtractedPageText[] = selectedPageLocal
               ? originalPagesRaw.map((page) => ({
@@ -1088,7 +1089,8 @@ export function useTextEdit({
             return;
           } finally {
             if (selectedPageLocal && localProxy) {
-              await localProxy.loadingTask.destroy();
+              // Togavsu: C04 — serialized destroy (lib/pdfjs.ts).
+              await destroyPdfDocument(localProxy);
             }
           }
         } catch (error) {

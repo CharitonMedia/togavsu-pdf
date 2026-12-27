@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadPdfDocument, type PDFDocumentProxy } from "../lib/pdfjs";
+import { destroyPdfDocument, loadPdfDocument, type PDFDocumentProxy } from "../lib/pdfjs";
 import "./PdfMiniThumb.css";
 
 export interface PdfMiniThumbProps {
@@ -85,7 +85,11 @@ export function PdfMiniThumb({
       renderTask?.cancel();
       // Only a document this component loaded itself is destroyed here; an
       // injected proxy belongs to the caller.
-      void selfLoadedDocument?.loadingTask.destroy();
+      // Togavsu: C04 — serialized destroy (lib/pdfjs.ts) so this never races
+      // the preview's next load on the module's shared worker port.
+      if (selfLoadedDocument) {
+        void destroyPdfDocument(selfLoadedDocument);
+      }
     };
   }, [bytes, pdfDocument, targetHeight, targetWidth]);
 
