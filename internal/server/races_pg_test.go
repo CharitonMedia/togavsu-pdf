@@ -649,9 +649,10 @@ func TestSaveRetryAfterACoreFailureWritesOneVersion(t *testing.T) {
 		s.saveDocument(w, r, v)
 		return w
 	}
-	// The version write fails: the edits stay in the working copy, the draft has already
-	// gone (it went before the write), and no version was written.
-	if w := save(); w.Code != http.StatusServiceUnavailable {
+	// The version write fails (core 503 maps to 502 IO_ERROR): the edits stay in the
+	// working copy, the draft has already gone (it went before the write), and no version
+	// was written.
+	if w := save(); w.Code != http.StatusBadGateway {
 		t.Fatalf("failed save: %d %s", w.Code, w.Body)
 	}
 	if got := core.versionList("f-1"); len(got) != 0 {
