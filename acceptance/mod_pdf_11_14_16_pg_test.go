@@ -365,6 +365,9 @@ func TestMODPDF14Preferences(t *testing.T) {
 func TestMODPDF16EveryEndpointInOpenAPIAndHelp(t *testing.T) {
 	k := installed(t)
 	var doc struct {
+		Servers []struct {
+			URL string `json:"url"`
+		} `json:"servers"`
 		Paths      map[string]map[string]map[string]any `json:"paths"`
 		Components struct {
 			SecuritySchemes map[string]map[string]string `json:"securitySchemes"`
@@ -374,11 +377,23 @@ func TestMODPDF16EveryEndpointInOpenAPIAndHelp(t *testing.T) {
 	if doc.Components.SecuritySchemes["contextToken"]["name"] != "X-Togavsu-Context-Token" {
 		t.Fatalf("security scheme: %v", doc.Components)
 	}
+	// The document's paths are the module's own, without the /m/pdf prefix, and
+	// "servers" carries the prefix: the core serves the module at /m/pdf, strips one
+	// copy of that prefix before forwarding, and adds the prefix itself when it calls a
+	// module tool as an agent, so a path that already carried the prefix would be
+	// doubled and the module's router would answer a bare 404.
+	if len(doc.Servers) != 1 || doc.Servers[0].URL != "/m/pdf" {
+		t.Fatalf("servers %v, want one entry /m/pdf", doc.Servers)
+	}
+	server := doc.Servers[0].URL
 	seen := map[string]bool{}
 	var ops []string
 	for p, methods := range doc.Paths {
-		if !strings.HasPrefix(p, "/m/pdf/api/") {
-			t.Errorf("a path outside /m/pdf/api/: %s", p)
+		if !strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/m/") {
+			t.Errorf("a path that is not the module's own /api/ path: %s", p)
+		}
+		if !strings.HasPrefix(server+p, "/m/pdf/api/") {
+			t.Errorf("a public address outside /m/pdf/api/: %s%s", server, p)
 		}
 		for m, op := range methods {
 			id, _ := op["operationId"].(string)

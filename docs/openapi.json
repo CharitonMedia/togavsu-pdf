@@ -14,7 +14,7 @@
   },
   "openapi": "3.0.3",
   "paths": {
-    "/m/pdf/api/config": {
+    "/api/config": {
       "get": {
         "operationId": "getAppConfig",
         "parameters": [],
@@ -39,7 +39,7 @@
         "summary": "The module settings the app reads (default pack, OCR languages, size limits)"
       }
     },
-    "/m/pdf/api/diagnostics": {
+    "/api/diagnostics": {
       "get": {
         "operationId": "getDiagnostics",
         "parameters": [],
@@ -64,7 +64,7 @@
         "summary": "Scrubbed diagnostics: engine, tools, jobs, work folder (admin)"
       }
     },
-    "/m/pdf/api/documents": {
+    "/api/documents": {
       "get": {
         "operationId": "listDocuments",
         "parameters": [],
@@ -130,7 +130,7 @@
         "summary": "Open a matter file version as a working copy (file_id, version_id optional)"
       }
     },
-    "/m/pdf/api/documents/{id}": {
+    "/api/documents/{id}": {
       "delete": {
         "operationId": "closeDocument",
         "parameters": [
@@ -204,7 +204,7 @@
         "summary": "One open document"
       }
     },
-    "/m/pdf/api/documents/{id}/content": {
+    "/api/documents/{id}/content": {
       "get": {
         "operationId": "readDocumentContent",
         "parameters": [
@@ -241,7 +241,7 @@
         "summary": "The working copy's bytes; send Range for a byte range"
       }
     },
-    "/m/pdf/api/documents/{id}/draft": {
+    "/api/documents/{id}/draft": {
       "delete": {
         "operationId": "deleteDraft",
         "parameters": [
@@ -350,7 +350,7 @@
         "summary": "Autosave the app's unsaved edits for a document (any JSON)"
       }
     },
-    "/m/pdf/api/documents/{id}/print": {
+    "/api/documents/{id}/print": {
       "post": {
         "operationId": "printDocument",
         "parameters": [
@@ -394,7 +394,7 @@
         "summary": "A one-time link that opens the working copy in a new tab to print"
       }
     },
-    "/m/pdf/api/documents/{id}/recovery-claim": {
+    "/api/documents/{id}/recovery-claim": {
       "delete": {
         "operationId": "releaseDocumentRecovery",
         "parameters": [
@@ -494,7 +494,7 @@
         "summary": "Claim a document for recovery in one browser tab"
       }
     },
-    "/m/pdf/api/documents/{id}/save": {
+    "/api/documents/{id}/save": {
       "post": {
         "operationId": "saveDocument",
         "parameters": [
@@ -539,7 +539,7 @@
         "summary": "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)"
       }
     },
-    "/m/pdf/api/documents/{id}/save-as": {
+    "/api/documents/{id}/save-as": {
       "post": {
         "operationId": "saveDocumentAs",
         "parameters": [
@@ -600,7 +600,7 @@
         "summary": "Publish as a new file on a matter (body: new PDF bytes, or empty for the working copy)"
       }
     },
-    "/m/pdf/api/documents/{id}/working": {
+    "/api/documents/{id}/working": {
       "put": {
         "operationId": "putWorkingCopy",
         "parameters": [
@@ -661,7 +661,7 @@
         "summary": "Keep new PDF bytes in the working copy without saving a version (autosave); drop_draft=1 removes the draft with them"
       }
     },
-    "/m/pdf/api/host/{command}": {
+    "/api/host/{command}": {
       "post": {
         "operationId": "runHostCommand",
         "parameters": [
@@ -730,7 +730,7 @@
         "summary": "Run a RaioPDF command with document ids for files (long ones answer 202 with a job id)"
       }
     },
-    "/m/pdf/api/jobs": {
+    "/api/jobs": {
       "get": {
         "operationId": "listJobs",
         "parameters": [
@@ -764,7 +764,7 @@
         "summary": "The viewer's recent jobs, newest first"
       }
     },
-    "/m/pdf/api/jobs/{id}": {
+    "/api/jobs/{id}": {
       "get": {
         "operationId": "getJob",
         "parameters": [
@@ -798,7 +798,7 @@
         "summary": "A job's status, progress and result"
       }
     },
-    "/m/pdf/api/jobs/{id}/cancel": {
+    "/api/jobs/{id}/cancel": {
       "post": {
         "operationId": "cancelJob",
         "parameters": [
@@ -842,7 +842,7 @@
         "summary": "Cancel a job"
       }
     },
-    "/m/pdf/api/jobs/{id}/events": {
+    "/api/jobs/{id}/events": {
       "get": {
         "operationId": "streamJobEvents",
         "parameters": [
@@ -879,7 +879,7 @@
         "summary": "A job's progress as NDJSON, then its result or error"
       }
     },
-    "/m/pdf/api/matters": {
+    "/api/matters": {
       "get": {
         "operationId": "listMatters",
         "parameters": [
@@ -913,7 +913,7 @@
         "summary": "Matters the viewer can see (query filters by number or name)"
       }
     },
-    "/m/pdf/api/matters/{matter_id}/files": {
+    "/api/matters/{matter_id}/files": {
       "get": {
         "operationId": "listMatterFiles",
         "parameters": [
@@ -955,7 +955,7 @@
         "summary": "Files on a matter (type=pdf keeps the PDFs)"
       }
     },
-    "/m/pdf/api/ops": {
+    "/api/ops": {
       "get": {
         "operationId": "listOps",
         "parameters": [],
@@ -980,7 +980,7 @@
         "summary": "The engine's operations for agents, each with its input schema"
       }
     },
-    "/m/pdf/api/ops/{op}": {
+    "/api/ops/{op}": {
       "post": {
         "operationId": "runOp",
         "parameters": [
@@ -1085,7 +1085,7 @@
         "summary": "Run an engine operation; short ones answer at once, the rest answer 202 with a job id"
       }
     },
-    "/m/pdf/api/packs": {
+    "/api/packs": {
       "get": {
         "operationId": "listPacks",
         "parameters": [],
@@ -1154,7 +1154,7 @@
         "summary": "Copy a pack into a firm pack (from, id, name) (admin)"
       }
     },
-    "/m/pdf/api/packs/{id}": {
+    "/api/packs/{id}": {
       "delete": {
         "operationId": "deleteFirmPack",
         "parameters": [
@@ -1220,7 +1220,7 @@
         "summary": "A pack as shipped, with the firm's values for it"
       }
     },
-    "/m/pdf/api/packs/{id}/values": {
+    "/api/packs/{id}/values": {
       "delete": {
         "operationId": "resetPackValue",
         "parameters": [
@@ -1313,7 +1313,7 @@
         "summary": "Set firm values in a pack: [{pointer, value}] (admin)"
       }
     },
-    "/m/pdf/api/prefs": {
+    "/api/prefs": {
       "get": {
         "operationId": "getPrefs",
         "parameters": [],
@@ -1338,7 +1338,7 @@
         "summary": "The viewer's preferences, with firm defaults for keys they haven't set"
       }
     },
-    "/m/pdf/api/prefs/firm": {
+    "/api/prefs/firm": {
       "get": {
         "operationId": "listFirmPrefs",
         "parameters": [],
@@ -1363,7 +1363,7 @@
         "summary": "Firm default preferences (admin)"
       }
     },
-    "/m/pdf/api/prefs/{key}": {
+    "/api/prefs/{key}": {
       "delete": {
         "operationId": "deletePref",
         "parameters": [
@@ -1440,7 +1440,7 @@
         "summary": "Set one of the viewer's preferences (body: the value as text)"
       }
     },
-    "/m/pdf/api/prefs/{key}/firm": {
+    "/api/prefs/{key}/firm": {
       "delete": {
         "operationId": "deleteFirmPref",
         "parameters": [
@@ -1516,7 +1516,7 @@
         "summary": "Publish the admin's own value as the firm default (stamps, case profiles, binder preset, filing preferences) (admin)"
       }
     },
-    "/m/pdf/api/print": {
+    "/api/print": {
       "post": {
         "operationId": "printBytes",
         "parameters": [
@@ -1561,7 +1561,7 @@
         "summary": "A one-time link that opens the body's PDF in a new tab to print"
       }
     },
-    "/m/pdf/api/print/{token}": {
+    "/api/print/{token}": {
       "get": {
         "operationId": "openPrintLink",
         "parameters": [
@@ -1594,7 +1594,7 @@
         "summary": "A print link's PDF, once (the url printDocument or printBytes answers; the token is the credential)"
       }
     },
-    "/m/pdf/api/settings": {
+    "/api/settings": {
       "get": {
         "operationId": "getSettings",
         "parameters": [],
@@ -1653,7 +1653,7 @@
         "summary": "Save module settings ({key: value}) (admin)"
       }
     },
-    "/m/pdf/api/templates": {
+    "/api/templates": {
       "get": {
         "operationId": "listTemplates",
         "parameters": [],
@@ -1678,7 +1678,7 @@
         "summary": "formbook courts and document types"
       }
     },
-    "/m/pdf/api/templates/render": {
+    "/api/templates/render": {
       "post": {
         "operationId": "renderTemplate",
         "parameters": [],
@@ -1731,7 +1731,7 @@
         "summary": "Render a caption or cover page as an unsaved document"
       }
     },
-    "/m/pdf/api/tools": {
+    "/api/tools": {
       "get": {
         "operationId": "listTools",
         "parameters": [],
@@ -1756,7 +1756,7 @@
         "summary": "RaioPDF's tools for agents, each with its input schema (file fields take document or file ids)"
       }
     },
-    "/m/pdf/api/tools/{tool}": {
+    "/api/tools/{tool}": {
       "get": {
         "operationId": "getTool",
         "parameters": [
@@ -1918,7 +1918,7 @@
         "summary": "Run a RaioPDF tool; outputs are published on matter_id and come back as core file ids"
       }
     },
-    "/m/pdf/api/uploads": {
+    "/api/uploads": {
       "post": {
         "operationId": "startUpload",
         "parameters": [],
@@ -1961,7 +1961,7 @@
         "summary": "Start a chunked upload of a local PDF (name, size)"
       }
     },
-    "/m/pdf/api/uploads/{upload_id}": {
+    "/api/uploads/{upload_id}": {
       "delete": {
         "operationId": "abortUpload",
         "parameters": [
@@ -2046,7 +2046,7 @@
         "summary": "Send one chunk at the bytes received so far (X-Upload-Offset or offset)"
       }
     },
-    "/m/pdf/api/uploads/{upload_id}/finish": {
+    "/api/uploads/{upload_id}/finish": {
       "post": {
         "operationId": "finishUpload",
         "parameters": [
@@ -2090,5 +2090,10 @@
         "summary": "Finish an upload: an unsaved document with no source file"
       }
     }
-  }
+  },
+  "servers": [
+    {
+      "url": "/m/pdf"
+    }
+  ]
 }

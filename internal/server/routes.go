@@ -150,13 +150,20 @@ func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.openapiDoc())
 }
 
+// openapiDoc is the module's OpenAPI document. Paths are the module's own, without the
+// /m/pdf prefix, and "servers" carries the prefix: the core serves the module at
+// /m/pdf, strips one copy of that prefix before forwarding, and adds the prefix itself
+// when it calls a module tool as an agent (the core reads a tool's path as under
+// /m/{module}), so a path that already carried the prefix would be doubled and the
+// module's router would answer a bare 404. Server plus path is the public address
+// (/m/pdf/api/...).
 func (s *Server) openapiDoc() map[string]any {
 	paths := map[string]map[string]any{}
 	for _, rt := range s.routes() {
 		if rt.Op == "" {
 			continue
 		}
-		p := prefix + rt.Path
+		p := rt.Path
 		if paths[p] == nil {
 			paths[p] = map[string]any{}
 		}
@@ -220,6 +227,7 @@ func (s *Server) openapiDoc() map[string]any {
 	return map[string]any{
 		"openapi": "3.0.3",
 		"info":    map[string]string{"title": "PDF", "version": versionString()},
+		"servers": []map[string]any{{"url": prefix}},
 		"paths":   paths,
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
