@@ -70,14 +70,24 @@ export async function installPdfjsWorkerForModule(
 
 export async function loadPdfDocument(bytes: Uint8Array): Promise<PDFDocumentProxy> {
   const copy = new Uint8Array(bytes);
-  return getDocument({
-    data: copy,
-    cMapUrl: `${pdfjsAssetBaseUrl}cmaps/`,
-    cMapPacked: true,
-    standardFontDataUrl: `${pdfjsAssetBaseUrl}standard_fonts/`,
-    wasmUrl: `${pdfjsAssetBaseUrl}wasm/`,
-  }).promise;
+  return runOnTaskQueue(() =>
+    getDocument({
+      data: copy,
+      cMapUrl: `${pdfjsAssetBaseUrl}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${pdfjsAssetBaseUrl}standard_fonts/`,
+      wasmUrl: `${pdfjsAssetBaseUrl}wasm/`,
+    }).promise,
+  );
 }
+
+// Togavsu: C04 — duck-typed abort surface implemented by RaioPdfRangeTransport
+// so canceled streamed loads can destroy their loadingTask and release the
+// shared worker queue.
+type AbortableRangeTransport = PDFDataRangeTransport & {
+  readonly aborted?: boolean;
+  onAbort?: (listener: () => void) => () => void;
+};
 
 /**
  * Streamed open over a range transport [R1-4]. BOTH `disableAutoFetch` and
@@ -88,16 +98,102 @@ export async function loadPdfDocument(bytes: Uint8Array): Promise<PDFDocumentPro
 export async function loadStreamedPdfDocument(
   transport: PDFDataRangeTransport,
 ): Promise<PDFDocumentProxy> {
-  return getDocument({
-    range: transport,
-    rangeChunkSize: STREAMED_RANGE_CHUNK_SIZE,
-    disableAutoFetch: true,
-    disableStream: true,
-    cMapUrl: `${pdfjsAssetBaseUrl}cmaps/`,
-    cMapPacked: true,
-    standardFontDataUrl: `${pdfjsAssetBaseUrl}standard_fonts/`,
-    wasmUrl: `${pdfjsAssetBaseUrl}wasm/`,
-  }).promise;
+  const abortable = transport as AbortableRangeTransport;
+  return runOnTaskQueue(async () => {
+    // Togavsu: C04 — skip starting getDocument if the transport was already
+    // aborted while waiting in the shared queue.
+    if (abortable.aborted) {
+      throw new Error("Streamed PDF load aborted.");
+    }
+
+    const loadingTask = getDocument({
+      range: transport,
+      rangeChunkSize: STREAMED_RANGE_CHUNK_SIZE,
+      disableAutoFetch: true,
+      disableStream: true,
+      cMapUrl: `${pdfjsAssetBaseUrl}cmaps/`,
+      cMapPacked: true,
+      standardFontDataUrl: `${pdfjsAssetBaseUrl}standard_fonts/`,
+      wasmUrl: `${pdfjsAssetBaseUrl}wasm/`,
+    });
+
+    if (typeof abortable.onAbort !== "function") {
+      return loadingTask.promise;
+    }
+
+    // Togavsu: C04 — if the transport aborts before the streamed open resolves
+    // (closing or switching away from a large PDF), destroy the loadingTask
+    // and await its teardown before releasing the shared worker queue.
+    let destroyPromise: Promise<void> | null = null;
+    let rejectCancelled: ((reason: Error) => void) | null = null;
+    const cancelledPromise = new Promise<never>((_resolve, reject) => {
+      rejectCancelled = reject;
+    });
+
+    const unsubscribe = abortable.onAbort(() => {
+      if (destroyPromise) {
+        return;
+      }
+      destroyPromise = Promise.resolve()
+        .then(() =>
+          typeof loadingTask.destroy === "function" ? loadingTask.destroy() : undefined,
+        )
+        .catch(() => undefined);
+      void destroyPromise.finally(() => {
+        rejectCancelled?.(new Error("Streamed PDF load aborted."));
+      });
+    });
+
+    const taskPromise = loadingTask.promise;
+    void taskPromise.catch(() => undefined);
+    void cancelledPromise.catch(() => undefined);
+
+    try {
+      return await Promise.race([taskPromise, cancelledPromise]);
+    } finally {
+      unsubscribe();
+      if (destroyPromise) {
+        await destroyPromise;
+      }
+    }
+  });
+}
+
+// Togavsu: C04. The module build shares ONE blob-URL worker across every
+// document through GlobalWorkerOptions.workerPort (installPdfjsWorkerForModule
+// above). pdf.js caches one PDFWorker per port and marks it "being destroyed"
+// the moment a loading task's destroy() starts, refusing new getDocument calls
+// on that port until the destroy finishes. Every page mutation (rotate,
+// delete, reorder, OCR ...) commits new bytes, which tears the old preview
+// down and loads a new one in the same frame — unserialized, the new load
+// always loses that race and the preview dies with "PDFWorker.create - the
+// worker is being destroyed", leaving zero canvases. So every destroy goes
+// through destroyPdfDocument and every load through the two loaders above,
+// and the two run in order — the await pattern pdf.js's own error message
+// asks for. Desktop and plain-browser builds never set workerPort, so they
+// take the pass-through path and are unchanged.
+let taskQueue: Promise<void> = Promise.resolve();
+
+function runOnTaskQueue<T>(operation: () => Promise<T>): Promise<T> {
+  if (!GlobalWorkerOptions.workerPort) {
+    return operation();
+  }
+
+  const running = taskQueue.then(operation);
+  // The queue itself never rejects; each caller still sees its own result.
+  taskQueue = running.then(() => undefined, () => undefined);
+  return running;
+}
+
+/**
+ * Togavsu: C04. Destroys a loaded pdf.js document through the shared task
+ * queue, so a load that follows never races this destroy on the module's
+ * shared worker port. Resolves when the document is fully destroyed.
+ */
+export function destroyPdfDocument(
+  pdfDocument: Pick<PDFDocumentProxy, "loadingTask">,
+): Promise<void> {
+  return runOnTaskQueue(() => pdfDocument.loadingTask.destroy());
 }
 
 export function getPdfLoadErrorMessage(error: unknown): string {
