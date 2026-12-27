@@ -455,7 +455,25 @@ type fakeCore struct {
 	settingsDown bool
 	mu           sync.Mutex
 	sums         map[string]string
-	n            int
+	upSizes      map[string]int64
+	// versions are the versions written to each file, oldest first, with the bytes each
+	// holds, so Save's "already a version" check and the durability tests can read them.
+	versions map[string][]fakeVersion
+	n        int
+}
+
+// fakeVersion is one version fakeCore wrote: its id and the bytes' SHA-256 and size.
+type fakeVersion struct {
+	id     string
+	sha256 string
+	size   int64
+}
+
+// versionList copies a file's versions, oldest first, under the lock.
+func (c *fakeCore) versionList(fileID string) []fakeVersion {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]fakeVersion{}, c.versions[fileID]...)
 }
 
 func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -479,22 +497,47 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, c.settings)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1":
 		writeJSON(w, http.StatusOK, map[string]any{"id": "f-1", "name": "sample.pdf", "matter_id": "m-1"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1/versions":
+		data := []map[string]any{}
+		for i, v := range c.versions["f-1"] {
+			data = append(data, map[string]any{"id": v.id, "file_id": "f-1", "number": i + 1, "size_bytes": v.size, "sha256": v.sha256, "media_type": "application/pdf", "created_at": "2026-12-18T00:00:00Z"})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": data, "page": map[string]any{"next_cursor": nil}})
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/matters/m-1":
 		writeJSON(w, http.StatusOK, map[string]any{"id": "m-1", "name": "Sample v. Placeholder"})
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/file-uploads":
 		c.n++
 		id := "up-" + strconv.Itoa(c.n)
 		c.sums[id] = body["sha256"].(string)
+		if sz, ok := body["size_bytes"].(float64); ok {
+			if c.upSizes == nil {
+				c.upSizes = map[string]int64{}
+			}
+			c.upSizes[id] = int64(sz)
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": id})
 	case r.Method == http.MethodPut || strings.HasSuffix(r.URL.Path, "/complete"):
 		writeJSON(w, http.StatusOK, map[string]any{})
-	case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/files/f-1/versions" || r.URL.Path == "/api/v1/files"):
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/files/f-1/versions":
 		if upload(body) == c.fail {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		c.n++
-		writeJSON(w, http.StatusOK, map[string]any{"id": "v-" + strconv.Itoa(c.n), "current_version_id": "v-" + strconv.Itoa(c.n)})
+		vid := "v-" + strconv.Itoa(c.n)
+		up := body["upload_id"].(string)
+		if c.versions == nil {
+			c.versions = map[string][]fakeVersion{}
+		}
+		c.versions["f-1"] = append(c.versions["f-1"], fakeVersion{id: vid, sha256: c.sums[up], size: c.upSizes[up]})
+		writeJSON(w, http.StatusOK, map[string]any{"id": vid, "file_id": "f-1", "number": len(c.versions["f-1"]), "size_bytes": c.upSizes[up], "sha256": c.sums[up], "media_type": "application/pdf", "created_at": "2026-12-18T00:00:00Z"})
+	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/files":
+		if upload(body) == c.fail {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		c.n++
+		writeJSON(w, http.StatusOK, map[string]any{"id": "f-new-" + strconv.Itoa(c.n), "current_version_id": "v-" + strconv.Itoa(c.n)})
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -569,6 +612,149 @@ func TestSavesOfOneDocumentTakeTurns(t *testing.T) {
 				t.Fatalf("working copy %q, dirty %v: want the unpublished second bytes, marked unsaved", working, dirty)
 			}
 		})
+	}
+}
+
+// A Save whose version write fails keeps the edits in the working copy and has already
+// dropped the draft, and a retry writes exactly one version holding those edits: no lost
+// edits, no duplicate, and the failed write left no half version behind.
+func TestSaveRetryAfterACoreFailureWritesOneVersion(t *testing.T) {
+	s := testServer(t)
+	ctx := context.Background()
+	core := &fakeCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	d, err := s.newDoc(ctx, docRow{UserID: "user-1", Name: "sample.pdf", Origin: "file",
+		FileID: sql.NullString{String: "f-1", Valid: true}, MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A draft is present, as the app leaves when it has pending edits.
+	if err := os.WriteFile(s.draftPath(d.ID), []byte(`{"pendingEdits":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := viewer{UserID: "user-1", Token: "tok"}
+	edited := []byte(pdfMagic + " edited for Avery Sample")
+	_, failSha, _ := sumOf(edited)
+	core.fail = failSha
+	save := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save", bytes.NewReader(edited))
+		r.SetPathValue("id", d.ID)
+		w := httptest.NewRecorder()
+		s.saveDocument(w, r, v)
+		return w
+	}
+	// The version write fails: the edits stay in the working copy, the draft has already
+	// gone (it went before the write), and no version was written.
+	if w := save(); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("failed save: %d %s", w.Code, w.Body)
+	}
+	if got := core.versionList("f-1"); len(got) != 0 {
+		t.Fatalf("a failed save wrote %d versions, want 0", len(got))
+	}
+	if _, err := os.Stat(s.draftPath(d.ID)); !os.IsNotExist(err) {
+		t.Fatalf("the draft after a failed save: %v", err)
+	}
+	working, err := os.ReadFile(s.docPath(d.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(working, edited) {
+		t.Fatalf("working copy %q, want the edited bytes", working)
+	}
+	dirtyOf := func() bool {
+		var dirty bool
+		if err := s.c.DB.QueryRowContext(ctx, `SELECT dirty FROM workspace_documents WHERE id = $1`, d.ID).Scan(&dirty); err != nil {
+			t.Fatal(err)
+		}
+		return dirty
+	}
+	if !dirtyOf() {
+		t.Fatal("the working copy after a failed save is not marked unsaved")
+	}
+
+	// The retry writes exactly one version, holding the edited bytes.
+	core.fail = ""
+	if w := save(); w.Code != http.StatusOK {
+		t.Fatalf("retry: %d %s", w.Code, w.Body)
+	}
+	got := core.versionList("f-1")
+	if len(got) != 1 {
+		t.Fatalf("the retry left %d versions, want 1", len(got))
+	}
+	if _, wantSha, _ := sumOf(edited); got[0].sha256 != wantSha {
+		t.Fatalf("the version holds %s, want the edited bytes %s", got[0].sha256, wantSha)
+	}
+	var versionID sql.NullString
+	if err := s.c.DB.QueryRowContext(ctx, `SELECT version_id FROM workspace_documents WHERE id = $1`, d.ID).Scan(&versionID); err != nil {
+		t.Fatal(err)
+	}
+	if !versionID.Valid || versionID.String != got[0].id {
+		t.Fatalf("the document points at %q, want %q", versionID.String, got[0].id)
+	}
+	if dirtyOf() {
+		t.Fatal("the document is still marked unsaved after a successful save")
+	}
+}
+
+// Saving the same bytes twice writes one version: the second save finds its bytes already
+// are a version and reuses it, so a save with no change adds nothing.
+func TestSavingIdenticalBytesTwiceWritesNoSecondVersion(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "sample.pdf", Origin: "file",
+		FileID: sql.NullString{String: "f-1", Valid: true}, MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := viewer{UserID: "user-1", Token: "tok"}
+	same := []byte(pdfMagic + " the same bytes")
+	save := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save", bytes.NewReader(same))
+		r.SetPathValue("id", d.ID)
+		w := httptest.NewRecorder()
+		s.saveDocument(w, r, v)
+		return w
+	}
+	if w := save(); w.Code != http.StatusOK {
+		t.Fatalf("first save: %d %s", w.Code, w.Body)
+	}
+	if w := save(); w.Code != http.StatusOK {
+		t.Fatalf("second save: %d %s", w.Code, w.Body)
+	}
+	if got := core.versionList("f-1"); len(got) != 1 {
+		t.Fatalf("two identical saves left %d versions, want 1", len(got))
+	}
+}
+
+// A successful save drops the draft, as the documents contract says.
+func TestSaveDropsTheDraft(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "sample.pdf", Origin: "file",
+		FileID: sql.NullString{String: "f-1", Valid: true}, MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.draftPath(d.ID), []byte(`{"pendingEdits":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save", bytes.NewReader([]byte(pdfMagic+" saved")))
+	r.SetPathValue("id", d.ID)
+	w := httptest.NewRecorder()
+	s.saveDocument(w, r, viewer{UserID: "user-1", Token: "tok"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(s.draftPath(d.ID)); !os.IsNotExist(err) {
+		t.Fatalf("the draft after a save: %v", err)
 	}
 }
 

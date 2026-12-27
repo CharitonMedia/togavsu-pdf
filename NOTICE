@@ -197,3 +197,9 @@ What we changed
              render failure hook (window.__RAIOPDF_TEST_FAIL_RENDER_PAGE__) so the failure
              path is testable. Regressions: src/lib/pdfjsQueue.test.ts and
              smoke-togavsu/preview-rotation.smoke.ts.
+  raio/apps/ui/smoke-togavsu/  (C05: preserve PDF edits through save and reopen)
+             The fake module server now tracks the versions a save writes and can fail the
+             next save once before touching any state; resetDocument resets both. New
+             save-roundtrip.smoke.ts: a saved version carries the reorder, the rotation and
+             the comment, the version the document opened from is untouched, a failed save
+             keeps the edits and adds no version, and the retry writes exactly one.

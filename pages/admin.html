@@ -94,7 +94,7 @@
 <h2>Jobs</h2>
 <table><tbody>{{range $k, $v := .Data.Jobs}}<tr><td>{{$k}}</td><td>{{$v}}</td></tr>{{end}}</tbody></table>
 <h2>Work folder</h2>
-<p>{{.Data.Documents}} open documents, {{.Data.WorkFiles}} files, {{mb .Data.WorkBytes}}.</p>
+<p>{{.Data.Documents}} open documents, {{.Data.WorkFiles}} files, {{size .Data.WorkBytes}}.</p>
 <h2>Recent events</h2>
 <ul>{{range .Data.Events}}<li>{{.At}}: {{.Text}}</li>{{else}}<li>None.</li>{{end}}</ul>
 {{template "foot" .}}{{end}}
