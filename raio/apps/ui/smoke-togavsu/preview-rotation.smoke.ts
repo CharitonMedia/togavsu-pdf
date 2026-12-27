@@ -6,8 +6,8 @@
 // behavior end to end: rotation, undo and redo, restored tabs, a page render
 // failure, the unmodified original file and the clean save boundary (C05).
 //
-// Each test opens the module fresh; the shared state between them is the
-// server's autosaved working copy, which is what a restored tab gets back.
+// Each test resets the stand-in server so it is independent and never carries
+// a lingering recovery claim or un-flushed autosave from an earlier test.
 import { fileURLToPath } from "node:url";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -91,6 +91,7 @@ test("rotate right on a stamped PDF keeps the preview alive in a fresh session",
   const canvases = app.locator('[data-testid="pdf-page-canvas"]');
 
   await test.step("open the stamped document in a fresh session", async () => {
+    server.resetDocument();
     await page.goto(`${server.origin}/`);
     const frame = await moduleFrame(page);
     await expect(app.getByRole("button", { name: "Page 1", exact: true })).toBeVisible();
@@ -160,18 +161,20 @@ test("rotate left undoes the rotation and rotate right redoes it", async ({ page
   const app = page.frameLocator("iframe#module");
   const canvases = app.locator('[data-testid="pdf-page-canvas"]');
 
-  await test.step("the autosaved rotation comes back on a fresh open", async () => {
+  await test.step("open and rotate page 1 right", async () => {
+    server.resetDocument();
     await page.goto(`${server.origin}/`);
     const frame = await moduleFrame(page);
     await expect(canvases).toHaveCount(2);
     await expect(canvases.first()).toBeVisible();
-    // Page 1 is still landscape from the previous test's autosave.
+    await expect.poll(() => canvasHasInk(frame)).toBe(true);
+    await app.getByRole("button", { name: "Page 1", exact: true }).click();
+    await app.getByRole("button", { name: "Rotate selected pages" }).click();
     await expect.poll(() => canvasIsLandscape(frame, 0)).toBe(true);
     await expect.poll(() => canvasHasInk(frame)).toBe(true);
   });
 
   await test.step("undo: Organize > Rotate Pages > Rotate Left", async () => {
-    await app.getByRole("button", { name: "Page 1", exact: true }).click();
     await app.getByRole("button", { name: "Organize", exact: true }).click();
     await app.getByRole("button", { name: "Rotate Pages", exact: true }).click();
     await app.getByRole("button", { name: "Rotate Left" }).click();
@@ -206,14 +209,27 @@ test("the rotation survives the frame coming back", async ({ page }) => {
   const app = page.frameLocator("iframe#module");
   const canvases = app.locator('[data-testid="pdf-page-canvas"]');
 
-  await test.step("a fresh open restores the rotated working copy", async () => {
+  await test.step("rotate page 1 and wait for autosave", async () => {
+    server.resetDocument();
     await page.goto(`${server.origin}/`);
     const frame = await moduleFrame(page);
     await expect(canvases).toHaveCount(2);
     await expect(canvases.first()).toBeVisible();
-    // Page 1 is still landscape from the redo in the previous test.
-    await expect.poll(() => canvasIsLandscape(frame, 0)).toBe(true);
     await expect.poll(() => canvasHasInk(frame)).toBe(true);
+
+    await app.getByRole("button", { name: "Page 1", exact: true }).click();
+    await app.getByRole("button", { name: "Rotate selected pages" }).click();
+    await expect.poll(() => canvasIsLandscape(frame, 0)).toBe(true);
+    await expect
+      .poll(async () => {
+        const working = server.state.working;
+        if (!working) {
+          return null;
+        }
+        const pdf = await PDFDocument.load(working);
+        return pdf.getPage(0).getRotation().angle;
+      })
+      .toBe(90);
   });
 
   await test.step("the frame reload (restored tab) keeps the rotation", async () => {
