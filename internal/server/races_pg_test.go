@@ -496,7 +496,11 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, c.settings)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1":
-		writeJSON(w, http.StatusOK, map[string]any{"id": "f-1", "name": "sample.pdf", "matter_id": "m-1"})
+		resp := map[string]any{"id": "f-1", "name": "sample.pdf", "matter_id": "m-1"}
+		if vs := c.versions["f-1"]; len(vs) > 0 {
+			resp["current_version_id"] = vs[len(vs)-1].id
+		}
+		writeJSON(w, http.StatusOK, resp)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/files/f-1/versions":
 		data := []map[string]any{}
 		for i, v := range c.versions["f-1"] {
@@ -728,6 +732,25 @@ func TestSavingIdenticalBytesTwiceWritesNoSecondVersion(t *testing.T) {
 	}
 	if got := core.versionList("f-1"); len(got) != 1 {
 		t.Fatalf("two identical saves left %d versions, want 1", len(got))
+	}
+	// Saving different bytes creates v2, and reverting back to the first bytes writes a
+	// new v3 instead of silently reusing historical v1 while leaving v2 current.
+	other := []byte(pdfMagic + " newer bytes")
+	saveBytes := func(body []byte) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save", bytes.NewReader(body))
+		r.SetPathValue("id", d.ID)
+		w := httptest.NewRecorder()
+		s.saveDocument(w, r, v)
+		return w
+	}
+	if w := saveBytes(other); w.Code != http.StatusOK {
+		t.Fatalf("newer save: %d %s", w.Code, w.Body)
+	}
+	if w := saveBytes(same); w.Code != http.StatusOK {
+		t.Fatalf("revert save: %d %s", w.Code, w.Body)
+	}
+	if got := core.versionList("f-1"); len(got) != 3 {
+		t.Fatalf("revert save left %d versions, want 3", len(got))
 	}
 }
 
