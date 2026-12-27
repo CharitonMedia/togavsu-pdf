@@ -55,6 +55,9 @@ func TestOpenAPIDocumentIsCheckedIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout with core.autocrlf converts the file's line endings; git
+	// stores and compares LF, so compare the content after normalizing them.
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, want) {
 		t.Fatalf("docs/openapi.json is out of date with the routes; write it again:\n  go test ./internal/server -run TestOpenAPIDocumentIsCheckedIn -args -write-openapi")
 	}
@@ -80,7 +83,7 @@ func TestEveryAPIRouteHasAnOpenAPIEntry(t *testing.T) {
 			t.Errorf("operationId %s twice", rt.Op)
 		}
 		seen[rt.Op] = true
-		entry, ok := paths[prefix+rt.Path][strings.ToLower(rt.Method)].(map[string]any)
+		entry, ok := paths[rt.Path][strings.ToLower(rt.Method)].(map[string]any)
 		if !ok || entry["operationId"] != rt.Op {
 			t.Errorf("%s %s is missing from openapi.json", rt.Method, rt.Path)
 		}
@@ -88,6 +91,59 @@ func TestEveryAPIRouteHasAnOpenAPIEntry(t *testing.T) {
 	for _, want := range []string{"listTools", "getTool", "runTool", "listOps", "runOp"} {
 		if !seen[want] {
 			t.Errorf("no route for %s", want)
+		}
+	}
+}
+
+// D04: the document advertises the module's own paths, without the /m/pdf prefix, and
+// "servers" carries the prefix. The core serves the module at /m/pdf, strips one copy
+// of that prefix before forwarding, and adds the prefix itself when it calls a module
+// tool as an agent, so a path that already carried the prefix would be doubled and the
+// module's router would answer a bare 404. Each advertised method and path is one the
+// router serves, and server plus path is the public address.
+func TestOpenAPIDocumentAdvertisesModuleRelativePaths(t *testing.T) {
+	s := bareServer(t)
+	doc := s.openapiDoc()
+	servers, _ := doc["servers"].([]map[string]any)
+	if len(servers) != 1 || servers[0]["url"] != prefix {
+		t.Fatalf("servers %v, want one entry %q", doc["servers"], prefix)
+	}
+	paths := doc["paths"].(map[string]map[string]any)
+	// The router's own method and path per operationId.
+	routed := map[string][2]string{}
+	for _, rt := range s.routes() {
+		if rt.Op != "" {
+			routed[rt.Op] = [2]string{strings.ToLower(rt.Method), rt.Path}
+		}
+	}
+	// The twelve agent reads the master repair report saw bare 404s on.
+	reads := []string{"getAppConfig", "getDiagnostics", "getPrefs", "getSettings", "listDocuments",
+		"listFirmPrefs", "listJobs", "listMatters", "listOps", "listPacks", "listTemplates", "listTools"}
+	for id, op := range routed {
+		entry, ok := paths[op[1]][op[0]].(map[string]any)
+		if !ok || entry["operationId"] != id {
+			continue // TestEveryAPIRouteHasAnOpenAPIEntry reports the miss
+		}
+		if strings.HasPrefix(op[1], prefix) {
+			t.Errorf("%s is advertised at %s, which doubles the module prefix the core adds", id, op[1])
+		}
+	}
+	for _, id := range reads {
+		op, ok := routed[id]
+		if !ok {
+			t.Errorf("no route for %s", id)
+			continue
+		}
+		entry, ok := paths[op[1]][op[0]].(map[string]any)
+		if !ok || entry["operationId"] != id {
+			t.Errorf("%s is not advertised at its route %s %s", id, op[0], op[1])
+			continue
+		}
+		if op[0] != "get" {
+			t.Errorf("%s is advertised as %s, want GET", id, op[0])
+		}
+		if got := prefix + op[1]; !strings.HasPrefix(got, "/m/pdf/api/") {
+			t.Errorf("%s public address %s is outside /m/pdf/api/", id, got)
 		}
 	}
 }
