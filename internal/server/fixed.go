@@ -30,4 +30,10 @@ var (
 	// how long they are kept is the work_retention_hours setting.
 	sweepEvery = time.Duration(one) << 39
 	hour       = time.Duration(one) * 3600 * time.Duration(1e9)
+
+	// Decimal byte sizes for the page size labels (sizeLabel), and the kilobyte count
+	// that would round up to a full megabyte (shown as MB, never 1000.0 KB).
+	sizeKB   = decimal * decimal * decimal
+	sizeMB   = sizeKB * sizeKB
+	sizeRoll = sizeMB - decimal*decimal/two
 )

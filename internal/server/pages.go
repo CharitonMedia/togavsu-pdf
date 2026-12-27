@@ -29,10 +29,23 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	},
 	"prefix": func() string { return prefix },
 	"api":    func(p string) string { return prefix + "/api" + p },
-	"mb": func(n int64) string {
-		return strconv.FormatFloat(float64(n)/float64(int64(one)<<megabyteShift), 'f', one, floatBits) + " MB"
-	},
+	"size":   sizeLabel,
 }).ParseFS(pdf.Pages(), "*.html"))
+
+// sizeLabel is a short, human byte size for a page: decimal bytes, kilobytes and
+// megabytes, one decimal for KB and MB. Under a kilobyte it is whole bytes, so a
+// small PDF reads "812 B" instead of "0.0 MB". A kilobyte count that would round up
+// to a full megabyte (1000.0 KB) is shown as megabytes, so no size reads "1000.0 KB".
+func sizeLabel(n int64) string {
+	switch {
+	case n < int64(sizeKB):
+		return strconv.FormatInt(n, decimal) + " B"
+	case n < int64(sizeRoll):
+		return strconv.FormatFloat(float64(n)/float64(sizeKB), 'f', one, floatBits) + " KB"
+	default:
+		return strconv.FormatFloat(float64(n)/float64(sizeMB), 'f', one, floatBits) + " MB"
+	}
+}
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
 	var buf bytes.Buffer
