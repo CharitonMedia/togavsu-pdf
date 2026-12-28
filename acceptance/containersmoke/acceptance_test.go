@@ -502,6 +502,31 @@ func TestMODPDF12_FormbookMissouriCaptionTemplate(t *testing.T) {
 			t.Fatalf("rendered caption pageCount = %v, want 1", pc["pageCount"])
 		}
 
+		// The Eighth Circuit preview has no argument body to submit.
+		brief := s.call("POST", "/api/templates/render", map[string]any{
+			"court": "eighth-circuit/court-of-appeals", "doctype": "opening-brief", "part": "caption", "matter_id": s.matter,
+			"fields": map[string]any{
+				"case_number": "26-1234",
+				"caption": []map[string]any{
+					{"names": []string{"AVERY SAMPLE,"}, "designation": "Plaintiff Appellee,"},
+					{"names": []string{"RILEY PLACEHOLDER,"}, "designation": "Defendant Appellant."},
+				},
+				"proceeding":          "Appeal from the United States District Court for the Eastern District of Missouri",
+				"district_court_case": "4:26-cv-00001", "judge": "Hon. Example Judge", "brief_title": "Appellant's Opening Brief",
+				"counsel": []map[string]any{{"names": []string{"Jordan Testwell"}, "lines": []string{"Example Law LLC"}}},
+				"phone":   "(555) 555-0100", "signature": map[string]any{"signer": "Jordan Testwell", "for": "Appellant", "lines": []string{"Example Law LLC"}},
+				"date": "December 18, 2026", "word_processor": "Typst", "typeface": "Times New Roman", "disclosure": "None.",
+				"service": map[string]any{"certificate": true}, "authorities": map[string]any{},
+			},
+		}, http.StatusCreated)
+		briefID, _ := brief["id"].(string)
+		if briefID == "" || s.locate(briefID, "26-1234") < 1 {
+			t.Fatalf("missing Eighth Circuit case number: %v", brief)
+		}
+		if n := s.op("page_count", map[string]any{"grant": briefID})["pageCount"]; n != float64(1) {
+			t.Fatalf("Eighth Circuit preview pages = %v", n)
+		}
+
 		// Failure paths: unknown court and invalid part are rejected.
 		badCourt := s.raw("POST", "/api/templates/render", mustJSONBytes(t, map[string]any{
 			"court":   "no-such-court",
