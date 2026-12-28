@@ -381,7 +381,24 @@ label.batch-workspace__checkbox-row {
 @media (max-width: 720px) {
   .batch-workspace__grid,
   .batch-workspace__checks {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .batch-workspace,
+  .batch-workspace__section,
+  .batch-workspace label {
+    min-width: 0;
+  }
+
+  .batch-workspace__header,
+  .batch-workspace__header-actions,
+  .batch-workspace .package-root-path-field {
+    flex-wrap: wrap;
+  }
+
+  .batch-workspace .package-root-path-field input {
+    flex: 1 1 100%;
+    width: 100%;
   }
 
   .batch-workspace__file-row {

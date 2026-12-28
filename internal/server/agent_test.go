@@ -478,3 +478,16 @@ func TestPackagePathsResolveUnderThePackage(t *testing.T) {
 		t.Errorf("files[].outputs %v", f)
 	}
 }
+
+func TestCreatedResponseContract(t *testing.T) {
+	paths := bareServer(t).openapiDoc()["paths"].(map[string]map[string]any)
+	for _, p := range []string{"/api/documents", "/api/templates/render", "/api/ops/{op}"} {
+		r := paths[p]["post"].(map[string]any)["responses"].(map[string]any)
+		if r["201"] == nil {
+			t.Fatalf("%s: %v", p, r)
+		}
+		if p == "/api/templates/render" && r["200"] != nil {
+			t.Fatal("render advertises 200")
+		}
+	}
+}

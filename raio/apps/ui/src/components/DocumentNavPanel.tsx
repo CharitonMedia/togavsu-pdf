@@ -47,7 +47,7 @@ export function DocumentNavPanel({
   onOutlineStatusDismiss,
 }: DocumentNavPanelProps) {
   const [activeTab, setActiveTab] = useState<DocumentNavTab>("pages");
-  const [collapsed, setCollapsedState] = useState(() => readUiPreferences().navPanelCollapsed);
+  const [collapsed, setCollapsedState] = useState(() => (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 660px)").matches) || readUiPreferences().navPanelCollapsed);
   function setCollapsed(next: boolean) {
     setCollapsedState(next);
     writeUiPreferences({ navPanelCollapsed: next });

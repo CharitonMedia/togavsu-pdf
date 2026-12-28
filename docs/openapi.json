@@ -118,6 +118,14 @@
             },
             "description": "OK"
           },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Created"
+          },
           "default": {
             "description": "An error: {\"error\": {\"code\", \"message\"}}"
           }
@@ -1058,6 +1066,14 @@
             },
             "description": "OK"
           },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Created"
+          },
           "202": {
             "content": {
               "application/json": {
@@ -1711,13 +1727,13 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {}
               }
             },
-            "description": "OK"
+            "description": "Created"
           },
           "default": {
             "description": "An error: {\"error\": {\"code\", \"message\"}}"

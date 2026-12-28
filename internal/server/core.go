@@ -24,10 +24,11 @@ import (
 
 // coreError is a non-success answer from the core, with its problem code.
 type coreError struct {
-	Status  int
-	Code    string
-	Message string
-	Path    string
+	Status     int
+	Code       string
+	Message    string
+	Path       string
+	RetryAfter string
 }
 
 func (e *coreError) Error() string {
@@ -50,7 +51,7 @@ func readProblem(resp *http.Response, path string) error {
 	if p.Message == "" {
 		p.Message = p.Detail
 	}
-	return &coreError{Status: resp.StatusCode, Code: p.Code, Message: p.Message, Path: path}
+	return &coreError{Status: resp.StatusCode, Code: p.Code, Message: p.Message, Path: path, RetryAfter: resp.Header.Get("Retry-After")}
 }
 
 func success(code int) bool { return code >= http.StatusOK && code < http.StatusMultipleChoices }

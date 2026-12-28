@@ -131,6 +131,8 @@ func statusOf(err error) (int, map[string]string) {
 	var ce *coreError
 	if errors.As(err, &ce) {
 		switch ce.Status {
+		case http.StatusTooManyRequests:
+			return http.StatusTooManyRequests, map[string]string{"code": "RATE_LIMITED", "message": "Togavsu is busy. Try again in a moment."}
 		case http.StatusNotFound, http.StatusForbidden:
 			return http.StatusNotFound, map[string]string{"code": "NOT_FOUND", "message": "Not found."}
 		case http.StatusUnprocessableEntity, http.StatusConflict, http.StatusRequestEntityTooLarge:
@@ -192,6 +194,10 @@ func returnPath(r *http.Request) string {
 // message names what was refused, never a value a person typed.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status, body := statusOf(err)
+	var ce *coreError
+	if status == http.StatusTooManyRequests && errors.As(err, &ce) && ce.RetryAfter != "" {
+		w.Header().Set("Retry-After", ce.RetryAfter)
+	}
 	if status >= http.StatusInternalServerError {
 		s.logf("pdf: %s %s: %v", r.Method, r.URL.Path, err)
 	}
