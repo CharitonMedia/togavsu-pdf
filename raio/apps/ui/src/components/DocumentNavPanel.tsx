@@ -2,6 +2,7 @@ import { useState, type MouseEvent } from "react";
 import type { PdfOutlineState } from "@raiopdf/engine-api";
 import type { PDFDocumentProxy } from "../lib/pdfjs";
 import { readUiPreferences, writeUiPreferences } from "../lib/uiPreferences";
+import { isTogavsuHost } from "../lib/host"; // Togavsu: preserve desktop preferences.
 import { ChevronRightIcon } from "../icons";
 import { BookmarksRail } from "./BookmarksRail";
 import { ThumbnailRail } from "./ThumbnailRail";
@@ -48,7 +49,7 @@ export function DocumentNavPanel({
 }: DocumentNavPanelProps) {
   const [activeTab, setActiveTab] = useState<DocumentNavTab>("pages");
   // Togavsu: start with the drawer collapsed on narrow embedded screens.
-  const [collapsed, setCollapsedState] = useState(() => (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 660px)").matches) || readUiPreferences().navPanelCollapsed);
+  const [collapsed, setCollapsedState] = useState(() => (isTogavsuHost() && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 660px)").matches) || readUiPreferences().navPanelCollapsed);
   function setCollapsed(next: boolean) {
     setCollapsedState(next);
     writeUiPreferences({ navPanelCollapsed: next });

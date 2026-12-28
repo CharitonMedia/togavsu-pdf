@@ -13,8 +13,29 @@ import type { DocumentSearchState } from "../hooks/useDocumentSearch";
 import type { EditingState } from "../hooks/useEditing";
 import type { PDFDocumentProxy } from "../lib/pdfjs";
 import { AppShell, type AppShellProps } from "./AppShell";
+import { getHost, setHost } from "../lib/host"; // Togavsu: verify host isolation.
 
 describe("AppShell", () => {
+  // Togavsu: narrow drawers must never replace upstream desktop layout.
+  it("only collapses the initial narrow panels for the embedded Togavsu host", () => {
+    const desktop = getHost();
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    try {
+      const normal = renderToStaticMarkup(<AppShell {...appShellProps()} />);
+      expect(normal).not.toContain("app-shell--togavsu");
+      expect(normal).not.toContain("document-nav-panel--collapsed");
+      expect(normal).not.toContain("tool-panel--collapsed");
+      setHost({ ...desktop, kind: "togavsu" });
+      const embedded = renderToStaticMarkup(<AppShell {...appShellProps()} />);
+      expect(embedded).toContain("app-shell--togavsu");
+      expect(embedded).toContain("document-nav-panel--collapsed");
+      expect(embedded).toContain("tool-panel--collapsed");
+    } finally {
+      setHost(null);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps the document banner grid slot mounted when no banner renders", () => {
     const html = renderToStaticMarkup(<AppShell {...appShellProps()} />);
 

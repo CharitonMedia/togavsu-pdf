@@ -316,8 +316,8 @@
 
 /* Togavsu: compact the title bar for narrow embedded screens. */
 @media (max-width: 660px) {
-  .title-bar { gap: var(--space-2); }
-  .title-bar__byline-text, .title-bar__byline-mark { display: none; }
-  .title-bar__byline-compact-mark { display: block; }
-  .title-bar__empty-drag-region { min-width: 0; }
+  .app-shell--togavsu .title-bar { gap: var(--space-2); }
+  .app-shell--togavsu .title-bar__byline-text, .app-shell--togavsu .title-bar__byline-mark { display: none; }
+  .app-shell--togavsu .title-bar__byline-compact-mark { display: block; }
+  .app-shell--togavsu .title-bar__empty-drag-region { min-width: 0; }
 }
