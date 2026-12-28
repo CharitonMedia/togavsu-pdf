@@ -169,6 +169,12 @@ fn skeleton_body(doctype: &Path) -> String {
             out.push_str("\n\n");
             continue;
         }
+        // Togavsu: CA8 puts this required label inline. Keep just the label
+        // for the one-page preview, never the sample argument or citations.
+        if line.starts_with("**Standard of review.**") {
+            out.push_str("**Standard of review.**\n\n");
+            continue;
+        }
         let markers = structural_markers(line);
         if !markers.is_empty() {
             out.push_str(&markers.join(" "));
@@ -424,12 +430,12 @@ mod tests {
         fs::create_dir_all(doctype.join("usage")).expect("usage dir");
         fs::write(
             doctype.join("usage/INPUT-complaint.md"),
-            "---\ncase_number: \"1\"\n---\n# JURISDICTION\n\nThis is a core proceeding. {{consent}}\n\nPlaintiff Avery Sample says {not a marker} and {{ spaced }}.\n\n# COUNT I\n\nSample text.\n",
+            "---\ncase_number: \"1\"\n---\n# JURISDICTION\n\nThis is a core proceeding. {{consent}}\n\nPlaintiff Avery Sample says {not a marker} and {{ spaced }}.\n\n# COUNT I\n\nSample text.\n**Standard of review.** Example argument.\n",
         )
         .expect("sample");
         assert_eq!(
             skeleton_body(&doctype),
-            "# JURISDICTION\n\n{{consent}}\n\n# COUNT I\n\n"
+            "# JURISDICTION\n\n{{consent}}\n\n# COUNT I\n\n**Standard of review.**\n\n"
         );
         let _ = fs::remove_dir_all(&doctype);
     }
