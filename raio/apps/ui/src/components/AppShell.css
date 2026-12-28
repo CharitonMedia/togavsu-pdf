@@ -88,7 +88,7 @@
   pointer-events: none;
 }
 
-/* On narrow embedded screens use expanding side drawers rather than squeezing
+/* Togavsu: On narrow embedded screens use expanding side drawers rather than squeezing
    the document to zero width between the two desktop panels. */
 @media (max-width: 660px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); min-width: 0; }

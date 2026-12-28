@@ -314,6 +314,7 @@
   transform: rotate(-45deg);
 }
 
+/* Togavsu: compact the title bar for narrow embedded screens. */
 @media (max-width: 660px) {
   .title-bar { gap: var(--space-2); }
   .title-bar__byline-text, .title-bar__byline-mark { display: none; }

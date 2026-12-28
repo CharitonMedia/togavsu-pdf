@@ -19,6 +19,8 @@ formbook
   Subset from commit 97de24f56d7b6df3772bc7ae155908c412632a59, into formbook/.
 
 What we changed
+  raio/apps/ui/  Narrow embedded screens start with collapsed side panels, use drawers,
+             keep the document usable, and wrap the batch workspace and title bar.
   raio/apps/serverd/  Keep the inline standard of review label for one-page court previews.
   raio/apps/ui/  The Togavsu About screen links to RaioPDF, its fork and formbook.
              The module browser smoke test checks those links.

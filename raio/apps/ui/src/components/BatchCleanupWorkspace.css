@@ -378,6 +378,7 @@ label.batch-workspace__checkbox-row {
   outline-offset: 1px;
 }
 
+/* Togavsu: keep the embedded batch workspace within narrow screens. */
 @media (max-width: 720px) {
   .batch-workspace__grid,
   .batch-workspace__checks {

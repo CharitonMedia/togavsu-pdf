@@ -285,6 +285,7 @@ export function ToolPanel({
   onExperimentalFeatureRequested,
 }: ToolPanelProps) {
   const [openGroup, setOpenGroup] = useState<GroupId | null>("legal");
+  // Togavsu: start with the drawer collapsed on narrow embedded screens.
   const [collapsed, setCollapsedState] = useState(() => (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 660px)").matches) || readUiPreferences().toolPanelCollapsed);
   function setCollapsed(next: boolean) {
     setCollapsedState(next);

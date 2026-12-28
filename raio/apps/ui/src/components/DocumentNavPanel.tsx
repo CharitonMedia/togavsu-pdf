@@ -47,6 +47,7 @@ export function DocumentNavPanel({
   onOutlineStatusDismiss,
 }: DocumentNavPanelProps) {
   const [activeTab, setActiveTab] = useState<DocumentNavTab>("pages");
+  // Togavsu: start with the drawer collapsed on narrow embedded screens.
   const [collapsed, setCollapsedState] = useState(() => (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 660px)").matches) || readUiPreferences().navPanelCollapsed);
   function setCollapsed(next: boolean) {
     setCollapsedState(next);
