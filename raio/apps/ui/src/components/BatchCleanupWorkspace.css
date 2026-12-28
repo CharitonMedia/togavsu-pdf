@@ -394,3 +394,29 @@ label.batch-workspace__checkbox-row {
   align-items: flex-start;
   margin-top: var(--space-2);
 }
+
+/* Togavsu: keep the embedded batch workspace within narrow screens. */
+@media (max-width: 720px) {
+  .app-shell--togavsu .batch-workspace__grid,
+  .app-shell--togavsu .batch-workspace__checks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell--togavsu .batch-workspace,
+  .app-shell--togavsu .batch-workspace__section,
+  .app-shell--togavsu .batch-workspace label {
+    min-width: 0;
+  }
+
+  .app-shell--togavsu .batch-workspace__header,
+  .app-shell--togavsu .batch-workspace__header-actions,
+  .app-shell--togavsu .batch-workspace .package-root-path-field {
+    flex-wrap: wrap;
+  }
+
+  .app-shell--togavsu .batch-workspace .package-root-path-field input {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+}

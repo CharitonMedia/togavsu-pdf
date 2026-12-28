@@ -33,6 +33,7 @@ import type { CapturedTextSelection } from "../lib/selectedTextEdit";
 import type { SensitiveHit } from "../lib/legalTools";
 import { deriveTextLayerStatus } from "../lib/textLayerStatus";
 import { runtimePlatform } from "../lib/runtimePlatform";
+import { isTogavsuHost } from "../lib/host"; // Togavsu: scope embedded layout to the module.
 import "./AppShell.css";
 
 function isOcrDialogPhase(phase: OcrUiState["phase"]): boolean {
@@ -250,8 +251,9 @@ export function AppShell({
     }
   }
 
+  // Togavsu: only the embedded host receives the narrow drawer layout.
   return (
-    <div className={`app-shell app-shell--${platform}`}>
+    <div className={`app-shell app-shell--${platform}${isTogavsuHost() ? " app-shell--togavsu" : ""}`}>
       <div className="app-shell__accent-bar" aria-hidden="true" />
       <input
         ref={fileInputRef}

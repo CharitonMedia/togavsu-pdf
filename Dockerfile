@@ -385,6 +385,9 @@ COPY raio/packages/rules/data/ ${PAYLOAD}/rules/data/
 # packaged one. The image carries no libxml2, libarchive or libcurl package; the build
 # stops if a package brings one in.
 RUN chmod 0755 "$PAYLOAD/ocr/ocrmypdf" "$PAYLOAD/ocr/raiopdf-ocr-progress" \
+ && chmod 0644 "$PAYLOAD/ocr/raiopdf_ocr_progress.py" "$PAYLOAD/ocr/raiopdf_ocr_progress_plugin.py" \
+ && find "$PAYLOAD/rules/data" -type d -exec chmod 0755 {} + \
+ && find "$PAYLOAD/rules/data" -type f -exec chmod 0644 {} + \
  && for f in ocr/gs/bin/gs ocr/qpdf/bin/qpdf ocr/tesseract/bin/tesseract ocr/gs/lib/PDFA_def.ps \
       ocr/gs/iccprofiles/srgb.icc ocr/tesseract/share/tessdata/eng.traineddata; do \
       if [ -L "$PAYLOAD/$f" ] || [ ! -f "$PAYLOAD/$f" ]; then echo "payload $f is not a regular file" >&2; exit 1; fi; \
@@ -434,6 +437,9 @@ RUN cp "$PAYLOAD/mcp/node/LICENSE" /usr/share/togavsu-pdf/licenses/node-LICENSE 
  && test -s /usr/share/licenses/togavsu/source-built.txt \
  && rm /usr/lib/togavsu-pdf/write-source-md.sh /usr/lib/togavsu-pdf/PINS.linux-x64.env /usr/lib/togavsu-pdf/gs-bundled.env
 
+# Public, immutable runtime assets must remain readable even from a private checkout.
+RUN chmod -R a+rX,go-w "$PAYLOAD/formbook" /usr/share/togavsu-pdf /usr/share/licenses/togavsu
+
 # GLIBC_TUNABLES is not set here: raio-serverd sets glibc.rtld.execstack=2 for the
 # engine JVM alone (engine-sidecar-core's linux_engine_glibc_tunables).
 ENV LANG=C.UTF-8 \
@@ -441,6 +447,11 @@ ENV LANG=C.UTF-8 \
     RAIO_SERVERD_PAYLOAD_DIR=${PAYLOAD}
 WORKDIR /var/lib/togavsu-pdf
 USER 65532:65532
+RUN test -r "$PAYLOAD/rules/data/packs.manifest.json" \
+ && test -r "$PAYLOAD/ocr/raiopdf_ocr_progress.py" \
+ && test -r "$PAYLOAD/ocr/raiopdf_ocr_progress_plugin.py" \
+ && unreadable="$(find "$PAYLOAD/rules/data" "$PAYLOAD/formbook" /usr/share/togavsu-pdf /usr/share/licenses/togavsu \( -type f ! -readable -o -type d ! -executable \) -print)" \
+ && test -z "$unreadable"
 EXPOSE 8080
 
 # --------------------------------------------------------------------------------------
@@ -497,5 +508,8 @@ FROM runtime-base AS runtime
 COPY --from=go-build /out/pdf /usr/local/bin/pdf
 COPY --from=serverd-build /out/raio-serverd /usr/local/bin/raio-serverd
 COPY --from=ui-build /out/ui /usr/share/togavsu-pdf/ui
+USER root
+RUN chmod -R a+rX,go-w /usr/share/togavsu-pdf/ui
 USER 65532:65532
+RUN unreadable="$(find /usr/share/togavsu-pdf/ui \( -type f ! -readable -o -type d ! -executable \) -print)" && test -z "$unreadable"
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pdf", "serve"]

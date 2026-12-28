@@ -196,6 +196,12 @@ func (s *Server) openapiDoc() map[string]any {
 			summary += " (admin)"
 		}
 		responses := map[string]any{"200": ok, "default": map[string]any{"description": "An error: {\"error\": {\"code\", \"message\"}}"}}
+		if rt.Op == "openDocument" || rt.Op == "renderTemplate" || rt.Path == "/api/ops/{op}" {
+			responses["201"] = map[string]any{"description": "Created", "content": ok["content"]}
+		}
+		if rt.Op == "renderTemplate" {
+			delete(responses, "200")
+		}
 		if rt.Job {
 			responses["202"] = map[string]any{"description": "Running as a job: {\"job_id\"}. Read GET /m/pdf/api/jobs/{id}, or stream GET /m/pdf/api/jobs/{id}/events.",
 				"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{"job_id": map[string]string{"type": "string"}}}}}}
