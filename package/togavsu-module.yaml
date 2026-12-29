@@ -104,72 +104,383 @@ help:
   pages:
     - id: overview
       title: PDF
-      keywords: [pdf, raiopdf, annotate, ocr, redaction, bates, binder, filing]
+      keywords: [pdf, open a pdf, edit pdf, sign pdf, annotate, highlight, scan, ocr, make searchable, scanned document, merge pdfs, split pdf, rotate pages, password protect, compress, watermark, page numbers, pdf settings, engine not answering, raiopdf]
       covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/app, /modules/pdf/tabs/matter]
       body: |
-        PDF brings RaioPDF, a free PDF suite built for law firms, into Togavsu. View, search, annotate, fill and sign, organize pages, run OCR, redact with verification, Bates number, build production sets and exhibit binders, and prepare files for filing with court rule packs.
+        PDF is a full PDF program inside Togavsu, built on RaioPDF. Read, search, mark up, sign, and rearrange PDFs, make scans searchable, redact, Bates number, build productions and binders, and get files ready for the court.
 
-        **Where it is:** **PDF** in the sidebar (recent documents and Open a matter file), the **PDF** tab on a matter (the matter's PDFs and its builders), and **Open PDF tools** on a matter.
+        - **PDF** in the sidebar, under Documents, shows your recent documents and lets you open a matter file.
+        - The **PDF** tab on a matter lists that matter's PDFs, its builders, and recent jobs.
+        - **Open PDF tools** in a matter's actions opens the same page.
 
-        Your files stay in Togavsu. The module opens a working copy of a file version and saves back to the matter as a new version or a new file. Working copies are removed after the hours set in **Remove unused working copies**.
+        The links under **Builders** open the PDF app. They don't start the tool or pick the matter yet, so press the tool under **Legal** and pick the matter yourself.
 
-        Admins, attorneys and staff use PDF on every matter and open attorney-only files. Clients and accountants have no access.
+        Admins, attorneys, and staff can use it, attorney-only files included. Client and accountant sign-ins have no access.
+
+        ### Find a tool in the PDF app
+
+        Press **Open the PDF app** on the PDF page, or **Open** beside a file. The **Tools** panel on the right has these groups:
+
+        - **Edit**: edit text, page numbers, and watermarks.
+        - **Annotate**: comments, text boxes, highlights, shapes, fillable fields, signatures, and exhibit stamps.
+        - **Organize**: reorder, rotate, delete, merge, insert, crop, compress, and repair.
+        - **Legal**: filing, captions, productions, exhibits, redaction, Bates numbers, metadata, and security.
+
+        **Make Searchable (OCR)** has its own row. If the panel is folded away, press **Show tools**. Press the **Help** button or F1 for a short article on any tool.
+
+        ### Make a scanned PDF searchable
+
+        1. Open the scan in the PDF app.
+        2. Press **Make Searchable (OCR)** in the **Tools** panel.
+        3. Press **Make searchable** and wait. The text goes behind the page picture, so the page looks the same.
+        4. Press **Save** to keep it.
+
+        The work runs on your firm's own Togavsu server. If the text you get is garbled, use **Redo searchable text**, which reads the whole file again. Search, redaction by search, and the sensitive info scan all need searchable text.
+
+        ### Turn on Edit Text, Case Caption, or Table of Authorities
+
+        These three tools are marked as experimental and stay locked until you turn them on. Press the locked tool. The app's own **Settings** window opens at **Experimental features**. Turn on **Enable experimental features**, close the window, and press the tool again. It's your own choice, and doesn't change anything for others at the firm.
+
+        **Edit Text** changes real text in a typed PDF. It doesn't work on a scan, and it doesn't rewrap the paragraph around the change. Read the result before you save it.
+
+        ### Put a password on a PDF
+
+        1. Open the PDF, then press **PDF Security** under **Legal**.
+        2. Press **Choose Protected Copy** and pick the matter and file name.
+        3. Type the **Open password** twice. It needs at least 8 characters.
+        4. Leave **Allow printing** and **Allow copying** on, or turn them off.
+        5. Press **Create Protected Copy**.
+
+        You get a separate file on the matter, and the original doesn't change. Nobody can recover the password, Togavsu included, so keep it somewhere safe. A PDF with a digital signature can't be protected this way. Protect it before it's signed.
+
+        ### Settings an admin can change
+
+        Admins see **Settings**, **Court packs**, **Firm defaults**, and **Diagnostics** at the top of the PDF page. Under **Settings**, change a value and press **Save settings**. Settings that take a number need a whole number above zero. On or off is typed as true or false.
+
+        - **Court pack chosen first in Prepare for Filing and filing packets**: Missouri eFiling to start.
+        - **Publish production set outputs and privilege logs attorney-only**: on to start.
+        - **Largest single file the module opens (MB)**: 500 to start.
+        - **Remove unused working copies after this many hours**: 24 to start.
+        - **Jobs that run at once**: 2 to start. A job past that waits its turn.
+
+        ### Why PDF says something didn't work
+
+        - "The PDF engine isn't answering right now." Wait a moment and try again. If it keeps up, an admin can open **Diagnostics** and see whether the engine is answering.
+        - "Togavsu is busy." Too many requests came at once. Try again in a moment.
+        - "The module restarted before this job finished. Run it again." Nothing is stuck. Start the job over.
+        - "This page isn't available to you." Your sign-in can't use PDF or can't see that matter or file, or the page is for admins only.
+        - "This document is very large." Some tools are off at that size, such as edit text, signing, form filling, and cropping.
     - id: opening-saving
       title: Opening and saving
-      keywords: [open, save, save as, version, upload, download, print]
+      keywords: [open, save, save as, version, upload, download, print, where did my file go, unsaved changes, lost work, recover, autosave, drag and drop, open in another tab, file too large, attorney-only, can't print, working copy]
       covers: [/modules/pdf/tabs/home, /modules/pdf/tabs/app]
       body: |
-        **Open** lists the matters you can see and the PDFs on them. Opening a file makes a working copy of that version for you alone.
+        You open a PDF from a matter and save it back to a matter. While you work, you're in a private copy that only you can see. The matter's file changes only when you press **Save**.
 
-        **Save** writes a new version of the same file when you may change it. The version you opened is never changed. **Save As** publishes a new file on the matter you pick.
+        ### Open a PDF from a matter
 
-        A PDF you drop in from your computer opens unsaved. **Save** then asks which matter it goes on.
+        1. Open **PDF** in the sidebar.
+        2. Type a matter's number or name in **Find a matter** and press **Find**.
+        3. Click the matter, then press **Open** beside the file.
 
-        **Print** opens the PDF in a new browser tab, where your browser prints it. **Download** keeps a copy on your computer.
+        On a matter's **PDF** tab, press **Open** beside the file. Inside the PDF app, press **Open** in the toolbar, search for the matter, pick the file, and press **Open**. You see only matters and files you're allowed to see. Files in the trash aren't listed.
+
+        ### Open a PDF from your computer
+
+        Drag the PDF from your computer onto the PDF app. **Open** lists matter files only, not files on your computer. The dropped file opens unsaved and isn't on any matter yet. Press **Save**, pick the matter, check **File name**, and press **Save** to put it there.
+
+        ### Save your changes
+
+        **Save** adds a new version to the same file on the matter. The version you opened stays as it was, so you can go back to it. If a coworker saved the file while you had it open, your save still goes on top as the newest version, with no warning.
+
+        **Save As** makes a new file on the matter you pick. It's attorney-only if the file you opened was.
+
+        Some results always ask for a new file, so the original stays put. A redacted copy and an exhibit binder are two of them.
+
+        ### Get back work you didn't save
+
+        The app keeps your unsaved work as you go. Open **PDF** in the sidebar and look under **Recent documents** for the one marked "(unsaved changes)". Click its name. The app says it restored your changes. Press **Save** to keep them on the matter.
+
+        If it says the document is open in another tab, close that tab, or press **Open here** to carry on where you are.
+
+        Don't leave it too long. A copy nobody has used for 24 hours is removed, unsaved changes included. An admin can change the hours.
+
+        ### Print or download a PDF
+
+        Press **Print** in the toolbar. The PDF opens in a new browser tab, and your browser prints it or saves it to your computer from there. If no tab opens, check that your browser isn't blocking pop-ups.
+
+        If the app says "Save your changes before printing", press **Save** first, then **Print**. To leave comments and highlights off the paper, turn off **Print markup** under **Annotate** before you print.
+
+        ### Why a PDF won't open or save
+
+        - "That file is not a PDF." The name ends in .pdf, but what's inside isn't one.
+        - "The file is larger than the module opens." It's over the firm's limit, 500 MB to start. An admin can raise it in the PDF settings.
+        - "This document has no file on a matter yet." Use **Save As** and pick the matter.
+        - The file is missing from the list. It isn't a PDF, it's in the trash, or it's on another matter.
+        - The file asks for a password. Type the password it was locked with. Togavsu can't get past it.
     - id: filing
       title: Prepare for Filing and court packs
-      keywords: [filing, preflight, court pack, missouri, federal, eighth circuit, rules]
+      keywords: [filing, e-file, efile, file with the court, preflight, court pack, court rules, missouri, casenet, federal, eighth circuit, cm/ecf, pdf/a, too big to file, split a filing, file size limit, filing packet, certificate of service, firm pack]
       covers: [/modules/pdf/tabs/app, /modules/pdf/tabs/matter]
       body: |
-        **Prepare for Filing** checks a PDF against a court pack (page size, file size, searchable text, metadata and more), fixes what it can and splits a file that is too large. The split parts are published on the matter you pick. Each check names the rule it comes from.
+        **Prepare for Filing** checks a PDF against a court's e-filing rules, fixes what it can, and saves a filing copy on a matter. It doesn't send anything to the court. You upload the finished file at the court's own site.
 
-        Packs: Missouri eFiling, the Eastern and Western Districts of Missouri, the Eighth Circuit, federal CM/ECF, Florida, Georgia (two portals) and Indiana. The firm's first choice is the **Court pack chosen first** setting.
+        The checks help with the mechanics. They aren't legal advice, so check your court's current rules.
 
-        **Every rule is a firm setting.** An admin can change any value in a pack, or reset it to the shipped value, under **Court packs** on the PDF admin pages. A check that uses a changed value names the firm setting, who changed it and when, next to the original rule. An admin can also copy a pack into a firm pack for a court no pack covers.
+        ### Get one PDF ready to file
 
-        These checks are guidance, not legal advice. Check your court's current rules.
+        1. Open the PDF in the PDF app.
+        2. Press **Prepare for Filing** under **Legal**.
+        3. Pick the court under **Jurisdiction**.
+        4. Look over **Prep checklist** and turn steps on or off.
+        5. Press the button at the bottom of the list. It reads **Make Filing-Ready**, or **Export PDF/A for ePortal** when the file is already in shape.
+        6. Pick the matter and save.
+
+        The app checks the finished file again and lists what it made. Press **View the rules applied** to see the rule behind each check. Apply any redactions first.
+
+        ### File a PDF that's over the court's size limit
+
+        If the file is over the size cap, press **Compress first** and let the check run again. If it's still too big, leave the split step on in **Prep checklist**. The app cuts the file into numbered parts under the court's limit and saves the parts on the matter you pick. To use a smaller limit than the court's, type it in **Custom split size**.
+
+        Upload the parts in order.
+
+        ### Build a filing packet from several PDFs
+
+        1. In the PDF app, press **Prepare for Filing** under **Legal**, then **Filing packet**.
+        2. Press **Add PDF** to pick files, or **Add Folder** to add every PDF on a matter.
+        3. Put them in order with the arrows.
+        4. Pick the court, the matter for the results, and a **Layout**: **Separate upload files** or **Single combined PDF**.
+        5. Press **Build Filing Packet**.
+
+        Every file in the packet is saved on the matter, plus one ZIP of the whole packet. If one of the files was attorney-only, all of the results are too.
+
+        ### Courts it knows
+
+        - Missouri eFiling, for the state courts
+        - The Eastern and Western Districts of Missouri
+        - The Eighth Circuit
+        - Federal courts in general (CM/ECF)
+        - Florida
+        - Georgia: eFileGA and PeachCourt
+        - Indiana
+
+        The app starts on the court your firm chose. When you pick another court, the app remembers it for you. You can also set your own under **Default jurisdiction** in the app's **Settings** window.
+
+        ### Change a court rule or add a court (admins)
+
+        1. Open **PDF** in the sidebar and press **Court packs** at the top.
+        2. Open the court. Find the value and press **Change** after you edit it.
+        3. To put the shipped value back, press **Reset** beside it.
+
+        Each check that uses your value says it's a firm setting, who changed it, and when.
+
+        For a court that isn't listed, use **Add a firm pack**. Pick one to copy from, give it an id and a **Name**, and press **Add firm pack**. The copy starts with any changes your firm made to the one you copied. An id is 2 to 63 lowercase letters, numbers, or hyphens. **Remove this firm pack** deletes one you added. The shipped ones can't be deleted.
+
+        ### Why Prepare for Filing stopped
+
+        - "Stopped before anything was changed" means the PDF has a form, signature, markup, or redaction marks that the filing copy could lose. Read what it lists, then choose whether to keep the markup, make it permanent, or cancel.
+        - If it says to apply your redactions, do that under **Redact** and start again.
+        - A check marked "not checked" means the app couldn't tell. Look at that one yourself.
+        - A note about age beside the court means its rules haven't been checked against the court in a while. Look up the current ones.
     - id: redaction
       title: Redaction
-      keywords: [redaction, redact, verified, privacy]
+      keywords: [redaction, redact, black out, blackout, hide text, remove social security number, ssn, account number, confidential, privacy, sensitive info, scrub metadata, remove hidden info, sanitize, verified, personal information]
       covers: [/modules/pdf/tabs/app]
       body: |
-        Verified redaction removes the text under each area or search hit, not just covers it. After it runs, the tool extracts the text again and checks that nothing redacted is left. If that check fails, it writes no output and tells you what it found.
+        Redacting takes the text out of the PDF for good. It doesn't draw a black box over words that are still there. After it runs, the app reads the file again to be sure the words are gone. If any are left, it changes nothing and tells you what it found.
 
-        What it does not promise: it can't find text that is only in a picture unless OCR has run first, and it doesn't remove what you didn't select. Review the result before you file or produce it.
+        It removes only what you marked. Read the result before you file or produce it.
+
+        ### Redact a PDF
+
+        1. Open the PDF and press **Redact** under **Legal**.
+        2. Mark what goes. Use **Draw box** to drag over an area, or **Select text** to highlight words.
+        3. To mark every place a word appears, press **Search text...**, type it, and press Enter.
+        4. Press **Apply Redactions** and confirm.
+        5. Press **Save**, pick the matter, and save it as a new file. The name ends in "_redacted".
+
+        The original stays on the matter as it was. When you send or file it, pick the one with "_redacted" in the name.
+
+        ### Find Social Security and account numbers
+
+        1. Open the PDF and press **Sensitive Info Scanner** under **Legal**.
+        2. Press **Scan Document**.
+        3. Press **Mark for redaction** beside each hit that should come out, or **Mark all** to take every one.
+        4. Go to **Redact** and press **Apply Redactions**.
+
+        It looks for Social Security, bank account, card, and driver's license numbers, and dates of birth. It can miss some and flag others that are fine, so read the document yourself. It removes nothing on its own.
+
+        ### Remove hidden information from a PDF
+
+        Two tools under **Legal** clean what doesn't show on the page:
+
+        - **Scrub Metadata** shows the title, author, program, and dates the file carries. Press **Scrub Metadata** to clear them.
+        - **Sanitize** takes out scripts, attached files, and links. Press **Sanitize PDF**.
+
+        Neither one changes the words on the page. Press **Save** after, or the cleaned copy isn't kept.
+
+        ### Why redaction didn't work
+
+        - "No matching text was found." The page is a scan with no text to search, or the word is spelled another way. Run **Make Searchable (OCR)** first, or use **Draw box**.
+        - "Verification failed." The app could still find something you marked, so it left the PDF as it was. Mark a slightly bigger area and apply it again.
+        - **Search text...** isn't available on very large files. Draw boxes there.
+        - A very large file loses its searchable text on the redacted pages, because they turn into pictures. Run **Make Searchable (OCR)** again if you need to search them.
     - id: bates-productions
       title: Bates and productions
-      keywords: [bates, production, privilege log, dat, load file]
+      keywords: [bates, bates number, bates stamp, production, produce documents, discovery production, privilege log, withhold, slip sheet, load file, dat, confidential stamp, attorneys' eyes only, volume, supplemental production, batch cleanup, clean up many pdfs]
       covers: [/modules/pdf/tabs/matter]
       body: |
-        **Bates numbering** stamps a prefix and number on every page. A **production set** Bates-numbers a group of matter PDFs and publishes the numbered PDFs, an index, a DAT load file, a draft privilege log and one ZIP of the whole package on the matter.
+        Number one PDF with **Bates Numbering**, or number a whole group and package it with **Production Set**. Clean up a stack of PDFs at once with **Batch Cleanup**. Nothing here sends documents to the other side. You send or upload them yourself.
 
-        Production outputs and privilege logs are published attorney-only while the setting **Publish production set outputs and privilege logs attorney-only** is on (the default). Other outputs follow the source file's attorney-only flag.
+        ### Bates number one PDF
+
+        1. Open the PDF and press **Bates Numbering** under **Legal**.
+        2. Fill in **Prefix**, **Start**, and **Digits**, and pick the **Position**.
+        3. Check the preview, then press **Apply Bates Numbers**.
+        4. Use **Save As** to keep the numbered copy as a new file.
+
+        The numbers become part of the page and can't be peeled off later, so keep a copy with no numbers. If the last number won't fit, raise **Digits** or lower **Start**.
+
+        ### Build a production set
+
+        1. In the PDF app, press **Production Set** under **Legal**.
+        2. Press **Add PDF** to pick files, or **Add Folder** to add every PDF on a matter.
+        3. Put them in order. Set **Status** and **Designation** on each one, such as Confidential.
+        4. Fill in **Prefix**, **Start**, and **Digits**.
+        5. Pick the matter for the results and the extras under **Output options**.
+        6. Press **Build Production**.
+
+        Your source files don't change. If two files are the same, the app marks them as duplicates and asks whether to produce all of them or one.
+
+        ### What a production set gives you
+
+        The numbered PDFs are saved on the matter, with one ZIP of the whole package. The rest depends on what you pick:
+
+        - **Production index PDF and CSV**: a list of what was produced, on to start.
+        - **Combined production PDF**: everything in one file.
+        - **Volume folders**: split by size.
+        - **Litigation load file (DAT)**: for a review program. It's off until you turn it on.
+        - A draft privilege log, written only when a document is withheld or produced with redactions.
+
+        It's all attorney-only to start, so clients don't see it. An admin can change that in the PDF settings. When that's off, the results are attorney-only only if a source file was.
+
+        ### Withhold a document or log a redacted one
+
+        Set the document's **Status** to **Withhold** and fill in **Privilege asserted**. The app won't build until you do. Then choose what takes its place: a numbered page that says the document was withheld, or **Leave out entirely**, which uses no numbers.
+
+        Pick **Produce with redactions** for one you already redacted. This only adds it to the log. It doesn't redact anything, so do that first.
+
+        The privilege log is a draft. Its date, document type, author, and recipients columns are always blank. Fill them in before you serve it.
+
+        ### Keep numbering from an earlier production
+
+        In **Production Set**, press **Continue from prior production**, then pick the earlier production's ZIP on the matter. The app reads the last number used and fills in the prefix, start, and digits, then locks them so numbers don't repeat.
+
+        To leave a gap or change the digits, press **Adjust start** and give a reason. The reason is kept with the new package. If the earlier package was changed by hand, the app says so instead of guessing a number.
+
+        ### Clean up many PDFs at once
+
+        1. In the PDF app, press **Batch Cleanup** under **Legal**.
+        2. Press **Add PDF** or **Add Folder**.
+        3. Pick the matter for the results.
+        4. Turn on what you need: **Compress**, **Sanitize active content**, **Scrub metadata**, **Repair**, or **Split by size**. **OCR mode** says which files are made searchable.
+        5. Press **Run Batch**.
+
+        The cleaned files, a report, and one ZIP are saved on the matter. Your originals don't change.
     - id: exhibits-binders
       title: Exhibits and binders
-      keywords: [exhibit, binder, stamp, cover page, table of contents]
+      keywords: [exhibit, exhibit sticker, exhibit stamp, plaintiff's exhibit, binder, trial notebook, combine pdfs, exhibit list, exhibit index, cover page, slip sheet, tabs, bookmarks, renumber exhibits, signature, firm default, table of contents]
       covers: [/modules/pdf/tabs/matter, /modules/pdf/tabs/app]
       body: |
-        **Exhibit stamps** put a label on the first page of each exhibit. An **exhibit binder** joins a main document and its exhibits with cover pages, stamps and a table of contents, and publishes the binder on the matter.
+        Put exhibit stickers on pages one at a time with **Exhibit Stamp**, or join a motion and all its exhibits into one file with **Combine with Exhibits**.
 
-        Stamp designs and case profiles are yours. An admin can publish a set as the firm default, which anyone with no set of their own then uses. Saved signatures are yours alone and are never shared.
+        ### Stamp an exhibit sticker on a page
+
+        1. Open the PDF and press **Exhibit Stamp** under **Annotate**.
+        2. Click the stamp you want. It shows the next label it'll use.
+        3. Click the page where the sticker goes. The number moves up by one each time.
+        4. Press Esc when you're done, then press **Save**.
+
+        To start at another number, type it in **Next** on that stamp's card. Drag a sticker to move it. Right-click one and choose **Edit label...** to change only that one. Press **New design...** to make your own sticker.
+
+        ### Build an exhibit binder
+
+        1. Open the main document, such as the motion, in the PDF app.
+        2. Press **Combine with Exhibits** under **Legal**.
+        3. Press **Add exhibits...**, pick the PDFs, and put them in order with the arrows.
+        4. Choose letters or numbers, the **Prefix**, and where the label goes.
+        5. Press **Build Binder**.
+        6. The binder opens as a new, unsaved document. Press **Save**, pick the matter, and save it.
+
+        It isn't on the matter until you save it. A very large main document is the exception: its binder is saved on the matter as soon as **Build Binder** finishes. If the motion isn't on a matter yet, you're asked for one. The motion and the exhibits stay as they were.
+
+        ### Slip sheets, exhibit index, and bookmarks
+
+        Every exhibit gets a bookmark, always. These are up to you:
+
+        - **Slip sheets** puts a page before each exhibit. **Cover style** sets how it looks.
+        - **Exhibit Index** adds a list of exhibits near the front.
+        - **Source filename column** adds each file's name to that list.
+        - **Stamp pages** puts the label on the first page of each exhibit or on every page.
+
+        Press **Save preset** to keep your choices, and **Apply preset** to use them next time.
+
+        ### Share stamps and presets with the whole firm (admins)
+
+        1. Make the stamp designs, case profiles, or binder preset you want in the PDF app.
+        2. Open **PDF** in the sidebar and press **Firm defaults** at the top.
+        3. Press **Publish mine as the firm default** beside each one.
+
+        Anyone who has none of their own then gets yours. People who already made their own keep theirs. To stop sharing, press **Remove the firm default**. Saved signatures belong to one person and can't be shared.
+
+        ### Why the binder wouldn't build
+
+        - "One of the exhibit PDFs could not be opened." Open that file on its own. If it's damaged, try **Repair** under **Organize**. If it's locked, save an unlocked copy first.
+        - "This exhibit is too large to combine with the current document." Start with the biggest PDF as the main document, or run **Compress** on the exhibit first.
+        - "The binder could not be built." Check that every exhibit still opens, then press **Build Binder** again.
     - id: court-templates
       title: Court templates
-      keywords: [caption, cover page, template, formbook, missouri]
+      keywords: [caption, case caption, cover page, court template, pleading heading, style of the case, case profile, table of authorities, toa, formbook, missouri, bankruptcy, eighth circuit, experimental, locked tool]
       covers: [/modules/pdf/tabs/app]
       body: |
-        The **Case caption and cover page** tool has a **Court template** choice: Missouri state courts, the Eastern and Western Districts of Missouri, both bankruptcy courts there, the Eighth Circuit and its Bankruptcy Appellate Panel. Fill in the caption fields (or pick a case profile) and the tool renders a caption or cover page you can save or put at the front of the open document.
+        **Case Caption** makes a caption or cover page for a filing. Fill in the court, parties, case number, and title, then save the page or put it at the front of the PDF you have open. The tool is locked until you turn on experimental features. See "Turn on Edit Text, Case Caption, or Table of Authorities" in the PDF page.
 
-        These templates come from formbook. formbook marks every court as checked by machine, not reviewed by a lawyer. Check the result against your court's rules before you file.
+        ### Make a caption or cover page
+
+        1. Press **Case Caption** under **Legal** in the PDF app.
+        2. Fill in **Court name**, the parties, and **Document title**. All three are required. Add **Case number**, **County**, **Division**, and **Judge** if you need them.
+        3. Pick a **Style**, or a court under **Court template**.
+        4. Press **Save as PDF** and pick the matter, or press **Prepend to current PDF** to make it page 1 of the open document.
+
+        You type the case details yourself. They aren't filled in from the matter.
+
+        ### Use a Missouri or federal court template
+
+        Pick the court under **Court template**, then the **Document type** and **Page**: **Caption page** or **Cover page**. Press **Preview template** to see it.
+
+        There are templates for the Missouri state courts, the Eastern and Western Districts of Missouri, the two bankruptcy courts there, the Eighth Circuit, and its Bankruptcy Appellate Panel.
+
+        The templates come from formbook, which marks every court as checked by machine, not reviewed by a lawyer. Check the page against the court's rules before you file.
+
+        ### Reuse a caption on the next filing
+
+        Type a **Profile name**, such as Smith v. Jones, and press **Save profile**. Next time, pick it under **Saved profile** and the fields fill in. Profiles stay with your sign-in, so you have them on any computer. Coworkers don't see yours, unless an admin publishes their own set as the firm default. Press **Delete** to remove one you picked.
+
+        ### Build a table of authorities
+
+        1. Open the brief and press **Table of Authorities** under **Legal**. Turn on experimental features first.
+        2. Go through the list. Turn off what isn't an authority, fix the wording, and merge repeats.
+        3. Press **Add authority** for one the scan missed.
+        4. Press **Save as PDF** or **Prepend to current PDF**.
+
+        It counts full citations only. Pages that use a short form, such as id. or supra, aren't in the page lists, so add those yourself. The brief needs searchable text.
+
+        ### Why the caption tool won't save
+
+        - "Court name is required", "Document title is required", or "Add at least one party block with a name." Fill in what it names.
+        - "Open a PDF before prepending a caption." Open the document it should go in front of, or use **Save as PDF**.
+        - The PDF you have open is very large. Use **Save as PDF**, then add the page in a binder or filing packet.
+        - **Add to binder / packet** doesn't move the page yet. It only shows a note. Save the caption, then add that file yourself.
     - id: agents
       title: Agents
       keywords: [api, openapi, agent, endpoint, json, tools, ops, mcp]
