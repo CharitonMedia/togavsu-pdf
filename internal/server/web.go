@@ -101,6 +101,8 @@ type apiError struct {
 	Status int
 	Code   string
 	Msg    string
+	// Details, when set, is answered as the error's "details".
+	Details any
 }
 
 func (e *apiError) Error() string { return e.Msg }
@@ -203,6 +205,11 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if returnPath(r) != "" || (r.Method == http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/")) {
 		s.render(w, status, "error", map[string]any{"Status": status, "Body": body})
+		return
+	}
+	var ae *apiError
+	if errors.As(err, &ae) && ae.Details != nil {
+		writeJSON(w, status, map[string]any{"error": map[string]any{"code": ae.Code, "message": ae.Msg, "details": ae.Details}})
 		return
 	}
 	writeJSON(w, status, map[string]any{"error": body})

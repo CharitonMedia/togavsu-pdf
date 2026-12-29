@@ -16,6 +16,7 @@ type ModuleServer = {
     saves: Uint8Array[];
     versions: { id: string; bytes: Uint8Array }[];
     failNextSave: boolean;
+    newerVersion: { version_id: string; number: number; saved_at: string; saved_by_name: string } | null;
     draft: string | null;
     working: Uint8Array | null;
   };
@@ -212,6 +213,47 @@ test("a failed save keeps the edits and a retry writes exactly one version", asy
   const offending = consoleLines.filter((line) => line.startsWith("pageerror"));
   expect(offending, consoleLines.join("\n")).toEqual([]);
   test.info().annotations.push({ type: "console", description: consoleLines.join("\n") || "(none)" });
+});
+
+// Someone saved a newer version while the document was open here: Save says who,
+// writes nothing until the person decides, and keeps the edits when they cancel.
+test("a save over someone else's newer version asks first", async ({ page }) => {
+  server.resetDocument();
+  await page.goto(`${server.origin}/`);
+  const app = page.frameLocator("iframe#module");
+  const canvases = app.locator('[data-testid="pdf-page-canvas"]');
+  await expect(canvases).toHaveCount(2);
+  await app.getByRole("toolbar", { name: "Markup tools" }).getByRole("button", { name: "Comment", exact: true }).click();
+  await clickAt(page, canvases.first(), 0.4, 0.4);
+  await app.getByLabel("Comment text").fill("Mine for Avery Sample");
+  await app.getByRole("button", { name: "Save Note" }).click();
+  await expect(app.locator(".edit-layer__comment-pin")).toHaveCount(1);
+  await expect.poll(() => server.state.draft ?? "").toContain("Mine for Avery Sample");
+
+  server.state.newerVersion = {
+    version_id: "version-theirs", number: 2, saved_at: "2026-12-29T16:14:00Z", saved_by_name: "Riley Placeholder",
+  };
+  const dialog = app.getByTestId("togavsu-newer-version");
+
+  await test.step("cancel keeps the edits, still unsaved", async () => {
+    await app.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog).toContainText("Riley Placeholder saved a newer version of Complaint.pdf");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(app.getByLabel("Unsaved changes")).toBeVisible();
+    await expect(app.getByRole("alert")).toHaveCount(0);
+    expect(server.state.versions).toHaveLength(1);
+    expect(server.state.draft).toContain("Mine for Avery Sample");
+  });
+
+  await test.step("save on top writes one version holding the edits", async () => {
+    await app.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.getByRole("button", { name: "Save on top" }).click();
+    await expect.poll(() => server.state.versions.length).toBe(2);
+    await expectPdfComment(server.state.versions.at(-1)!.bytes, "Mine for Avery Sample");
+    await expect(app.getByLabel("Unsaved changes")).toBeHidden();
+  });
+  expect(server.state.missingToken).toEqual([]);
 });
 
 async function moduleFrame(page: Page): Promise<Frame> {

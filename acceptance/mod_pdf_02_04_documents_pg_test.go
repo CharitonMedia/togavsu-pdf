@@ -300,6 +300,41 @@ func TestMODPDF04SaveAndSaveAs(t *testing.T) {
 	k.want(k.call(staff, "POST", "/api/documents/"+upDoc["id"].(string)+"/save", nil), http.StatusOK)
 }
 
+// Someone saved a newer version while the file was open here: Save says who and when,
+// writes nothing, and saves on top only when that version is named.
+func TestSaveAsksBeforeGoingOverACoworkersNewerVersion(t *testing.T) {
+	k := installed(t)
+	file := k.seedPDF(coretest.Staff, k.Open, "answer.pdf", synthPDF(2, "Original answer of Riley Placeholder"), false)
+	staff, attorney := k.ctx(coretest.Staff, ""), k.ctx(coretest.Attorney, "")
+	mine, theirs := k.open(staff, file)["id"].(string), k.open(attorney, file)["id"].(string)
+
+	attorneys := synthPDF(2, "The attorney's edits")
+	saved := k.want(k.call(attorney, "POST", "/api/documents/"+theirs+"/save", attorneys), http.StatusOK).obj(t)
+	edited := synthPDF(2, "The staff member's edits")
+	r := k.want(k.call(staff, "POST", "/api/documents/"+mine+"/save", edited), http.StatusConflict).obj(t)
+	refusal := r["error"].(map[string]any)
+	newer, _ := refusal["details"].(map[string]any)
+	if refusal["code"] != "NEWER_VERSION" || newer["version_id"] != saved["version_id"] || newer["saved_by"] != k.Attorney.ID ||
+		newer["saved_by_name"] == "" || newer["saved_at"] == "" {
+		t.Fatalf("a save over a coworker's version: %v", r)
+	}
+	if n := len(k.versionsOf(file)); n != 2 {
+		t.Fatalf("a refused save left %d versions", n)
+	}
+	on := k.want(k.call(staff, "POST", "/api/documents/"+mine+"/save?replace_version="+saved["version_id"].(string), edited), http.StatusOK).obj(t)
+	if n := len(k.versionsOf(file)); n != 3 || !bytes.Equal(k.download(file, on["version_id"].(string)), edited) ||
+		!bytes.Equal(k.download(file, saved["version_id"].(string)), attorneys) {
+		t.Fatalf("saving on top: %d versions, or a version holds other bytes", n)
+	}
+
+	// Save As keeps both without asking: it never touches the file.
+	k.want(k.call(attorney, "POST", "/api/documents/"+theirs+"/save", synthPDF(1, "Late")), http.StatusConflict)
+	k.want(k.call(attorney, "POST", "/api/documents/"+theirs+"/save-as?matter_id="+k.Open+"&name=answer-copy.pdf", synthPDF(1, "Late")), http.StatusCreated)
+	if n := len(k.versionsOf(file)); n != 3 {
+		t.Fatalf("save as left %d versions on the first file", n)
+	}
+}
+
 // Chunked uploads of a local PDF.
 func TestChunkedUploads(t *testing.T) {
 	k := installed(t)

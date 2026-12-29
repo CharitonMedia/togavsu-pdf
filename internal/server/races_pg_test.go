@@ -755,6 +755,136 @@ func TestSavingIdenticalBytesTwiceWritesNoSecondVersion(t *testing.T) {
 	}
 }
 
+// Two people have the same version open. The second to save is told about the first one's
+// version and nothing of theirs is written or lost; naming that version saves on top of
+// it, and a version nobody told them about is refused again.
+func TestSaveOverANewerVersionAsksFirst(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	pdf := func(text string) []byte { return []byte(pdfMagic + " " + text) }
+	_, sum, _ := sumOf(pdf("opened"))
+	core.versions = map[string][]fakeVersion{"f-1": {{id: "v-opened", sha256: sum}}}
+	open := func(user string) docRow {
+		d, err := s.newDoc(context.Background(), docRow{UserID: user, Name: "sample.pdf", Origin: "file",
+			FileID: sql.NullString{String: "f-1", Valid: true}, VersionID: sql.NullString{String: "v-opened", Valid: true},
+			MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "opened"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	save := func(d docRow, query string, body []byte) (int, string, newerVersion) {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save"+query, bytes.NewReader(body))
+		r.SetPathValue("id", d.ID)
+		w := httptest.NewRecorder()
+		s.saveDocument(w, r, viewer{UserID: d.UserID, Token: "tok"})
+		var out struct {
+			Error struct {
+				Code    string       `json:"code"`
+				Details newerVersion `json:"details"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.Error.Code, out.Error.Details
+	}
+	count := func() int { return len(core.versionList("f-1")) }
+
+	first, second := open("user-1"), open("user-2")
+	if err := os.WriteFile(s.draftPath(second.ID), []byte(`{"pendingEdits":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := save(first, "", pdf("theirs")); code != http.StatusOK {
+		t.Fatalf("the first save: %d", code)
+	}
+	// Their own later saves go on: each one is the version they last saved.
+	if code, _, _ := save(first, "", pdf("theirs again")); code != http.StatusOK {
+		t.Fatalf("the first person's next save: %d", code)
+	}
+	newest := core.versionList("f-1")[2].id
+	code, reason, newer := save(second, "", pdf("mine"))
+	if code != http.StatusConflict || reason != "NEWER_VERSION" || newer.VersionID != newest || newer.Number != 3 || newer.SavedAt == "" {
+		t.Fatalf("a save over a newer version: %d %s %+v", code, reason, newer)
+	}
+	if n := count(); n != 3 {
+		t.Fatalf("a refused save left %d versions", n)
+	}
+	if got, err := os.ReadFile(s.docPath(second.ID)); err != nil || string(got) != string(pdf("opened")) {
+		t.Fatalf("a refused save changed the working copy: %q %v", got, err)
+	}
+	if _, err := os.Stat(s.draftPath(second.ID)); err != nil {
+		t.Fatalf("a refused save dropped the draft: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(s.tmpFile()), "*")); len(left) != 0 {
+		t.Fatalf("a refused save left temporary files: %v", left)
+	}
+	// An empty body (the working copy as it is) is checked too.
+	if code, reason, _ := save(second, "", nil); code != http.StatusConflict || reason != "NEWER_VERSION" {
+		t.Fatalf("an empty-body save over a newer version: %d %s", code, reason)
+	}
+
+	// Yet another version comes in before they answer: they are told again.
+	if code, _, _ := save(first, "", pdf("theirs, third")); code != http.StatusOK {
+		t.Fatalf("the first person's third save: %d", code)
+	}
+	code, reason, newer = save(second, "?replace_version="+newest, pdf("mine"))
+	if code != http.StatusConflict || reason != "NEWER_VERSION" || newer.Number != 4 {
+		t.Fatalf("a save over a version they weren't told about: %d %s %+v", code, reason, newer)
+	}
+	if code, _, _ := save(second, "?replace_version="+newer.VersionID, pdf("mine")); code != http.StatusOK || count() != 5 {
+		t.Fatalf("saving on top: %d, %d versions", code, count())
+	}
+	// The same bytes as the newest version are no conflict and add nothing.
+	if code, _, _ := save(first, "", pdf("mine")); code != http.StatusOK || count() != 5 {
+		t.Fatalf("saving the newest version's own bytes: %d, %d versions", code, count())
+	}
+}
+
+// Two people save the same file at the same moment: one version is written and the other
+// person is told about it.
+func TestTwoSavesAtOnceWriteOneVersion(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{versions: map[string][]fakeVersion{"f-1": {{id: "v-opened", sha256: "opened"}}}}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	const people = 6
+	codes := make(chan int, people)
+	start := make(chan struct{})
+	for i := range people {
+		d, err := s.newDoc(context.Background(), docRow{UserID: "user-" + strconv.Itoa(i), Name: "sample.pdf", Origin: "file",
+			FileID: sql.NullString{String: "f-1", Valid: true}, VersionID: sql.NullString{String: "v-opened", Valid: true},
+			MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "opened"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save", bytes.NewReader([]byte(pdfMagic+" from "+d.UserID)))
+			r.SetPathValue("id", d.ID)
+			w := httptest.NewRecorder()
+			s.saveDocument(w, r, viewer{UserID: d.UserID, Token: "tok"})
+			codes <- w.Code
+		}()
+	}
+	close(start)
+	saved := 0
+	for range people {
+		switch code := <-codes; code {
+		case http.StatusOK:
+			saved++
+		case http.StatusConflict:
+		default:
+			t.Errorf("a save at the same moment: %d", code)
+		}
+	}
+	if n := len(core.versionList("f-1")); saved != 1 || n != 2 {
+		t.Fatalf("%d saves went through and the file has %d versions, want 1 and 2", saved, n)
+	}
+}
+
 // A successful save drops the draft, as the documents contract says.
 func TestSaveDropsTheDraft(t *testing.T) {
 	s := testServer(t)

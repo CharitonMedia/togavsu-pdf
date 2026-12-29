@@ -87,6 +87,10 @@ type Server struct {
 	// copy and publish it (Save, Save As), so one can't mark the document saved while
 	// its working copy holds the other's bytes.
 	docLocks keyLocks
+	// fileLocks serializes Save on one core file across the people who have it open, so
+	// two saves at once can't both find that nobody saved a newer version. It is taken
+	// after the document's lock.
+	fileLocks keyLocks
 	// docWaiting, when set (tests only), runs when a request finds a document's lock
 	// held and is about to wait for it.
 	docWaiting func(id string)

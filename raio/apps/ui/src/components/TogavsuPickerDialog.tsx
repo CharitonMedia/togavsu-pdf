@@ -8,6 +8,9 @@ import { matterLabel, type PickerRequest } from "../lib/host/togavsuPickers";
 import { FloatingDialog } from "./FloatingDialog";
 import "./TogavsuPickerDialog.css";
 
+type NewerVersionRequest = Extract<PickerRequest, { kind: "newerVersion" }>;
+type FilePickerRequest = Exclude<PickerRequest, NewerVersionRequest>;
+
 interface PickerSource {
   subscribe(listener: (request: PickerRequest | null) => void): () => void;
 }
@@ -19,6 +22,9 @@ export function TogavsuPickerHost({ pickers, api }: { pickers: PickerSource; api
 
   if (!request) {
     return null;
+  }
+  if (request.kind === "newerVersion") {
+    return <TogavsuNewerVersionDialog key={requestKey(request)} request={request} />;
   }
   // A new key per request resets the dialog's state.
   return <TogavsuPickerDialog key={requestKey(request)} request={request} api={api} />;
@@ -36,7 +42,46 @@ function requestKey(request: PickerRequest): string {
   return key;
 }
 
-function TogavsuPickerDialog({ request, api }: { request: PickerRequest; api: TogavsuApi }) {
+/** Asked when a save finds that someone saved the file while it was open here. */
+function TogavsuNewerVersionDialog({ request }: { request: NewerVersionRequest }) {
+  const { fileName, newer } = request;
+  const cancel = useCallback(() => {
+    request.resolve(null);
+  }, [request]);
+  const when = savedAtLabel(newer.saved_at);
+
+  return (
+    <FloatingDialog title={request.title} eyebrow="Togavsu" width="md" scrim onClose={cancel}>
+      <div className="togavsu-picker" data-testid="togavsu-newer-version">
+        <p>
+          {newer.saved_by_name || "Someone"} saved a newer version of {fileName}
+          {when ? ` on ${when}` : ""}. Your changes aren't saved yet.
+        </p>
+        <p>Save yours as a new file to keep both. If you save on top, theirs stays in the file's version history.</p>
+        <div className="togavsu-picker__actions">
+          <button type="button" className="togavsu-picker__secondary" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="button" className="togavsu-picker__secondary" onClick={() => request.resolve("saveOnTop")}>
+            Save on top
+          </button>
+          <button type="button" className="togavsu-picker__primary" onClick={() => request.resolve("saveAsNew")}>
+            Save as a new file
+          </button>
+        </div>
+      </div>
+    </FloatingDialog>
+  );
+}
+
+function savedAtLabel(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? ""
+    : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(parsed);
+}
+
+function TogavsuPickerDialog({ request, api }: { request: FilePickerRequest; api: TogavsuApi }) {
   const [query, setQuery] = useState("");
   const [matters, setMatters] = useState<MatterSummary[] | null>(null);
   const [matter, setMatter] = useState<MatterSummary | null>(null);

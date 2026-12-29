@@ -191,7 +191,13 @@ help:
 
         ### Save your changes
 
-        **Save** adds a new version to the same file on the matter. The version you opened stays as it was, so you can go back to it. If a coworker saved the file while you had it open, your save still goes on top as the newest version, with no warning.
+        **Save** adds a new version to the same file on the matter. The version you opened stays as it was, so you can go back to it.
+
+        If someone saved a newer version while you had the file open, nothing is saved yet. The app tells you who saved it and when, and asks what to do:
+
+        - **Save as a new file** keeps both. Pick the matter and the name.
+        - **Save on top** makes yours the newest version. Theirs stays in the file's version history.
+        - **Cancel** goes back to your work, still unsaved.
 
         **Save As** makes a new file on the matter you pick. It's attorney-only if the file you opened was.
 

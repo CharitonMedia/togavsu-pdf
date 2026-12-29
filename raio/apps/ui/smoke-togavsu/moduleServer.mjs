@@ -79,6 +79,12 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
     versions: [{ id: "version-1", bytes: initialPdf }],
     /** Togavsu: one-shot. When true, the next Save answers 503 and changes nothing. */
     failNextSave: false,
+    /**
+     * Togavsu: a version someone else saved while the document was open here
+     * ({ version_id, number, saved_at, saved_by_name }). Until a Save names it in
+     * replace_version, it answers 409 NEWER_VERSION and changes nothing.
+     */
+    newerVersion: null,
     prefs: new Map(),
     prefWrites: [],
     /** Autosave: the document's draft (JSON text) and its working copy bytes. */
@@ -433,6 +439,13 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
         apiError(response, 503, "SAVE_FAILED", "The write failed.");
         return;
       }
+      if (state.newerVersion && url.searchParams.get("replace_version") !== state.newerVersion.version_id) {
+        json(response, 409, {
+          error: { code: "NEWER_VERSION", message: "This file has a newer version.", details: state.newerVersion },
+        });
+        return;
+      }
+      state.newerVersion = null;
       state.saves.push(new Uint8Array(body));
       // Save writes the working copy as a version and drops the draft.
       if (body.byteLength > 0) {
@@ -561,6 +574,7 @@ export async function startModuleServer({ distDir, fixturePdf: initialPdf, fixtu
       // Togavsu: back to the one original version, and the save-failure knob off.
       state.versions = [{ id: "version-1", bytes: initialPdf }];
       state.failNextSave = false;
+      state.newerVersion = null;
     },
     // Togavsu: synthesize the result of a page operation with a source link.
     stageRecoveryOutput: (bytes) => {

@@ -496,8 +496,43 @@ func (s *Server) replaceWorking(ctx context.Context, d docRow, src string) (docR
 	return d, err
 }
 
+// newerVersion says which version stands in the way of a Save: the "details" of a
+// NEWER_VERSION refusal.
+type newerVersion struct {
+	VersionID   string `json:"version_id"`
+	Number      int    `json:"number"`
+	SavedAt     string `json:"saved_at"`
+	SavedBy     string `json:"saved_by"`
+	SavedByName string `json:"saved_by_name"`
+}
+
+// checkNewerVersion refuses a Save when the file has a newer version than the one this
+// document was opened from or last saved as. Naming that version (replace, the save's
+// replace_version) allows it, unless yet another version came in since. A version that
+// already holds the bytes being saved (sum) stands in nobody's way. The caller holds the
+// file's lock.
+func (s *Server) checkNewerVersion(ctx context.Context, v viewer, f coreFile, d docRow, sum, replace string) error {
+	if !d.VersionID.Valid || f.CurrentVersionID == nil || *f.CurrentVersionID == "" ||
+		*f.CurrentVersionID == d.VersionID.String || *f.CurrentVersionID == replace {
+		return nil
+	}
+	cur, err := s.fileVersion(ctx, v.Token, f, "")
+	if err != nil {
+		return err
+	}
+	if cur.SHA256 != "" && cur.SHA256 == sum {
+		return nil
+	}
+	return &apiError{Status: http.StatusConflict, Code: "NEWER_VERSION",
+		Msg: "This file has a newer version than the one you opened. Nothing was saved. Use Save As to keep both, or save again with replace_version set to the newer version's id to save on top of it.",
+		Details: newerVersion{VersionID: cur.ID, Number: cur.Number, SavedAt: cur.CreatedAt, SavedBy: cur.SavedBy,
+			SavedByName: s.userNames(ctx, v.Token)[cur.SavedBy]}}
+}
+
 // saveDocument writes the working copy (with the body's new bytes, if any) as a new
-// version of the document's core file. The version the viewer opened never changes.
+// version of the document's core file. The version the viewer opened never changes. When
+// the file has a newer version than that one, it changes nothing and says so
+// (checkNewerVersion).
 // It holds the document's lock throughout, as Save As does.
 func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) {
 	ctx := r.Context()
@@ -516,7 +551,19 @@ func (s *Server) saveDocument(w http.ResponseWriter, r *http.Request, v viewer) 
 		s.fail(w, r, err)
 		return
 	}
+	sum := d.SHA256
+	if src != "" {
+		if _, sum, err = fileSum(src); err != nil {
+			removeIf(src)
+			s.fail(w, r, err)
+			return
+		}
+	}
+	defer s.fileLocks.lock(d.FileID.String, nil)()
 	f, err := s.getFile(ctx, v.Token, d.FileID.String)
+	if err == nil {
+		err = s.checkNewerVersion(ctx, v, f, d, sum, r.URL.Query().Get("replace_version"))
+	}
 	if err != nil {
 		removeIf(src)
 		s.fail(w, r, err)

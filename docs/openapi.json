@@ -513,6 +513,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "replace_version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -544,7 +552,7 @@
             "contextToken": []
           }
         ],
-        "summary": "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy)"
+        "summary": "Save as a new version of the source file (body: new PDF bytes, or empty to save the working copy). Answers 409 NEWER_VERSION, saving nothing, when the file has a newer version than the one opened; send that version's id as replace_version to save on top of it"
       }
     },
     "/api/documents/{id}/save-as": {

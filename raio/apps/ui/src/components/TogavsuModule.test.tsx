@@ -30,7 +30,12 @@ function mount(node: React.ReactNode) {
 function installModuleHost(openWindow = vi.fn()) {
   setHost(createTogavsuHost({
     contextToken: "t",
-    pickers: { pickMatterFiles: async () => null, pickMatter: async () => null, pickSaveTarget: async () => null },
+    pickers: {
+      pickMatterFiles: async () => null,
+      pickMatter: async () => null,
+      pickSaveTarget: async () => null,
+      chooseForNewerVersion: async () => null,
+    },
     fetch: async () => new Response("{}"),
     openWindow,
   }));
@@ -189,6 +194,26 @@ describe("Togavsu picker", () => {
     clickText("Production 0001.zip");
     clickText("Open");
     await expect(continuation).resolves.toEqual({ nextNumber: 12 });
+  });
+
+  it("says who saved a newer version and offers to keep both, save on top or cancel", async () => {
+    const newer = { version_id: "v-2", number: 2, saved_at: "2026-12-29T16:14:00Z", saved_by_name: "Riley Placeholder" };
+    const service = createPickerService();
+    mount(<TogavsuPickerHost pickers={service} api={api} />);
+    for (const [label, expected] of [["Save as a new file", "saveAsNew"], ["Save on top", "saveOnTop"], ["Cancel", null]] as const) {
+      const choice = service.chooseForNewerVersion({ fileName: "Complaint.pdf", newer });
+      await settle();
+      expect(document.body.textContent).toContain("Riley Placeholder saved a newer version of Complaint.pdf on ");
+      expect(document.body.textContent).toContain("Your changes aren't saved yet.");
+      clickText(label);
+      await expect(choice).resolves.toBe(expected);
+      await settle();
+      expect(document.querySelector("[data-testid='togavsu-newer-version']")).toBeNull();
+    }
+    // A version whose saver or time isn't known still reads as a sentence.
+    void service.chooseForNewerVersion({ fileName: "Complaint.pdf", newer: { ...newer, saved_at: "", saved_by_name: "" } });
+    await settle();
+    expect(document.body.textContent).toContain("Someone saved a newer version of Complaint.pdf. Your changes");
   });
 
   function typeInto(input: HTMLInputElement, text: string) {

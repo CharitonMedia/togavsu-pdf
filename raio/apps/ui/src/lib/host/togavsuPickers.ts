@@ -2,7 +2,7 @@
 // item 7). The host asks for a pick through this service; the
 // `TogavsuPickerDialog` component renders the open request and settles it.
 
-import type { MatterFile, MatterFileType, MatterSummary } from "./togavsuApi";
+import type { MatterFile, MatterFileType, MatterSummary, NewerVersion } from "./togavsuApi";
 
 export interface PickedMatterFile {
   matter: MatterSummary;
@@ -13,6 +13,9 @@ export interface PickedSaveTarget {
   matter: MatterSummary;
   name: string;
 }
+
+/** What to do when someone saved a newer version of the file while it was open here. */
+export type NewerVersionChoice = "saveAsNew" | "saveOnTop";
 
 export type PickerRequest =
   | {
@@ -36,6 +39,13 @@ export type PickerRequest =
     title: string;
     suggestedName: string;
     resolve: (value: PickedSaveTarget | null) => void;
+  }
+  | {
+    kind: "newerVersion";
+    title: string;
+    fileName: string;
+    newer: NewerVersion;
+    resolve: (value: NewerVersionChoice | null) => void;
   };
 
 /** What the host calls; tests inject their own implementation. */
@@ -48,6 +58,8 @@ export interface TogavsuPickers {
   }): Promise<PickedMatterFile[] | null>;
   pickMatter(options: { title: string; description?: string }): Promise<MatterSummary | null>;
   pickSaveTarget(options: { title: string; suggestedName: string }): Promise<PickedSaveTarget | null>;
+  /** Asks what to do about a newer version; null leaves the work unsaved. */
+  chooseForNewerVersion(options: { fileName: string; newer: NewerVersion }): Promise<NewerVersionChoice | null>;
 }
 
 type Listener = (request: PickerRequest | null) => void;
@@ -91,6 +103,14 @@ export function createPickerService(): TogavsuPickers & {
     },
     pickSaveTarget(options) {
       return enqueue<PickedSaveTarget | null>((resolve) => ({ kind: "saveTarget", ...options, resolve }));
+    },
+    chooseForNewerVersion(options) {
+      return enqueue<NewerVersionChoice | null>((resolve) => ({
+        kind: "newerVersion",
+        title: "This file has a newer version",
+        ...options,
+        resolve,
+      }));
     },
     subscribe(listener) {
       listeners.add(listener);

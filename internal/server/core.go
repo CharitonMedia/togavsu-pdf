@@ -164,6 +164,7 @@ type coreVersion struct {
 	SHA256    string `json:"sha256"`
 	MediaType string `json:"media_type"`
 	CreatedAt string `json:"created_at"`
+	SavedBy   string `json:"saved_by"`
 }
 
 type coreMatter struct {
