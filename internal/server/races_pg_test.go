@@ -459,7 +459,9 @@ type fakeCore struct {
 	// versions are the versions written to each file, oldest first, with the bytes each
 	// holds, so Save's "already a version" check and the durability tests can read them.
 	versions map[string][]fakeVersion
-	n        int
+	// staging, when set, runs while an upload is staged, with the core's lock held.
+	staging func()
+	n       int
 }
 
 // fakeVersion is one version fakeCore wrote: its id and the bytes' SHA-256 and size.
@@ -518,6 +520,9 @@ func (c *fakeCore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.upSizes = map[string]int64{}
 			}
 			c.upSizes[id] = int64(sz)
+		}
+		if c.staging != nil {
+			c.staging()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"id": id})
 	case r.Method == http.MethodPut || strings.HasSuffix(r.URL.Path, "/complete"):
@@ -839,6 +844,51 @@ func TestSaveOverANewerVersionAsksFirst(t *testing.T) {
 	// The same bytes as the newest version are no conflict and add nothing.
 	if code, _, _ := save(first, "", pdf("mine")); code != http.StatusOK || count() != 5 {
 		t.Fatalf("saving the newest version's own bytes: %d, %d versions", code, count())
+	}
+}
+
+// Someone adds a version elsewhere in Togavsu after a Save looked at the file and while
+// its bytes are still being staged: the Save is refused, and the work stays in the working
+// copy, unsaved.
+func TestSaveSeesAVersionAddedWhileItStages(t *testing.T) {
+	s := testServer(t)
+	core := &fakeCore{versions: map[string][]fakeVersion{"f-1": {{id: "v-opened", sha256: "opened"}}}}
+	core.staging = func() {
+		core.versions["f-1"] = append(core.versions["f-1"], fakeVersion{id: "v-elsewhere", sha256: "elsewhere"})
+		core.staging = nil
+	}
+	srv := httptest.NewServer(core)
+	t.Cleanup(srv.Close)
+	s.c.Core = srv.URL
+	d, err := s.newDoc(context.Background(), docRow{UserID: "user-1", Name: "sample.pdf", Origin: "file",
+		FileID: sql.NullString{String: "f-1", Valid: true}, VersionID: sql.NullString{String: "v-opened", Valid: true},
+		MatterID: sql.NullString{String: "m-1", Valid: true}}, writePDF(t, s, "opened"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := []byte(pdfMagic + " mine")
+	save := func(query string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/documents/"+d.ID+"/save"+query, bytes.NewReader(mine))
+		r.SetPathValue("id", d.ID)
+		w := httptest.NewRecorder()
+		s.saveDocument(w, r, viewer{UserID: "user-1", Token: "tok"})
+		return w
+	}
+	if w := save(""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"v-elsewhere"`) {
+		t.Fatalf("a save over a version added while it staged: %d %s", w.Code, w.Body)
+	}
+	if n := len(core.versionList("f-1")); n != 2 {
+		t.Fatalf("the refused save left %d versions", n)
+	}
+	var dirty bool
+	if err := s.c.DB.QueryRow(`SELECT dirty FROM workspace_documents WHERE id = $1`, d.ID).Scan(&dirty); err != nil || !dirty {
+		t.Fatalf("the refused save isn't kept as unsaved work: %v %v", dirty, err)
+	}
+	if got, err := os.ReadFile(s.docPath(d.ID)); err != nil || string(got) != string(mine) {
+		t.Fatalf("the refused save's work: %q %v", got, err)
+	}
+	if w := save("?replace_version=v-elsewhere"); w.Code != http.StatusOK || len(core.versionList("f-1")) != 3 {
+		t.Fatalf("saving on top: %d %s", w.Code, w.Body)
 	}
 }
 

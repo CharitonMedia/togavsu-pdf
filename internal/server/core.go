@@ -321,10 +321,15 @@ func (s *Server) publishFile(ctx context.Context, tok, matterID, name, path stri
 	return f, err
 }
 
-// addVersion writes the file at path as a new version of fileID as the viewer.
-func (s *Server) addVersion(ctx context.Context, tok string, f coreFile, path string) (coreVersion, error) {
+// addVersion writes the file at path as a new version of fileID as the viewer. check runs
+// once the bytes are staged, right before the version is written, and can refuse it: a
+// large file takes a while to stage.
+func (s *Server) addVersion(ctx context.Context, tok string, f coreFile, path string, check func() error) (coreVersion, error) {
 	up, err := s.stageUpload(ctx, tok, f.Name, f.matter(), path)
 	if err != nil {
+		return coreVersion{}, err
+	}
+	if err := check(); err != nil {
 		return coreVersion{}, err
 	}
 	var v coreVersion
