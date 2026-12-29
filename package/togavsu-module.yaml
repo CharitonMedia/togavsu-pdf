@@ -412,7 +412,7 @@ help:
         5. Press **Build Binder**.
         6. The binder opens as a new, unsaved document. Press **Save**, pick the matter, and save it.
 
-        It isn't on the matter until you save it. The motion and the exhibits stay as they were.
+        It isn't on the matter until you save it. A very large main document is the exception: its binder is saved on the matter as soon as **Build Binder** finishes. If the motion isn't on a matter yet, you're asked for one. The motion and the exhibits stay as they were.
 
         ### Slip sheets, exhibit index, and bookmarks
 
