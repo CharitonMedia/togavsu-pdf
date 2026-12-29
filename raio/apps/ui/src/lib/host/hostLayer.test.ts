@@ -53,6 +53,7 @@ function togavsuHostForTests() {
       pickMatterFiles: async () => null,
       pickMatter: async () => null,
       pickSaveTarget: async () => null,
+      chooseForNewerVersion: async () => null,
     },
   });
   return { host, requests: fake.requests };

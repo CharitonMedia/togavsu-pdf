@@ -11,12 +11,13 @@ export const DEFAULT_API_BASE = "/m/pdf/api";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** Error from the module server, `{"error": {"code", "message"}}`. */
+/** Error from the module server, `{"error": {"code", "message"}}`, some with `"details"`. */
 export class TogavsuApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
     readonly status: number,
+    readonly details: unknown = null,
   ) {
     super(message);
     this.name = "TogavsuApiError";
@@ -96,6 +97,26 @@ export interface SavedDocument {
   version_id: string;
 }
 
+/** The version a `NEWER_VERSION` refusal names: saved after the one the person opened. */
+export interface NewerVersion {
+  version_id: string;
+  number: number;
+  saved_at: string;
+  saved_by_name: string;
+}
+
+/** Reads a save's `NEWER_VERSION` refusal, or null for any other error. */
+export function newerVersionFrom(error: unknown): NewerVersion | null {
+  if (!(error instanceof TogavsuApiError) || error.code !== "NEWER_VERSION") {
+    return null;
+  }
+  const { version_id, number, saved_at, saved_by_name } = (error.details ?? {}) as Partial<NewerVersion>;
+  if (!version_id) {
+    return null;
+  }
+  return { version_id, number: number ?? 0, saved_at: saved_at ?? "", saved_by_name: saved_by_name ?? "" };
+}
+
 export interface JobStreamHandlers {
   onEvent: (event: string, payload: unknown) => void;
 }
@@ -131,7 +152,8 @@ export interface TogavsuApi {
   claimRecovery(id: string, tabId: string, takeOver: boolean): Promise<void>;
   releaseRecovery(id: string, tabId: string): Promise<void>;
   readContent(id: string, range?: { offset: number; length: number }): Promise<ArrayBuffer>;
-  saveDocument(id: string, bytes: Uint8Array): Promise<SavedDocument>;
+  /** `replaceVersion`: the newer version (from a `NEWER_VERSION` refusal) to save on top of. */
+  saveDocument(id: string, bytes: Uint8Array, replaceVersion?: string): Promise<SavedDocument>;
   saveDocumentAs(
     id: string,
     target: { matterId: string; name: string },
@@ -330,8 +352,9 @@ export function createTogavsuApi(options: {
       const response = await request(`/documents/${encodeURIComponent(id)}/content`, { headers });
       return response.arrayBuffer();
     },
-    saveDocument(id, bytes) {
-      return json<SavedDocument>(`/documents/${encodeURIComponent(id)}/save`, pdfInit("POST", bytes));
+    saveDocument(id, bytes, replaceVersion) {
+      const query = replaceVersion ? `?replace_version=${encodeURIComponent(replaceVersion)}` : "";
+      return json<SavedDocument>(`/documents/${encodeURIComponent(id)}/save${query}`, pdfInit("POST", bytes));
     },
     saveDocumentAs(id, target, bytes) {
       const query = `?matter_id=${encodeURIComponent(target.matterId)}&name=${encodeURIComponent(target.name)}`;
@@ -461,11 +484,12 @@ async function toApiError(response: Response): Promise<TogavsuApiError> {
 function errorFromBody(body: Record<string, unknown>, status: number): TogavsuApiError {
   const error = body.error;
   if (error && typeof error === "object") {
-    const { code, message } = error as { code?: unknown; message?: unknown };
+    const { code, message, details } = error as { code?: unknown; message?: unknown; details?: unknown };
     return new TogavsuApiError(
       typeof code === "string" ? code : `HTTP_${status}`,
       typeof message === "string" && message ? message : "The PDF module reported an error.",
       status,
+      details ?? null,
     );
   }
   if (typeof error === "string") {

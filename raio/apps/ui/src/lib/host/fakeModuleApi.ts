@@ -16,8 +16,8 @@ export function jsonResponse(value: unknown, status = 200): Response {
   });
 }
 
-export function errorResponse(status: number, code: string, message = code): Response {
-  return jsonResponse({ error: { code, message } }, status);
+export function errorResponse(status: number, code: string, message = code, details?: unknown): Response {
+  return jsonResponse({ error: { code, message, details } }, status);
 }
 
 export function ndjsonResponse(lines: readonly unknown[], chunkSplits = 3): Response {

@@ -40,6 +40,7 @@ function pickers(overrides: Partial<TogavsuPickers> = {}): TogavsuPickers {
     pickMatterFiles: vi.fn(async () => [{ matter: MATTER, file: FILE }]),
     pickMatter: vi.fn(async () => MATTER),
     pickSaveTarget: vi.fn(async ({ suggestedName }) => ({ matter: MATTER, name: suggestedName })),
+    chooseForNewerVersion: vi.fn(async () => null),
     ...overrides,
   };
 }
@@ -358,6 +359,63 @@ describe("togavsu host: files and pickers", () => {
     expect(saveAs.url).toContain("name=Dropped.pdf");
     expect(Array.from(saveAs.body!)).toEqual([1, 2, 3]);
     expect(requests.some((request) => request.url.includes("/uploads"))).toBe(false);
+  });
+
+  describe("when someone saved a newer version meanwhile", () => {
+    const newer = (id: string, number: number) =>
+      ({ version_id: id, number, saved_at: "2026-12-29T16:14:00Z", saved_by: "u-2", saved_by_name: "Riley Placeholder" });
+    // The module refuses until the save names the newest version.
+    function newerVersionRoutes(current: () => { version_id: string }): Record<string, Route> {
+      return {
+        "POST /m/pdf/api/documents/doc-1/save": (request) =>
+          new URL(request.url, "http://module.test/").searchParams.get("replace_version") === current().version_id
+            ? jsonResponse({ id: "doc-1", file_id: "f-1", version_id: "v-9" })
+            : errorResponse(409, "NEWER_VERSION", "This file has a newer version.", current()),
+        "GET /m/pdf/api/documents/doc-1": () => jsonResponse(DOC),
+        "POST /m/pdf/api/documents/doc-1/save-as": () => jsonResponse({ id: "doc-1", file_id: "f-9", version_id: "v-1" }),
+      };
+    }
+    const save = (host: ReturnType<typeof setup>["host"]) => host.invoke("save_pdf_to_path", new Uint8Array([1, 2]), {
+      headers: { "x-raio-file-grant": "doc-1" },
+    });
+    const saves = (requests: RecordedRequest[]) => requests
+      .filter((request) => request.method === "POST")
+      .map((request) => request.url.split("/documents/")[1]);
+
+    it("names the newer version and saves nothing when the person cancels", async () => {
+      const chooseForNewerVersion = vi.fn(async () => null);
+      const { host, requests } = setup(newerVersionRoutes(() => newer("v-2", 2)), { chooseForNewerVersion });
+      await expect(save(host)).resolves.toBeNull();
+      expect(chooseForNewerVersion).toHaveBeenCalledWith({
+        fileName: "Complaint.pdf",
+        newer: { version_id: "v-2", number: 2, saved_at: "2026-12-29T16:14:00Z", saved_by_name: "Riley Placeholder" },
+      });
+      expect(saves(requests)).toEqual(["doc-1/save"]);
+    });
+
+    it("saves on top only of the version the person was shown", async () => {
+      // Another version comes in while they decide, so they are asked again.
+      let current = newer("v-2", 2);
+      const { host, requests } = setup(newerVersionRoutes(() => current), {
+        chooseForNewerVersion: async () => {
+          current = newer("v-3", 3);
+          return "saveOnTop";
+        },
+      });
+      await expect(save(host)).resolves.toEqual({ fileGrant: "doc-1", name: "Complaint.pdf" });
+      expect(saves(requests)).toEqual(["doc-1/save", "doc-1/save?replace_version=v-2", "doc-1/save?replace_version=v-3"]);
+    });
+
+    it("keeps both when the person saves theirs as a new file", async () => {
+      const { host, requests, picker } = setup(newerVersionRoutes(() => newer("v-2", 2)), {
+        chooseForNewerVersion: vi.fn(async () => "saveAsNew" as const),
+      });
+      await expect(save(host)).resolves.toEqual({ fileGrant: "doc-1", name: "Complaint copy.pdf" });
+      expect(picker.pickSaveTarget).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: "Complaint copy.pdf" }));
+      expect(saves(requests)).toEqual(["doc-1/save", "doc-1/save-as?matter_id=m-1&name=Complaint%20copy.pdf"]);
+      const saveAs = requests.find((request) => request.url.includes("/save-as"))!;
+      expect(Array.from(saveAs.body!)).toEqual([1, 2]);
+    });
   });
 
   it("stages a dropped file through /uploads with running offsets", async () => {

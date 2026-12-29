@@ -207,3 +207,8 @@ What we changed
              save-roundtrip.smoke.ts: a saved version carries the reorder, the rotation and
              the comment, the version the document opened from is untouched, a failed save
              keeps the edits and adds no version, and the retry writes exactly one.
+  raio/apps/ui/  (warn before saving over a newer version) Save tells the person when someone
+             saved a newer version of the file while it was open here, and offers to save as a new
+             file, save on top or cancel. lib/host/togavsuHost.ts, togavsuApi.ts, togavsuPickers.ts
+             and components/TogavsuPickerDialog.tsx (all new files of ours), their tests, and
+             smoke-togavsu/. No RaioPDF code changed.

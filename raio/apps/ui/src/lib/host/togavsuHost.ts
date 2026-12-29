@@ -12,6 +12,7 @@ import type { InvokeArgs, InvokeOptions } from "@tauri-apps/api/core";
 import { getLargeDocThresholdBytes } from "../largeDocThreshold";
 import {
   createTogavsuApi,
+  newerVersionFrom,
   TogavsuApiError,
   type FetchLike,
   type MatterFile,
@@ -428,21 +429,40 @@ export function createTogavsuHost(options: TogavsuHostOptions): TogavsuHost {
       if (!grant) {
         throw new HostCommandError("GRANT_NOT_FOUND", "This document has no working copy to save.");
       }
-      try {
-        const saved = await savingDocument(grant, () => api.saveDocument(grant, bytes));
-        if (!saved) {
-          return null;
-        }
-        const doc = await api.getDocument(saved.id).catch(() => null);
-        return { fileGrant: saved.id, name: doc?.name ?? "" };
-      } catch (error) {
-        if (error instanceof TogavsuApiError && error.code === "SAVE_AS_REQUIRED") {
-          // No matter file yet (an upload or a document made in the app):
-          // publish this document on the matter the person picks.
+      // The newer version the person chose to save on top of. If yet another one
+      // comes in meanwhile, the module refuses again and they are asked again.
+      let replaceVersion: string | undefined;
+      for (;;) {
+        try {
+          const saved = await savingDocument(grant, () => api.saveDocument(grant, bytes, replaceVersion));
+          if (!saved) {
+            return null;
+          }
+          const doc = await api.getDocument(saved.id).catch(() => null);
+          return { fileGrant: saved.id, name: doc?.name ?? "" };
+        } catch (error) {
+          if (error instanceof TogavsuApiError && error.code === "SAVE_AS_REQUIRED") {
+            // No matter file yet (an upload or a document made in the app):
+            // publish this document on the matter the person picks.
+            const doc = await api.getDocument(grant).catch(() => null);
+            return saveBytesAs(bytes, doc?.name ?? "Document.pdf", grant);
+          }
+          const newer = newerVersionFrom(error);
+          if (!newer) {
+            throw error;
+          }
+          // Someone saved this file while it was open here. Nothing was saved.
           const doc = await api.getDocument(grant).catch(() => null);
-          return saveBytesAs(bytes, doc?.name ?? "Document.pdf", grant);
+          const fileName = doc?.name ?? "Document.pdf";
+          const choice = await pickers.chooseForNewerVersion({ fileName, newer });
+          if (choice === "saveAsNew") {
+            return saveBytesAs(bytes, copyName(fileName), grant);
+          }
+          if (choice !== "saveOnTop") {
+            return null;
+          }
+          replaceVersion = newer.version_id;
         }
-        throw error;
       }
     },
     async save_pdf_dialog(args, invokeOptions) {
@@ -895,6 +915,11 @@ function bytesArg(args: InvokeArgs | undefined): Uint8Array {
     return Uint8Array.from(args as number[]);
   }
   throw new HostCommandError("BAD_REQUEST", "Expected PDF bytes.");
+}
+
+/** The name offered when both versions are kept: "Motion copy.pdf". */
+function copyName(name: string): string {
+  return `${name.replace(/\.pdf$/i, "")} copy.pdf`;
 }
 
 function unavailable(command: string): HostCommandError {
